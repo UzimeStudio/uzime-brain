@@ -11,7 +11,7 @@ vault/projects/<repo-id>/
     <Project> - <Idea>.md
 ```
 
-The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. Full schema validation and import remain later work.
+The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. Full schema validation and import remain later work.
 
 ## Common properties
 

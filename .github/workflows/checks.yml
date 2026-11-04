@@ -37,5 +37,7 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Check example configuration
         run: python core/scripts/config.py examples/vault.toml
-      - name: Run foundation tests
+      - name: Check product Markdown links
+        run: python core/scripts/links.py .
+      - name: Run deterministic tests
         run: python -m unittest discover -s tests -v
