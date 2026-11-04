@@ -42,6 +42,8 @@ python core/scripts/links.py .
 python -m unittest discover -s tests -v
 ```
 
+Try the [runnable fictional example](examples/README.md) to exercise repo mapping, local links and source checks with an independent sandbox Git repository. Its setup refuses existing destinations and leaves real projects untouched.
+
 For local settings, copy `core/templates/vault.toml` to `vault/vault.toml` and `core/templates/Me.local.md` to `vault/Me.local.md`, then fill the local values. Existing files must be reviewed before replacement. These are manual instructions, not an installer.
 
 [Project-note contract](core/project-notes.md) · [Configuration contract](core/configuration.md) · [Working principles](core/working-principles.md) · [MIT license](LICENSE)
