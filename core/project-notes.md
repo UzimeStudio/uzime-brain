@@ -11,7 +11,7 @@ vault/projects/<repo-id>/
     <Project> - <Idea>.md
 ```
 
-The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. Full schema validation and import remain later work.
+The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. The [Add Project skill](skills/add-project/SKILL.md) uses these contracts for draft-first imports. Full schema validation remains later work.
 
 ## Common properties
 
@@ -47,4 +47,4 @@ Written notes preserve the developer's ideas, choices, questions and observation
 
 Shared agent-facing templates and generated compiled knowledge use English. User-authored originals keep their language. A requested translation preserves meaning without a maintained paired file or a second task authority.
 
-Actual project import, full note-schema validation, review reports and controlled updates belong to later roadmap tasks. Acceptance of this schema does not mark example notes or future imports as verified.
+Add Project supplies an agent-guided import procedure, not an automatic importer. Full note-schema validation, review reports and controlled updates remain later roadmap tasks. Acceptance of this schema does not mark example notes or future imports as verified.
