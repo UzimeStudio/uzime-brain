@@ -4,7 +4,7 @@ A working foundation for source-backed project memory in Claude Code and Codex. 
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. Project import and source freshness are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
 
 ## Layout
 

@@ -9,7 +9,25 @@ import yaml
 from config import load_config
 
 
-def read_repo_id(path):
+class UniqueSafeLoader(yaml.SafeLoader):
+    pass
+
+
+def unique_mapping(loader, node):
+    loader.flatten_mapping(node)
+    result = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node)
+        if not isinstance(key, str) or key in result:
+            raise ValueError("frontmatter keys must be unique strings")
+        result[key] = loader.construct_object(value_node)
+    return result
+
+
+UniqueSafeLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, unique_mapping)
+
+
+def read_frontmatter(path):
     with path.open(encoding="utf-8-sig") as stream:
         if stream.readline().strip() != "---":
             raise ValueError("missing YAML frontmatter")
@@ -20,9 +38,14 @@ def read_repo_id(path):
             lines.append(line)
         else:
             raise ValueError("unclosed YAML frontmatter")
-    data = yaml.safe_load("".join(lines))
+    data = yaml.load("".join(lines), Loader=UniqueSafeLoader)
     if not isinstance(data, dict):
         raise ValueError("frontmatter must be a mapping")
+    return data
+
+
+def read_repo_id(path):
+    data = read_frontmatter(path)
     repo = data.get("repo")
     if not isinstance(repo, str) or not repo.strip():
         raise ValueError("repo must be a non-empty string")
