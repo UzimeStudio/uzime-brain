@@ -12,3 +12,5 @@
 The separation defines ownership; it does not guarantee conflict-free updates. A future updater must preview changes, preserve customizations, back up affected content and provide rollback. No updater, migration, global agent installation or personal-vault import is included in this slice.
 
 Examples and templates are product-owned scaffolds. Their presence does not authorize a future installer to overwrite a user's files. Secrets belong outside notes and product sources.
+
+Project-note roles, source metadata and editing boundaries are defined in the [project-note contract](project-notes.md). Product-owned templates and fictional examples are scaffolds; real cards, compiled topics and written notes belong to the local user vault.

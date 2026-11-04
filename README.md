@@ -4,7 +4,7 @@ A working foundation for project memory and working methods in Claude Code and C
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. Project import, source freshness, translation and agent installation are planned; they are not implemented here.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. Project import, source freshness, translation and agent installation are planned; they are not implemented here.
 
 ## Layout
 
@@ -27,4 +27,4 @@ python -m unittest discover -s tests -v
 
 For local settings, copy `core/templates/vault.toml` to `vault/vault.toml` and `core/templates/Me.local.md` to `vault/Me.local.md`, then fill the local values. Existing files must be reviewed before replacement. These are manual instructions, not an installer.
 
-[Configuration contract](core/configuration.md) · [Working principles](core/working-principles.md) · [MIT license](LICENSE)
+[Project-note contract](core/project-notes.md) · [Configuration contract](core/configuration.md) · [Working principles](core/working-principles.md) · [MIT license](LICENSE)
