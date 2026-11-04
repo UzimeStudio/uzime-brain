@@ -11,7 +11,7 @@ vault/projects/<repo-id>/
     <Project> - <Idea>.md
 ```
 
-The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; full schema validation, import and source checking remain later work.
+The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. Full schema validation and import remain later work.
 
 ## Common properties
 
@@ -37,7 +37,7 @@ The commit/date form one baseline: both are null initially and both are populate
 
 A body states the flow or behavior, the evidence, and any code/document discrepancies or unresolved questions. Update source-backed content only within granted write authority. Do not advance a verification date just because a file was reformatted, a template was copied or a translation was produced.
 
-These properties enable future checking; they are not a freshness result. A missing baseline means verification is unavailable. A source change is a review signal, not proof of semantic error. Relevant working-tree changes and untracked dependencies remain considerations for P2-3/P2-6.
+These properties are inputs to the source checker, not a freshness result by themselves. A missing baseline means verification is unavailable. A source change is a review signal, not proof of semantic error. Relevant working-tree changes and untracked dependencies remain considerations for P2-3/P2-6.
 
 ## Written notes
 
@@ -47,4 +47,4 @@ Written notes preserve the developer's ideas, choices, questions and observation
 
 Shared agent-facing templates and generated compiled knowledge use English. User-authored originals keep their language. A requested translation preserves meaning without a maintained paired file or a second task authority.
 
-Actual project import, source validation, review reports and controlled updates belong to later roadmap tasks. Acceptance of this schema does not mark example notes or future imports as verified.
+Actual project import, full note-schema validation, review reports and controlled updates belong to later roadmap tasks. Acceptance of this schema does not mark example notes or future imports as verified.
