@@ -1,0 +1,11 @@
+schema_version = 1
+
+[workspace]
+project_root = "../../projects"
+
+[preferences]
+reading_language = "en"
+reply_language = "en"
+time_zone = "UTC"
+
+[repos]
