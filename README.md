@@ -1,10 +1,10 @@
 # Uzime Brain
 
-A working foundation for project memory and working methods in Claude Code and Codex. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
+A working foundation for source-backed project memory in Claude Code and Codex. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. Project import, source freshness, translation and agent installation are planned; they are not implemented here.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. Project import and source freshness are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
 
 ## Layout
 
@@ -18,9 +18,10 @@ Real vault content is ignored by Git. Copy templates only when you choose to con
 
 ## Try the foundation
 
-Python 3.12+ and Git are sufficient; no third-party Python packages or model calls are required.
+Use Python 3.12+ and Git. The configuration checker uses only the standard library; the repo-map lint uses PyYAML. No model calls are required.
 
 ```bash
+python -m pip install -r requirements.txt
 python core/scripts/config.py examples/vault.toml
 python -m unittest discover -s tests -v
 ```
