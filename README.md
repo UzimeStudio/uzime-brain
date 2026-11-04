@@ -4,7 +4,7 @@ A working foundation for source-backed project memory in Claude Code and Codex. 
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
 
 ## Layout
 
@@ -18,11 +18,12 @@ Real vault content is ignored by Git. Copy templates only when you choose to con
 
 ## Try the foundation
 
-Use Python 3.12+ and Git. The configuration checker uses only the standard library; the repo-map lint uses PyYAML. No model calls are required.
+Use Python 3.12+ and Git. The configuration checker uses only the standard library; the repo-map lint uses PyYAML and the link checker uses markdown-it-py. No model calls are required.
 
 ```bash
 python -m pip install -r requirements.txt
 python core/scripts/config.py examples/vault.toml
+python core/scripts/links.py .
 python -m unittest discover -s tests -v
 ```
 

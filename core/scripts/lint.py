@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from config import load_config
+from links import check_links
 
 
 class UniqueSafeLoader(yaml.SafeLoader):
@@ -94,6 +95,7 @@ def lint_projects(config_path, projects_path):
             resolved.append(record)
         except (OSError, ValueError, yaml.YAMLError) as error:
             findings.append({**record, "reason": str(error)})
+    findings.extend(check_links(projects)["findings"])
     return {"resolved": resolved, "findings": findings}
 
 

@@ -1,0 +1,27 @@
+# Link checks and CI
+
+P2-4 adds deterministic, read-only link checks. No model calls or remote URL requests are made.
+
+```bash
+python -m pip install -r requirements.txt
+python core/scripts/links.py .
+python core/scripts/lint.py /path/to/vault/vault.toml /path/to/vault/projects
+```
+
+The first check examines Markdown under the explicit root, including product documentation, templates and fictional examples. The project lint also includes link findings within its explicit project-note root, alongside repository mapping findings. A resolved mapping is not a claim that the note has no broken links. Links outside that selected root are rejected; select the vault root with the standalone checker when notes link across vault areas.
+
+## Supported targets
+
+- CommonMark inline/reference links and images, including encoded spaces and angle-bracket destinations.
+- Obsidian wikilinks/embeds, aliases and paths, with `.md` inference for notes. Short names must resolve uniquely; use a qualified path when ambiguous.
+- Relative Markdown targets resolve from their note directory. Leading `/` means the selected root; it never grants access to the machine root. Qualified wikilinks try the root and note directory and reject ambiguous results.
+
+Code fences, indented/inline code and YAML frontmatter are not navigation links. Existing files/directories are checked; fragments and Obsidian block ids are not validated. Remote/custom-scheme destinations are not fetched or checked for availability. Machine-absolute Windows paths, file URIs and targets resolving outside the selected root are findings. Raw HTML attributes and undefined CommonMark reference syntax are outside this check's scope.
+
+Hidden directories, node_modules, Python bytecode directories and symlink directories are excluded from traversal. Symlinked Markdown notes are findings instead of being read. A linked file resolving outside the root is rejected. The command never repairs, removes, rewrites or publishes files.
+
+JSON findings identify the note, target and block-start line when available, plus a reason. Exit `0`: no findings; `1`: findings; `2`: the root cannot be inspected. Empty roots produce zero checked notes, not evidence of a valid imported project. Project lint retains its existing mapping findings/exit conventions. Schema completeness and source freshness remain separate checks.
+
+## CI evidence
+
+The existing Linux/macOS/Windows matrix installs the pinned parser dependencies and runs `links.py .` as a normal failing CI step. A newly broken supported local link makes that command return `1` and the job fail; it is not swallowed as an expected failure. Unit tests separately demonstrate failing and repaired fixtures, Markdown/reference/image and Obsidian navigation, ambiguity, scope escape, ignored code and read-only behavior. Real private vault data is not used in CI.
