@@ -14,6 +14,6 @@ Read a configuration by explicit path; never assume a user's home directory or c
 
 Absolute repository paths are allowed, so repositories need not be under a single project root. Home expansion uses the current platform's normal `~` behavior. There is no environment-variable interpolation.
 
-`core/scripts/config.py` checks TOML, schema version, table/field types and required strings, then resolves paths without traversing repositories. It does not validate repository existence, Git history, language availability or the time-zone database. Such checks belong to the relevant later feature. Failure returns a non-zero exit status and a short error. Nothing is written.
+`core/scripts/config.py` checks TOML, schema version, table/field types and required strings, then resolves paths without traversing repositories. It does not validate repository existence, Git history, language availability or the time-zone database. The separate [repo-map lint](repo-map-lint.md) checks the Git roots referenced by notes; history and freshness checks remain later work. Failure returns a non-zero exit status and a short error. Nothing is written.
 
 The checker does not read identity files or install agent rules. Add real values only to the ignored `vault/vault.toml`; the checked-in example uses fictional relative paths.

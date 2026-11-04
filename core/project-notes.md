@@ -11,7 +11,7 @@ vault/projects/<repo-id>/
     <Project> - <Idea>.md
 ```
 
-The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. This contract does not implement a note reader, importer or source checker.
+The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; full schema validation, import and source checking remain later work.
 
 ## Common properties
 

@@ -1,0 +1,18 @@
+# Repository-map lint
+
+P2-2 resolves a note's `repo` id through the explicit [configuration](configuration.md), never by its title, folder name, current directory or a fixed home path.
+
+```bash
+python -m pip install -r requirements.txt
+python core/scripts/lint.py /path/to/vault/vault.toml /path/to/vault/projects
+```
+
+Both arguments are explicit. The second limits inspection to Markdown files in that project-note tree; identity, other vault areas and repository contents are not scanned. The command reads only YAML frontmatter and asks Git for the mapped working-tree root. It never changes notes, config, source files, verification dates or the Git index. Python bytecode caching may occur normally in the tool directory.
+
+The config-relative project root and per-repo relative/absolute paths have the same meaning as in the configuration checker. Separate repository locations and Git worktrees are supported. The mapped path must be the working-tree root; a directory inside a larger Git repository is rejected. Missing, inaccessible or non-Git paths are findings, not silently replaced by another repository. Only repositories referenced by notes are checked, once per id per invocation. No cross-run cache is used. Symlinked note files are reported rather than read; linked directories are not traversed.
+
+Output is local JSON with resolved note/repo/path records and findings with reasons. Exit status: `0` all inspected mappings resolved, `1` note/mapping findings, `2` configuration or project-directory failure. An empty project directory yields empty lists: it does not demonstrate an import. Local output can contain private repository paths; it is not automatically uploaded or committed.
+
+A resolved mapping is **not a freshness result**. This slice does not validate the full note schema, commits, source paths, note links or claims. Source-change states, baseline handling and pending-review reports remain P2-3 and later work. The fictional example repository is intentionally not initialized as a separate Git repository, so linting its notes reports an invalid root until used with a real mapped repository; it is not a verified sample.
+
+PyYAML parses YAML using its safe loader; no object construction or agent/model calls are performed. Tests create isolated temporary Git repositories, including an external path and a linked worktree, rather than reading a user's real projects.
