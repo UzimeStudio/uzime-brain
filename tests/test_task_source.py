@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -94,6 +95,7 @@ path = "source"
         (self.project / 'Loose.md').write_text('---\ntitle: Loose\ntype: written\nrepo: demo\n---\n', encoding='utf-8')
         self.assert_finding('"vault-note:Loose.md"', "inside the project's notes/ folder")
 
+    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
     def test_symlinked_targets_do_not_count(self):
         outside = self.base / 'outside.md'
         outside.write_text('x', encoding='utf-8')
