@@ -20,7 +20,7 @@ Start with repository guidance, README, dependency manifests and entry points. F
 - **Light:** one project card covering purpose, verified stack/entry points, recorded status, important limits and navigation. No speculative module pages.
 - **Full:** the card plus useful module, flow and decision-summary notes. Propose the boundaries from actual architecture; a fixed number of pages is not a goal. Create only pages with distinct reusable knowledge.
 
-Ask for the authoritative task location if context does not supply it. Link to it rather than duplicating tasks; `task_source: null` remains explicit while undecided. Do not invent product decisions or user-written ideas.
+Choose the task location with the developer; see [task authority](../../project-notes.md#task-authority). If the request or context does not name one, look in the mapped repository for evidence (a task, roadmap or TODO file it already keeps, a tracker the README points to) and ask one question: offer what you found first, then a vault note, then `none`. Do not assume a GitHub remote means issues are used. The answer becomes the card's single `task_source`; link to it and never copy tasks. A vault note is a new developer-owned file in `notes/`: propose it in the draft like any other file, with a heading and no invented tasks. If no answer comes, leave `task_source: null` and list it as an open question. Do not invent product decisions or user-written ideas.
 
 ## Draft, then obtain approval
 
@@ -36,4 +36,4 @@ Record literal source paths actually inspected. Pair `source_commit` and `verifi
 
 Run Brain's existing checks on the approved output; see [validation and boundary cases](references/validation.md) only at this stage or when a case is unclear. Repair within the approved scope or report failures; do not regenerate user writing or silently advance a baseline. Stop at the approved project scope; no recursive discovery, automatic delegation or benchmark runs.
 
-Return the created/changed paths, depth, source baseline or limits, task authority, checks/results and remaining questions. Distinguish structural checks from model-behavior evidence. Automatic installation/client discovery remains Setup work; this package can be read directly from a Brain checkout.
+Return the created/changed paths, depth, source baseline or limits, the selected task authority or that it is still open, checks/results and remaining questions. Distinguish structural checks from model-behavior evidence. Automatic installation/client discovery remains Setup work; this package can be read directly from a Brain checkout.

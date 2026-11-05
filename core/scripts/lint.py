@@ -1,8 +1,9 @@
 import argparse
 import json
+import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import yaml
 
@@ -66,6 +67,56 @@ def check_repository(path):
         raise ValueError("mapped path must be the Git working-tree root, not a subdirectory")
 
 
+CHECKLIST = re.compile(r"^\s*[-*+]\s+\[[ xX]\]", re.MULTILINE)
+TASK_PREFIXES = ("issues:", "repo-file:", "vault-note:")
+
+
+def safe_relative_path(value):
+    path = PurePosixPath(value)
+    return not (not value or "\0" in value or "\\" in value or path.is_absolute() or PureWindowsPath(value).drive
+                or ".git" in path.parts or ".." in path.parts or any(char in value for char in "*?[]"))
+
+
+def card_body(path):
+    text = path.read_text(encoding="utf-8-sig")
+    parts = text.split("---", 2)
+    return parts[2] if len(parts) == 3 else ""
+
+
+def inside_file(root, target):
+    path = root / target
+    return not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(root.resolve())
+
+
+def task_source_findings(note, data, repository):
+    if data.get("type") != "project":
+        return []
+    findings = []
+    value = data.get("task_source")
+    if value is not None and value != "none":
+        kind = next((prefix for prefix in TASK_PREFIXES if isinstance(value, str) and value.startswith(prefix)), None)
+        target = value[len(kind):] if kind else ""
+        if not isinstance(value, str):
+            findings.append("task_source must be one string or null: a project has one authoritative task location")
+        elif kind is None:
+            findings.append("task_source must be null, none, issues:<https URL>, repo-file:<path> or vault-note:<path>")
+        elif kind == "issues:":
+            if not re.fullmatch(r"https://\S+", target):
+                findings.append("task_source issues: needs an https URL without spaces")
+        elif not safe_relative_path(target):
+            findings.append(f"task_source {kind} needs a literal relative path without traversal, globs or Git metadata")
+        elif kind == "repo-file:":
+            if not inside_file(repository, target):
+                findings.append("task_source repo-file: does not exist in the mapped working tree")
+        elif not target.startswith("notes/"):
+            findings.append("task_source vault-note: must point inside the project's notes/ folder")
+        elif not inside_file(note.parent, target):
+            findings.append("task_source vault-note: does not exist inside the project folder")
+    if CHECKLIST.search(card_body(note)):
+        findings.append("project card must not carry a task checklist; link to the authoritative task location instead")
+    return findings
+
+
 def lint_projects(config_path, projects_path):
     config = load_config(config_path)
     projects = Path(projects_path).resolve()
@@ -93,6 +144,8 @@ def lint_projects(config_path, projects_path):
             if checked[repo] is not None:
                 raise ValueError(checked[repo])
             resolved.append(record)
+            for reason in task_source_findings(note, read_frontmatter(note), path):
+                findings.append({**record, "reason": reason})
         except (OSError, ValueError, yaml.YAMLError) as error:
             findings.append({**record, "reason": str(error)})
     findings.extend(check_links(projects)["findings"])
