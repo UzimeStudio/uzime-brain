@@ -25,7 +25,7 @@ If the checker is unavailable, disclose the missing check and use directly inspe
 
 Separate the note's recorded claim, present source evidence and your inference when they differ. Cite the relevant source file/function and the note used; explain only limitations material to the current answer. No fixed report is needed for an ordinary lookup.
 
-A check does not authorize changing verification dates/commits, notes, source repositories or the index. Offer a focused note correction if useful; writing or advancing metadata needs the appropriate authority and actual inspection. Controlled refresh is separate P2-11 work, import uses Add Project, and report generation is P2-10. Do not launch agents or model benchmarks for this workflow. Client-wide discovery/installation remains Setup work; the repository entry can route to this package now.
+A check does not authorize changing verification dates/commits, notes, source repositories or the index. Offer a focused note correction if useful; writing or advancing metadata needs the appropriate authority and actual inspection. Controlled refresh is the [update-project-note](../update-project-note/SKILL.md) workflow, import uses Add Project, and report generation is P2-10. Do not launch agents or model benchmarks for this workflow. Client-wide discovery/installation remains Setup work; the repository entry can route to this package now.
 
 ## Manual acceptance cases
 
