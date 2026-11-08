@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to Brain are recorded here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); versioning is described in [core/releasing.md](core/releasing.md). There is no tagged release yet.
+
+## [Unreleased]
+
+### Added
+
+- Product foundation: `core/` and `vault/` ownership split, English working principles, user-local templates, workspace configuration contract and checker, cross-platform CI ([#1](https://github.com/UzimeStudio/uzime-brain/pull/1)).
+- Project-note contract: project card, compiled notes with source scope and baseline, and developer-written notes ([#2](https://github.com/UzimeStudio/uzime-brain/pull/2)).
+- Repo-map lint that resolves a note's repository id through the explicit configuration ([#3](https://github.com/UzimeStudio/uzime-brain/pull/3)).
+- Source-change checker with three states (no tracked-source change detected, review needed, cannot verify), covering committed, staged, unstaged and untracked changes ([#4](https://github.com/UzimeStudio/uzime-brain/pull/4)).
+- Link checker; broken local Markdown links fail lint and CI ([#5](https://github.com/UzimeStudio/uzime-brain/pull/5)).
+- Add Project skill: draft-first light and full import of an existing repository ([#7](https://github.com/UzimeStudio/uzime-brain/pull/7)).
+- Use Project Note skill: check sources before relying on a compiled note ([#8](https://github.com/UzimeStudio/uzime-brain/pull/8)).
+- Runnable fictional example in an independent sandbox Git repository ([#9](https://github.com/UzimeStudio/uzime-brain/pull/9)).
+- One authoritative task location per project, recorded as `task_source` and checked by lint ([#10](https://github.com/UzimeStudio/uzime-brain/pull/10)).
+- Pending-review report: a Markdown list of notes whose sources changed, for Obsidian or any editor ([#11](https://github.com/UzimeStudio/uzime-brain/pull/11)).
+- Update Project Note skill and `refresh.py`, which advances a note's verification baseline only after the changed sources were listed as inspected ([#12](https://github.com/UzimeStudio/uzime-brain/pull/12)).
+- Safe-install engine: preview, plan-hash approval, backups and rollback for writes to the user's own files ([#15](https://github.com/UzimeStudio/uzime-brain/pull/15)).
+- README start-in-three-steps, update guide and release process (this change).
+
+### Changed
+
+- macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
+
+### Upgrade notes
+
+None: there is no earlier release to upgrade from.
