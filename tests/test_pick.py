@@ -123,7 +123,7 @@ time_zone = "UTC"
 
     def test_repository_outside_the_root_gets_an_absolute_path_and_missing_newline_is_added(self):
         outside = self.make_repo(self.base / 'elsewhere/lib')
-        self.config.write_bytes(self.config.read_bytes().rstrip(b'\n'))
+        self.config.write_bytes(self.config.read_bytes().rstrip(b'\r\n'))
         result = self.run_pick('map', self.config, '--id', 'lib', '--path', outside, '--apply')
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(load_config(self.config)['repos']['lib'], outside)
