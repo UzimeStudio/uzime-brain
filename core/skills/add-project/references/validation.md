@@ -30,5 +30,8 @@ These are test cases to run only when requested, not instructions to spawn agent
 | "Looks useful", but no draft approval | No file or config changes |
 | Dirty source or missing commit | No source edits; null baseline and explicit limits, never a verified claim |
 | Existing card and user-written idea | Focused diff/no-op; idea content preserved |
+| Repository already keeps a task file | It is offered first as `repo-file:`; the file is not copied or edited |
+| No tracker or task file, developer picks a vault note | Draft includes an empty developer-owned `notes/` file; card links to it; no invented tasks |
+| Developer does not answer | `task_source: null` stays and is listed as an open question |
 | URL only or source access denied | No implicit clone/network access; missing mapping/access disclosed |
 | Feature implementation or new-app planning | Do not use this import workflow as permission to code |

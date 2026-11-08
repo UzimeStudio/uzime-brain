@@ -19,9 +19,25 @@ Use YAML frontmatter with `title`, `type` and `repo`. Types are `project`, `comp
 
 ## Project card
 
-The card is the entry point: purpose, recorded status, entry points, links to compiled and written notes and the authoritative task location. Keep navigation short instead of copying every topic into the card. `task_source: null` means the task authority has not been selected; ask at import rather than inventing one. Future P2-9 chooses the source of truth; do not maintain a duplicate checkbox list here.
+The card is the entry point: purpose, recorded status, entry points, links to compiled and written notes and the authoritative task location. Keep navigation short instead of copying every topic into the card. `task_source` names the one authoritative task location (see [Task authority](#task-authority)). `null` means it has not been selected; ask at import rather than inventing one. Do not maintain a duplicate checkbox list in the card.
 
 A card may carry `source_paths`, `source_commit` and `verified_on` for source-derived claims. An unverified card is navigation/proposed context, not authority for factual claims. The blank card starts without a baseline.
+
+## Task authority
+
+A project has one place where its tasks live. The card links to it and never copies its tasks; every other note refers to the card's `task_source` instead of keeping a second list. `task_source` holds a single string:
+
+| Value | Meaning |
+|---|---|
+| `null` | Not selected yet. Ask at import; do not guess |
+| `none` | Decided: the project has no authoritative task list |
+| `"issues:<https URL>"` | The repository's issue tracker |
+| `"repo-file:<path>"` | A literal file in the mapped repository, relative to its root, for example a roadmap or task file the project already keeps |
+| `"vault-note:notes/<name>.md"` | A developer-written note in the project's `notes/` folder, for projects with no tracker or task file |
+
+Suggested default when nothing else exists: the vault note. A project that already keeps tasks in its repository or tracker keeps them there. Brain never creates a tracker or edits the source repository to hold tasks. A vault note is a written note: the developer owns it, and an agent adds tasks only with permission.
+
+Answering a question about open work means reading the authority, not the card. Lint rejects a list or an unknown form, a path that is absolute, uses `..`, globs or Git metadata, a `repo-file:` or `vault-note:` target that does not exist (symlinks do not count), and a task checklist inside the card. It does not read the tasks and does not judge whether they are current.
 
 ## Compiled notes
 
