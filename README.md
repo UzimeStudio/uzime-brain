@@ -4,7 +4,22 @@ A working foundation for source-backed project memory in Claude Code and Codex. 
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here. General skill workflows and orchestration belong to separate repositories under the roadmap’s three-repository decision.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here.
+
+## First release and repository boundaries
+
+The first release targets a complete project-memory loop in **Brain**: a new user clones `UzimeStudio/uzime-brain`. The workflows needed for that loop belong here, alongside the memory tools:
+
+- Setup and project selection.
+- Add Project, with light/full import and one authoritative task location.
+- On-use source verification.
+- Controlled updates of compiled notes after source inspection.
+
+These workflows are planned, not installed or implemented by this README change. The commands below exercise the tools currently available.
+
+The three-repository split remains: **Skills** owns general workflows such as Project Start/Brief, requested-language translation, daily briefing and note capture; **Orchestration** owns delegation and agent/model/effort policy. Neither repository is required for Brain's first release. Their repository names and delivery are still pending. These boundaries are approved in [roadmap PR #21 / decision 0014](https://github.com/UzimeStudio/roadmap/pull/21).
+
+Brain will also manage installation of shared code rules and the optional Claude Code attribution setting. Global changes must be explicitly authorized, previewed, backed up and reversible. Default rules await the [research in roadmap issue #22](https://github.com/UzimeStudio/roadmap/issues/22); no installer, global settings or rule defaults are changed here.
 
 ## Layout
 
