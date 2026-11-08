@@ -2,22 +2,18 @@
 title: Demo - Overview
 type: compiled
 repo: demo
-source_paths: [README.md]
+source_paths: [README.md, app.py]
 source_commit: null
 verified_on: null
 ---
 
 # Demo - Overview
 
-An unverified fixture illustrating source declarations. No Git commit or verification date is fabricated.
+This fictional fixture describes the greeting flow in `app.py`: trim the name, reject blank input, and return `Hello, <name>!`. `README.md` documents the command.
 
-## Declared source
+## Evidence and limits
 
-`README.md` relative to the configured demo repository is the intended source. The example repository is static fixture content, not a separately initialized Git repository. A future checker must report an unavailable baseline instead of treating this note as verified.
-
-## Scope
-
-No application behavior, deployment or imported project knowledge is asserted.
+The checked-in fixture has a null baseline. The runnable demo copies the fictional sources into an independent Git repository, checks the Ada/blank cases and only then records that repository's commit and the UTC fixture-check date in the generated copy. This scripted fixture verification is not a real project import or model-behavior evaluation.
 
 ## Related notes
 
