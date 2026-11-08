@@ -1,53 +1,79 @@
 # Uzime Brain
 
-A working foundation for source-backed project memory in Claude Code and Codex. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
+Source-backed project memory for Claude Code and Codex. Brain keeps short notes about your projects (what a module does, how a flow works, what was decided), records which source files each note rests on, and tells you and your agent when those files changed so a note is not trusted blindly. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
 
-## Current scope
+Brain is work in progress and has no tagged release yet. Its benefits are hypotheses until they are measured on a fixed task set (roadmap phase P5); nothing here claims saved tokens or better answers.
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Import is provided as the Add Project agent workflow below; no standalone importer, client-wide installation or review-report generator is implemented here.
+## Start in three steps
 
-## First release and repository boundaries
+You need Python 3.12 or newer, Git, and an agent such as Claude Code or Codex. No model call is made by the tools below.
 
-The first release targets a complete project-memory loop in **Brain**: a new user clones `UzimeStudio/uzime-brain`. The workflows needed for that loop belong here, alongside the memory tools:
+**1. Get Brain and check that it works.**
 
-- Setup and project selection.
-- Add Project, with light/full import and one authoritative task location.
-- On-use source verification.
-- Controlled updates of compiled notes after source inspection.
+```bash
+git clone https://github.com/UzimeStudio/uzime-brain.git
+cd uzime-brain
+python -m pip install -r requirements.txt
+python core/scripts/demo.py /absolute/path/to/a-new-folder
+```
 
-The [Add Project skill](core/skills/add-project/SKILL.md) now defines a draft-first light/full import workflow using the existing tools. It is an agent procedure, not a standalone importer or an installed client integration. The [Use Project Note skill](core/skills/use-project-note/SKILL.md) supplies on-use source verification through the repository entry. Setup, client-wide discovery/installation and controlled refresh remain planned. The commands below exercise the tools currently available.
+The last command builds a fictional sandbox project in a **new** folder and runs every check on it, so you can see what the tools report before touching a real project.
 
-The three-repository split remains: **Skills** owns general workflows such as Project Start/Brief, requested-language translation, daily briefing and note capture; **Orchestration** owns delegation and agent/model/effort policy. Neither repository is required for Brain's first release. Their repository names and delivery are still pending. These boundaries are approved in [roadmap PR #21 / decision 0014](https://github.com/UzimeStudio/roadmap/pull/21).
+**2. Tell Brain where your projects live.** Copy two templates into the ignored `vault/` folder and fill them in:
 
-Brain will also manage installation of shared code rules and the optional Claude Code attribution setting. Global changes must be explicitly authorized, previewed, backed up and reversible. Default rules await the [research in roadmap issue #22](https://github.com/UzimeStudio/roadmap/issues/22); no installer, global settings or rule defaults are changed here.
+```bash
+cp core/templates/vault.toml vault/vault.toml
+cp core/templates/Me.local.md vault/Me.local.md
+python core/scripts/config.py vault/vault.toml
+```
 
-## Add an existing project
+In `vault/vault.toml`, `workspace.project_root` is the folder that holds your repositories (the template assumes a `projects` folder next to the Brain checkout), and each `[repos.<id>]` entry names one repository by a short stable id. `vault/` is excluded from Git, so your paths and notes stay on your machine. On Windows use `copy` instead of `cp`.
 
-Ask the agent to read [Add Project](core/skills/add-project/SKILL.md), providing the Brain checkout, local config, target vault, selected repository and light/full depth. It will inspect relevant sources and propose concrete drafts before requesting write approval. The repository agent entry routes import requests to the same package; installing it into Claude Code or Codex discovery directories remains Setup work.
+**3. Import a project with your agent.** Open the Brain checkout in your agent and ask it to read `AGENTS.md`, then say which repository to add and whether you want a light import (one project card) or a full one (card plus module, flow and decision notes). The agent follows [Add Project](core/skills/add-project/SKILL.md): it reads the repository, shows you the exact note drafts, and writes only after you approve them.
+
+After that, the everyday loop is:
+
+| You want to | Ask the agent to | Reference |
+|---|---|---|
+| Answer a question from your notes | Check the sources first | [Use Project Note](core/skills/use-project-note/SKILL.md) |
+| See which notes may be out of date | Generate the pending-review list | [Pending-review report](core/pending-review.md) |
+| Bring a changed note back in line | Update it from an approved draft | [Update Project Note](core/skills/update-project-note/SKILL.md), [controlled updates](core/note-updates.md) |
+
+A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
+
+## What is not there yet
+
+- **Setup.** Steps 2 and 3 are manual today. A guided Setup, project picker and code-rule selection are planned (roadmap phase P3).
+- **Client-wide installation.** Brain does not put itself into your agent's global files or skill folders. The [safe-install engine](core/install.md) can do that for a spec you write, with a preview, backups and rollback, but it ships no rule content and installs nothing by default.
+- **Evidence that new users succeed.** The steps above have not yet been tried by someone who did not write them.
+
+## Staying up to date
+
+See the [update guide](core/updating.md). In short: your notes, configuration and installed copies live outside the product files, so updating Brain does not touch them.
 
 ## Layout
 
 | Path | Owner | Purpose |
 |---|---|---|
-| `core/` | Product | Shared rules, templates and tools |
+| `core/` | Product | Rules, templates, tools and skills |
 | `examples/` | Product | Fictional, reproducible sample data |
-| `vault/` | User | Local identity, settings, projects and notes |
+| `vault/` | You | Local identity, settings, projects and notes; ignored by Git |
 
-Real vault content is ignored by Git. Copy templates only when you choose to configure a local workspace; never commit identity or local repository paths into product sources. File ownership is described in [core/ownership.md](core/ownership.md).
+File ownership is described in [core/ownership.md](core/ownership.md).
 
-## Try the foundation
+## Tools
 
-Use Python 3.12+ and Git. The configuration checker uses only the standard library; the repo-map lint uses PyYAML and the link checker uses markdown-it-py. No model calls are required.
+All tools are explicit about the paths they read, run without a network or model call, and are covered by `python -m unittest discover -s tests`.
 
-```bash
-python -m pip install -r requirements.txt
-python core/scripts/config.py examples/vault.toml
-python core/scripts/links.py .
-python -m unittest discover -s tests -v
-```
+| Tool | What it does |
+|---|---|
+| `core/scripts/config.py` | Checks the workspace configuration ([contract](core/configuration.md)) |
+| `core/scripts/lint.py` | Resolves each note's repository id and checks task location and links ([repo-map lint](core/repo-map-lint.md)) |
+| `core/scripts/links.py` | Fails on broken local Markdown links ([link checks](core/link-checks.md)) |
+| `core/scripts/sources.py` | Reports whether a note's declared sources changed ([source checks](core/source-checks.md)) |
+| `core/scripts/review.py` | Writes the pending-review Markdown list ([report](core/pending-review.md)) |
+| `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
+| `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
+| `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
 
-Try the [runnable fictional example](examples/README.md) to exercise repo mapping, local links and source checks with an independent sandbox Git repository. Its setup refuses existing destinations and leaves real projects untouched.
-
-For local settings, copy `core/templates/vault.toml` to `vault/vault.toml` and `core/templates/Me.local.md` to `vault/Me.local.md`, then fill the local values. Existing files must be reviewed before replacement. These are manual instructions, not an installer.
-
-[Project-note contract](core/project-notes.md) · [Configuration contract](core/configuration.md) · [Working principles](core/working-principles.md) · [MIT license](LICENSE)
+[Project-note contract](core/project-notes.md) · [Working principles](core/working-principles.md) · [Releasing](core/releasing.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
