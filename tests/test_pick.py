@@ -1,0 +1,176 @@
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PICK = ROOT / 'core/scripts/pick.py'
+sys.path.insert(0, str(ROOT / 'core/scripts'))
+from config import load_config  # noqa: E402
+
+
+class PickerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.projects = self.base / 'projects'
+        self.projects.mkdir()
+        self.app = self.make_repo(self.projects / 'My App!', 'package.json', 'README.md')
+        self.nested = self.make_repo(self.projects / 'org/Tool_Two', 'pyproject.toml')
+        (self.projects / 'plain-folder').mkdir()
+        (self.projects / 'notes.txt').write_text('x', encoding='utf-8')
+        self.make_repo(self.projects / 'node_modules/dep')
+        self.make_repo(self.projects / '.hidden')
+        self.make_repo(self.projects / 'My App!/inside')
+        self.vault = self.base / 'vault'
+        self.vault.mkdir()
+        self.config = self.vault / 'vault.toml'
+        self.config.write_text('''# my notes
+schema_version = 1
+
+[workspace]
+project_root = "../projects"
+
+[preferences]
+reading_language = "en"
+reply_language = "en"
+time_zone = "UTC"
+
+[repos]
+''', encoding='utf-8')
+
+    def make_repo(self, path, *files):
+        path.mkdir(parents=True)
+        subprocess.run(['git', 'init', '--quiet', str(path)], check=True)
+        for name in files:
+            (path / name).write_text('x', encoding='utf-8')
+        return path.resolve()
+
+    def run_pick(self, *args):
+        return subprocess.run([sys.executable, '-B', str(PICK), *map(str, args)], cwd=self.base, capture_output=True, text=True)
+
+    def listing(self, *extra):
+        result = self.run_pick('list', self.config, *extra)
+        return result, (json.loads(result.stdout) if result.stdout else None)
+
+    def digest(self):
+        return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(self.base.rglob('*')) if p.is_file() and '.git' not in p.parts}
+
+    def test_list_finds_repositories_with_safe_unique_ids_and_hints(self):
+        before = self.digest()
+        result, report = self.listing()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = {item['folder']: item for item in report['candidates']}
+        self.assertEqual(sorted(found), ['My App!', 'Tool_Two'])
+        self.assertEqual(found['My App!']['suggested_id'], 'my-app')
+        self.assertEqual(found['Tool_Two']['suggested_id'], 'tool-two')
+        self.assertEqual(found['My App!']['found'], ['package.json', 'README.md'])
+        self.assertEqual(found['Tool_Two']['found'], ['pyproject.toml'])
+        self.assertEqual(self.digest(), before)
+
+    def test_depth_one_skips_nested_and_never_lists_repos_inside_repos_hidden_or_vendor(self):
+        _, report = self.listing('--depth', '1')
+        self.assertEqual([item['folder'] for item in report['candidates']], ['My App!'])
+        _, deep = self.listing('--depth', '4')
+        folders = [item['folder'] for item in deep['candidates']]
+        for hidden in ('dep', '.hidden', 'inside'):
+            self.assertNotIn(hidden, folders)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    def test_symlinked_folders_are_not_followed(self):
+        outside = self.make_repo(self.base / 'elsewhere/repo')
+        (self.projects / 'link').symlink_to(outside)
+        _, report = self.listing()
+        self.assertNotIn('link', [item['folder'] for item in report['candidates']])
+
+    def test_already_mapped_repository_is_marked_and_ids_do_not_collide(self):
+        self.config.write_text(self.config.read_text(encoding='utf-8') + '[repos.tool-two]\npath = "org/Tool_Two"\n', encoding='utf-8')
+        self.make_repo(self.projects / 'Tool Two')
+        _, report = self.listing()
+        found = {item['path']: item for item in report['candidates']}
+        self.assertEqual(found[str(self.nested)]['already_mapped_as'], 'tool-two')
+        ids = [item['suggested_id'] for item in report['candidates']]
+        self.assertEqual(len(ids), len(set(ids)))
+        other = [item for item in report['candidates'] if item['folder'] == 'Tool Two'][0]
+        self.assertEqual(other['suggested_id'], 'tool-two-2')
+
+    def test_missing_project_root_is_an_error(self):
+        self.config.write_text(self.config.read_text(encoding='utf-8').replace('../projects', '../nowhere'), encoding='utf-8')
+        self.assertEqual(self.listing()[0].returncode, 2)
+
+    def test_map_dry_run_shows_the_entry_and_writes_nothing(self):
+        before = self.digest()
+        result = self.run_pick('map', self.config, '--id', 'my-app', '--path', self.app)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['applied'])
+        self.assertEqual(report['would_append'], '[repos.my-app]\npath = "My App!"')
+        self.assertEqual(self.digest(), before)
+
+    def test_apply_appends_only_and_the_config_resolves(self):
+        original = self.config.read_bytes()
+        self.assertEqual(self.run_pick('map', self.config, '--id', 'my-app', '--path', self.app, '--apply').returncode, 0)
+        self.assertTrue(self.config.read_bytes().startswith(original))
+        self.assertIn(b'# my notes', self.config.read_bytes())
+        self.assertEqual(load_config(self.config)['repos']['my-app'], self.app)
+        self.assertEqual(self.run_pick('map', self.config, '--id', 'tool', '--path', self.nested, '--apply').returncode, 0)
+        self.assertEqual(sorted(load_config(self.config)['repos']), ['my-app', 'tool'])
+
+    def test_repository_outside_the_root_gets_an_absolute_path_and_missing_newline_is_added(self):
+        outside = self.make_repo(self.base / 'elsewhere/lib')
+        self.config.write_bytes(self.config.read_bytes().rstrip(b'\r\n'))
+        result = self.run_pick('map', self.config, '--id', 'lib', '--path', outside, '--apply')
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(load_config(self.config)['repos']['lib'], outside)
+        self.assertIn(json.dumps(str(outside)).encode(), self.config.read_bytes())
+
+    def test_refusals_leave_the_config_untouched(self):
+        self.assertEqual(self.run_pick('map', self.config, '--id', 'my-app', '--path', self.app, '--apply').returncode, 0)
+        before = self.config.read_bytes()
+        plain = self.projects / 'plain-folder'
+        (self.app / 'src').mkdir()
+        cases = {
+            'duplicate id': ['--id', 'my-app', '--path', self.nested],
+            'same repo twice': ['--id', 'other', '--path', self.app],
+            'not a git repo': ['--id', 'plain', '--path', plain],
+            'subfolder of a repo': ['--id', 'sub', '--path', self.app / 'src'],
+            'missing path': ['--id', 'gone', '--path', self.projects / 'gone'],
+            'bad id': ['--id', 'Bad Id', '--path', self.nested],
+        }
+        for name, args in cases.items():
+            with self.subTest(name=name):
+                result = self.run_pick('map', self.config, *args, '--apply')
+                self.assertEqual(result.returncode, 2, name + result.stdout)
+                self.assertEqual(self.config.read_bytes(), before)
+        duplicate = self.run_pick('map', self.config, '--id', 'my-app', '--path', self.nested, '--apply')
+        self.assertIn('already mapped', duplicate.stderr)
+
+    def test_a_config_that_does_not_resolve_afterwards_is_restored(self):
+        original = self.config.read_bytes()
+        runner = self.base / 'run.py'
+        runner.write_text(f'''import sys
+sys.path.insert(0, {str(ROOT / "core/scripts")!r})
+import pick
+real = pick.load_config
+calls = []
+def fake(path):
+    calls.append(1)
+    if len(calls) > 1:
+        raise ValueError("cannot resolve")
+    return real(path)
+pick.load_config = fake
+sys.exit(pick.main())
+''', encoding='utf-8')
+        result = subprocess.run([sys.executable, '-B', str(runner), 'map', str(self.config), '--id', 'my-app', '--path', str(self.app), '--apply'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.config.read_bytes(), original)
+
+
+if __name__ == '__main__':
+    unittest.main()

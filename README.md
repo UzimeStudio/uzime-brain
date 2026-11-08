@@ -74,6 +74,7 @@ All tools are explicit about the paths they read, run without a network or model
 | `core/scripts/review.py` | Writes the pending-review Markdown list ([report](core/pending-review.md)) |
 | `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
 | `core/scripts/rules.py` | Lists the optional [code rules](core/code-rules.md) and writes an install spec for the ones you choose |
+| `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault/vault.toml` ([project picker](core/project-picker.md)) |
 | `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
 | `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
 

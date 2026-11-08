@@ -19,11 +19,12 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - Update Project Note skill and `refresh.py`, which advances a note's verification baseline only after the changed sources were listed as inspected ([#12](https://github.com/UzimeStudio/uzime-brain/pull/12)).
 - Safe-install engine: preview, plan-hash approval, backups and rollback for writes to the user's own files ([#15](https://github.com/UzimeStudio/uzime-brain/pull/15)).
 - README start-in-three-steps, update guide and release process ([#16](https://github.com/UzimeStudio/uzime-brain/pull/16)).
-- Optional shared code rules: a short catalog (working principles pre-selected; no-code-comments and Conventional Commits optional) and `rules.py`, which writes an install spec for the rules you choose (this change).
+- Optional shared code rules: a short catalog (working principles pre-selected; no-code-comments and Conventional Commits optional) and `rules.py`, which writes an install spec for the rules you choose ([#17](https://github.com/UzimeStudio/uzime-brain/pull/17)).
+- The install engine can set named keys in a JSON settings file (`kind = "json"`), used for the optional Claude Code attribution setting ([#18](https://github.com/UzimeStudio/uzime-brain/pull/18)).
+- Project picker (`pick.py`): lists local Git repositories under the project root and appends the chosen one to the configuration after a dry run ([#19](https://github.com/UzimeStudio/uzime-brain/pull/19)).
 
 ### Changed
 
-- The install engine can set named keys in a JSON settings file (`kind = "json"`), used for the optional Claude Code attribution setting (this change).
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
 
 ### Upgrade notes
