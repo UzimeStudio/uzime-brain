@@ -21,6 +21,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - README start-in-three-steps, update guide and release process ([#16](https://github.com/UzimeStudio/uzime-brain/pull/16)).
 - Optional shared code rules: a short catalog (working principles pre-selected; no-code-comments and Conventional Commits optional) and `rules.py`, which writes an install spec for the rules you choose ([#17](https://github.com/UzimeStudio/uzime-brain/pull/17)).
 - The install engine can set named keys in a JSON settings file (`kind = "json"`), used for the optional Claude Code attribution setting ([#18](https://github.com/UzimeStudio/uzime-brain/pull/18)).
+- Setup skill and `setup.py`: form-style first-time setup that writes local identity and configuration and, only where chosen, code rules, the Claude Code attribution setting and skill links, always through approved previews ([#20](https://github.com/UzimeStudio/uzime-brain/pull/20)).
 - Project picker (`pick.py`): lists local Git repositories under the project root and appends the chosen one to the configuration after a dry run ([#19](https://github.com/UzimeStudio/uzime-brain/pull/19)).
 
 ### Changed
