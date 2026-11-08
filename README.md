@@ -19,7 +19,7 @@ python core/scripts/demo.py /absolute/path/to/a-new-folder
 
 The last command builds a fictional sandbox project in a **new** folder and runs every check on it, so you can see what the tools report before touching a real project.
 
-**2. Tell Brain where your projects live.** Copy two templates into the ignored `vault/` folder and fill them in:
+**2. Tell Brain where your projects live.** Open the Brain checkout in your agent and ask it to set Brain up (it follows the [Setup skill](core/skills/setup/SKILL.md): a few questions, a draft of each file, and nothing written until you approve). Or do it by hand: copy two templates into the ignored `vault/` folder and fill them in:
 
 ```bash
 cp core/templates/vault.toml vault/vault.toml
@@ -43,8 +43,8 @@ A change in a source file is a signal to look again, not proof that a note is wr
 
 ## What is not there yet
 
-- **Setup.** Steps 2 and 3 are manual today. A guided Setup, project picker and code-rule selection are planned (roadmap phase P3).
-- **Client-wide installation.** Brain does not put itself into your agent's global files or skill folders. The [safe-install engine](core/install.md) can do that for a spec you write, with a preview, backups and rollback, and `rules.py` can write a spec for the optional [code rules](core/code-rules.md); nothing is installed unless you choose it.
+- **A tried Setup.** The Setup skill exists but has not been run with a real agent by anyone yet; its checks are on the files and plans it produces, not on how an agent follows it. Step 2 by hand is the fallback.
+- **Automatic installation.** Brain never puts itself into your agent's global files or skill folders on its own. Setup can do it for the items you choose, through the [safe-install engine](core/install.md) with a preview, backups and rollback, and `rules.py` can write a spec for the optional [code rules](core/code-rules.md); nothing is installed unless you choose it.
 - **Evidence that new users succeed.** The steps above have not yet been tried by someone who did not write them.
 
 ## Staying up to date
@@ -74,6 +74,7 @@ All tools are explicit about the paths they read, run without a network or model
 | `core/scripts/review.py` | Writes the pending-review Markdown list ([report](core/pending-review.md)) |
 | `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
 | `core/scripts/rules.py` | Lists the optional [code rules](core/code-rules.md) and writes an install spec for the ones you choose |
+| `core/scripts/setup.py` | Writes `vault/vault.toml` and `vault/Me.local.md` from your answers, and install specs for attribution and skill links ([setup tools](core/setup.md)) |
 | `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault/vault.toml` ([project picker](core/project-picker.md)) |
 | `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
 | `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |

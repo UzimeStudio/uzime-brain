@@ -1,0 +1,171 @@
+import argparse
+import json
+import re
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from config import load_config
+
+PRODUCT = Path(__file__).resolve().parents[2]
+TEMPLATES = PRODUCT / "core/templates"
+SKILLS = PRODUCT / "core/skills"
+LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
+LABEL = re.compile(r"[a-z0-9]{1,16}")
+TRANSLATION = ("Shared Brain files stay in English. Replies come in your reply language. To read something in another language, "
+               "ask for a translation of that note or section; it is produced for that request only and no translated copy is kept.")
+
+
+def single_line(name, value, limit=200):
+    if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value or len(value) > limit:
+        raise ValueError(f"{name} must be one non-empty line of at most {limit} characters")
+    return value.strip()
+
+
+def render_config(args):
+    template = (TEMPLATES / "vault.toml").read_text(encoding="utf-8")
+    values = {"project_root": args.project_root, "reading_language": args.reading_language,
+              "reply_language": args.reply_language, "time_zone": args.time_zone}
+    for key, value in values.items():
+        pattern = re.compile(rf'^({key} = ).*$', re.MULTILINE)
+        if len(pattern.findall(template)) != 1:
+            raise ValueError(f"template vault.toml no longer has exactly one {key} line")
+        template = pattern.sub(lambda match: match.group(1) + json.dumps(value), template, count=1)
+    return template
+
+
+def render_identity(args):
+    template = (TEMPLATES / "Me.local.md").read_text(encoding="utf-8")
+    values = {"Name": f" {args.name}", "Reading language": f" {args.reading_language}", "Reply language": f" {args.reply_language}",
+              "Time zone": f" {args.time_zone}", "Working preferences": "".join(f"\n  - {line}" for line in args.preference)}
+    for label, value in values.items():
+        pattern = re.compile(rf"^- {re.escape(label)}:$", re.MULTILINE)
+        if len(pattern.findall(template)) != 1:
+            raise ValueError(f"template Me.local.md no longer has exactly one '{label}' line")
+        template = pattern.sub(lambda match: f"- {label}:{value}", template, count=1)
+    return template
+
+
+def cmd_init(args):
+    vault = Path(args.vault).absolute()
+    if not vault.is_dir():
+        raise ValueError("vault folder does not exist")
+    args.name = single_line("name", args.name)
+    for field in ("reading_language", "reply_language"):
+        if not LANGUAGE.fullmatch(getattr(args, field) or ""):
+            raise ValueError(f"{field.replace('_', '-')} must be a language identifier such as en or tr")
+    args.time_zone = single_line("time-zone", args.time_zone, 64)
+    args.project_root = single_line("project-root", args.project_root)
+    args.preference = [single_line("preference", line) for line in args.preference]
+    files = {"vault.toml": render_config(args), "Me.local.md": render_identity(args)}
+    existing = [name for name in files if (vault / name).exists() or (vault / name).is_symlink()]
+    if existing:
+        raise ValueError("already exists, never overwritten: " + ", ".join(existing) + "; edit the existing file by hand")
+    with tempfile.TemporaryDirectory() as scratch:
+        probe = Path(scratch) / "vault.toml"
+        probe.write_text(files["vault.toml"], encoding="utf-8", newline="\n")
+        load_config(probe)
+        parsed = tomllib.loads(files["vault.toml"])
+        if parsed["workspace"]["project_root"] != args.project_root or parsed["preferences"]["time_zone"] != args.time_zone:
+            raise ValueError("the rendered configuration does not round-trip")
+    report = {"vault": str(vault), "applied": args.apply, "files": {name: str(vault / name) for name in files},
+              "translation": TRANSLATION}
+    if not args.apply:
+        report["draft"] = files
+    else:
+        written = []
+        try:
+            for name, text in files.items():
+                (vault / name).write_text(text, encoding="utf-8", newline="\n")
+                written.append(vault / name)
+            load_config(vault / "vault.toml")
+        except (OSError, ValueError):
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def parse_targets(values):
+    targets = []
+    for value in values:
+        label, separator, path = value.partition("=")
+        if not separator or not LABEL.fullmatch(label):
+            raise ValueError("targets must look like label=path with a short lowercase label such as claude")
+        target = Path(path).expanduser()
+        if not target.is_absolute():
+            raise ValueError("target paths must be absolute or start with ~")
+        targets.append((label, target))
+    if not targets or len({label for label, _ in targets}) != len(targets):
+        raise ValueError("give at least one target, each with a unique label")
+    return targets
+
+
+def write_new(output, text):
+    output = Path(output).absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError("output exists; choose a new path (an existing spec is never overwritten)")
+    if not output.parent.is_dir():
+        raise ValueError("output folder does not exist")
+    output.write_text(text, encoding="utf-8", newline="\n")
+    return output
+
+
+def cmd_attribution(args):
+    lines = ["schema_version = 1", ""]
+    for label, target in parse_targets(args.target):
+        lines += ["[[item]]", f'id = "claude-attribution-{label}"', 'kind = "json"', f"target = {json.dumps(str(target))}", "",
+                  "[item.set]", '"attribution.commit" = ""', '"attribution.pr" = ""', ""]
+    output = write_new(args.output, "\n".join(lines))
+    print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code",
+                      "next": "preview it with core/scripts/install.py plan; nothing has been changed"}, indent=2))
+    return 0
+
+
+def cmd_skills(args):
+    available = sorted(path.name for path in SKILLS.iterdir() if (path / "SKILL.md").is_file())
+    chosen = list(dict.fromkeys(args.skill)) or available
+    unknown = [name for name in chosen if name not in available]
+    if unknown:
+        raise ValueError("unknown skill: " + ", ".join(unknown) + "; available: " + ", ".join(available))
+    lines = ["schema_version = 1", ""]
+    for label, folder in parse_targets(args.folder):
+        for name in chosen:
+            lines += ["[[item]]", f'id = "{name}-{label}"', 'kind = "link"', f"target = {json.dumps(str(folder / name))}",
+                      f"source = {json.dumps(str(SKILLS / name))}", ""]
+    output = write_new(args.output, "\n".join(lines))
+    print(json.dumps({"spec": str(output), "skills": chosen, "next": "preview it with core/scripts/install.py plan; nothing has been linked"}, indent=2))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Write the files Setup needs, after you have approved the draft")
+    commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init", help="write vault/vault.toml and vault/Me.local.md; dry run unless --apply")
+    init.add_argument("--vault", type=Path, required=True)
+    init.add_argument("--name", required=True)
+    init.add_argument("--reading-language", required=True)
+    init.add_argument("--reply-language", required=True)
+    init.add_argument("--time-zone", required=True)
+    init.add_argument("--project-root", required=True)
+    init.add_argument("--preference", action="append", default=[], help="a working preference; repeatable")
+    init.add_argument("--apply", action="store_true")
+    attribution = commands.add_parser("attribution", help="write an install spec that hides Claude Code commit and PR attribution")
+    attribution.add_argument("--target", action="append", default=[], help="label=absolute path of settings.json; repeatable")
+    attribution.add_argument("--output", required=True)
+    skills = commands.add_parser("skills", help="write an install spec that links Brain skills into an agent's skill folder")
+    skills.add_argument("--skill", action="append", default=[], help="skill name; default is all")
+    skills.add_argument("--folder", action="append", default=[], help="label=absolute path of the agent's skills folder; repeatable")
+    skills.add_argument("--output", required=True)
+    args = parser.parse_args()
+    try:
+        return {"init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
+    except (OSError, ValueError, UnicodeDecodeError) as error:
+        print(f"Cannot run setup command: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

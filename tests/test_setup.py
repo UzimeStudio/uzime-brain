@@ -1,0 +1,186 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ROOT / 'core/scripts/setup.py'
+INSTALL = ROOT / 'core/scripts/install.py'
+sys.path.insert(0, str(ROOT / 'core/scripts'))
+from config import load_config  # noqa: E402
+
+ANSWERS = ['--name', 'Ada Lovelace', '--reading-language', 'en', '--reply-language', 'tr', '--time-zone', 'Europe/Istanbul',
+           '--project-root', '~/Projects']
+
+
+class SetupBase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.vault = self.base / 'vault'
+        self.vault.mkdir()
+
+    def run_setup(self, *args):
+        return subprocess.run([sys.executable, '-B', str(SETUP), *map(str, args)], cwd=self.base, capture_output=True, text=True)
+
+    def run_install(self, *args):
+        return subprocess.run([sys.executable, '-B', str(INSTALL), *map(str, args)], capture_output=True, text=True)
+
+
+class InitTests(SetupBase):
+    def init(self, *extra, answers=None):
+        return self.run_setup('init', '--vault', self.vault, *(answers or ANSWERS), *extra)
+
+    def test_dry_run_shows_the_draft_and_writes_nothing(self):
+        result = self.init('--preference', 'Short answers')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertFalse(report['applied'])
+        self.assertEqual(sorted(report['draft']), ['Me.local.md', 'vault.toml'])
+        self.assertEqual(list(self.vault.iterdir()), [])
+        self.assertIn('no translated copy is kept', report['translation'])
+
+    def test_apply_writes_a_valid_configuration_and_identity(self):
+        result = self.init('--preference', 'Short answers', '--preference', 'Ask before refactoring', '--apply')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = load_config(self.vault / 'vault.toml')
+        self.assertEqual(config['preferences'], {'reading_language': 'en', 'reply_language': 'tr', 'time_zone': 'Europe/Istanbul'})
+        self.assertEqual(config['project_root'], Path('~/Projects').expanduser().resolve())
+        self.assertEqual(config['repos'], {})
+        identity = (self.vault / 'Me.local.md').read_text(encoding='utf-8')
+        for line in ('- Name: Ada Lovelace', '- Reading language: en', '- Reply language: tr', '- Time zone: Europe/Istanbul',
+                     '- Working preferences:\n  - Short answers\n  - Ask before refactoring\n'):
+            self.assertIn(line, identity)
+        self.assertEqual(sorted(path.name for path in self.vault.iterdir()), ['Me.local.md', 'vault.toml'])
+
+    def test_no_preferences_leaves_the_template_line(self):
+        self.assertEqual(self.init('--apply').returncode, 0)
+        self.assertIn('- Working preferences:\n\nKeep secrets', (self.vault / 'Me.local.md').read_text(encoding='utf-8'))
+
+    def test_hostile_values_cannot_break_the_toml(self):
+        answers = ['--name', 'Ada "Q" \\ Lovelace', '--reading-language', 'en', '--reply-language', 'en',
+                   '--time-zone', 'UTC', '--project-root', 'C:\\Users\\ada\\My "Projects"']
+        self.assertEqual(self.init('--apply', answers=answers).returncode, 0)
+        parsed = tomllib.loads((self.vault / 'vault.toml').read_text(encoding='utf-8'))
+        self.assertEqual(parsed['workspace']['project_root'], 'C:\\Users\\ada\\My "Projects"')
+        self.assertEqual(list(parsed), ['schema_version', 'workspace', 'preferences', 'repos'])
+        self.assertIn('- Name: Ada "Q" \\ Lovelace', (self.vault / 'Me.local.md').read_text(encoding='utf-8'))
+
+    def test_existing_files_are_never_overwritten(self):
+        for name in ('vault.toml', 'Me.local.md'):
+            with self.subTest(name=name):
+                for path in self.vault.iterdir():
+                    path.unlink()
+                (self.vault / name).write_text('mine\n', encoding='utf-8')
+                result = self.init('--apply')
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('never overwritten', result.stderr)
+                self.assertEqual([p.name for p in self.vault.iterdir()], [name])
+                self.assertEqual((self.vault / name).read_text(encoding='utf-8'), 'mine\n')
+
+    def test_invalid_answers_are_refused_without_writing(self):
+        bad = {
+            'multi-line name': ['--name', 'Ada\nLovelace'],
+            'empty name': ['--name', ' '],
+            'bad language': ['--reply-language', 'turkish language'],
+            'bad language start': ['--reading-language', '1en'],
+            'empty root': ['--project-root', ''],
+            'multi-line time zone': ['--time-zone', 'UTC\nx = 1'],
+        }
+        for name, override in bad.items():
+            with self.subTest(name=name):
+                answers = dict(zip(ANSWERS[::2], ANSWERS[1::2]))
+                answers.update(dict(zip(override[::2], override[1::2])))
+                flat = [item for pair in answers.items() for item in pair]
+                self.assertEqual(self.init('--apply', answers=flat).returncode, 2, name)
+                self.assertEqual(list(self.vault.iterdir()), [], name)
+        self.assertEqual(self.run_setup('init', '--vault', self.base / 'nowhere', *ANSWERS).returncode, 2)
+
+    def test_multiline_preference_is_refused(self):
+        self.assertEqual(self.init('--preference', 'a\nb', '--apply').returncode, 2)
+        self.assertEqual(list(self.vault.iterdir()), [])
+
+    def test_failure_after_writing_removes_what_was_written(self):
+        runner = self.base / 'run.py'
+        runner.write_text(f'''import sys
+sys.path.insert(0, {str(ROOT / "core/scripts")!r})
+import setup
+real = setup.load_config
+calls = []
+def fake(path):
+    calls.append(1)
+    if len(calls) > 1:
+        raise ValueError("cannot resolve")
+    return real(path)
+setup.load_config = fake
+sys.argv = ["setup.py", "init", "--vault", {str(self.vault)!r}, *{ANSWERS!r}, "--apply"]
+sys.exit(setup.main())
+''', encoding='utf-8')
+        result = subprocess.run([sys.executable, '-B', str(runner)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(list(self.vault.iterdir()), [])
+
+
+class SpecTests(SetupBase):
+    def setUp(self):
+        super().setUp()
+        self.home = self.base / 'home'
+        (self.home / '.claude/skills').mkdir(parents=True)
+        (self.home / '.agents/skills').mkdir(parents=True)
+        self.settings = self.home / '.claude/settings.json'
+        self.spec = self.base / 'install.toml'
+
+    def test_attribution_spec_previews_as_a_json_change_and_installs_nothing(self):
+        self.settings.write_text('{"model": "x"}\n', encoding='utf-8')
+        result = self.run_setup('attribution', '--target', f'claude={self.settings}', '--output', self.spec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), '{"model": "x"}\n')
+        plan = json.loads(self.run_install('plan', self.spec).stdout)
+        step = plan['steps'][0]
+        self.assertEqual((step['id'], step['action']), ('claude-attribution-claude', 'set_json'))
+        self.assertEqual([c['path'] for c in step['changes']], ['attribution.commit', 'attribution.pr'])
+        self.assertTrue(all(c['to'] == '' for c in step['changes']))
+
+    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    def test_skills_spec_links_every_skill_then_rolls_back(self):
+        folders = ['--folder', f'claude={self.home / ".claude/skills"}', '--folder', f'codex={self.home / ".agents/skills"}']
+        self.assertEqual(self.run_setup('skills', *folders, '--output', self.spec).returncode, 0)
+        plan = json.loads(self.run_install('plan', self.spec).stdout)
+        names = sorted(path.name for path in (ROOT / 'core/skills').iterdir() if (path / 'SKILL.md').is_file())
+        self.assertEqual(len(plan['steps']), 2 * len(names))
+        self.assertTrue(all(step['action'] == 'create_link' for step in plan['steps']))
+        state = self.base / 'state'
+        self.assertEqual(self.run_install('apply', self.spec, '--state', state, '--plan-hash', plan['plan_hash']).returncode, 0)
+        for name in names:
+            self.assertEqual((self.home / '.claude/skills' / name).resolve(), (ROOT / 'core/skills' / name).resolve())
+            self.assertTrue((self.home / '.agents/skills' / name / 'SKILL.md').is_file())
+        self.assertEqual(self.run_install('rollback', '--state', state).returncode, 0)
+        self.assertEqual(list((self.home / '.claude/skills').iterdir()), [])
+
+    def test_skill_choice_and_refusals(self):
+        folder = f'claude={self.home / ".claude/skills"}'
+        self.assertEqual(self.run_setup('skills', '--skill', 'add-project', '--folder', folder, '--output', self.spec).returncode, 0)
+        self.assertEqual(len(json.loads(self.run_install('plan', self.spec).stdout)['steps']), 1)
+        other = self.base / 'other.toml'
+        cases = {
+            'unknown skill': ['skills', '--skill', 'nope', '--folder', folder, '--output', other],
+            'relative folder': ['skills', '--folder', 'claude=skills', '--output', other],
+            'duplicate label': ['skills', '--folder', folder, '--folder', f'claude={self.home}', '--output', other],
+            'no folder': ['skills', '--output', other],
+            'attribution without target': ['attribution', '--output', other],
+            'attribution relative': ['attribution', '--target', 'claude=settings.json', '--output', other],
+            'existing spec': ['skills', '--folder', folder, '--output', self.spec],
+        }
+        for name, args in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.run_setup(*args).returncode, 2, name)
+        self.assertFalse(other.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
