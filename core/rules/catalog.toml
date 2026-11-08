@@ -1,0 +1,22 @@
+schema_version = 1
+
+# Defaults follow decision 0015 in UzimeStudio/roadmap. A rule is installed only
+# when the user chooses it; "default" is what Setup pre-selects, nothing more.
+
+[[rule]]
+id = "working-principles"
+file = "principles.md"
+default = true
+summary = "Short working principles: state assumptions, least code, change only what is needed, define the check first. Inspired by Andrej Karpathy's observations on LLM coding pitfalls; the benefit is unmeasured."
+
+[[rule]]
+id = "no-code-comments"
+file = "no-code-comments.md"
+default = false
+summary = "A project choice, not a recommendation: the agent writes no code comments. Correct comments that carry real information are not harmful; this option exists for people who prefer none."
+
+[[rule]]
+id = "conventional-commits"
+file = "conventional-commits.md"
+default = false
+summary = "Conventional Commits 1.0.0 messages. Useful when release tooling reads the format."

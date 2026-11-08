@@ -18,7 +18,8 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - Pending-review report: a Markdown list of notes whose sources changed, for Obsidian or any editor ([#11](https://github.com/UzimeStudio/uzime-brain/pull/11)).
 - Update Project Note skill and `refresh.py`, which advances a note's verification baseline only after the changed sources were listed as inspected ([#12](https://github.com/UzimeStudio/uzime-brain/pull/12)).
 - Safe-install engine: preview, plan-hash approval, backups and rollback for writes to the user's own files ([#15](https://github.com/UzimeStudio/uzime-brain/pull/15)).
-- README start-in-three-steps, update guide and release process (this change).
+- README start-in-three-steps, update guide and release process ([#16](https://github.com/UzimeStudio/uzime-brain/pull/16)).
+- Optional shared code rules: a short catalog (working principles pre-selected; no-code-comments and Conventional Commits optional) and `rules.py`, which writes an install spec for the rules you choose (this change).
 
 ### Changed
 

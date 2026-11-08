@@ -44,7 +44,7 @@ A change in a source file is a signal to look again, not proof that a note is wr
 ## What is not there yet
 
 - **Setup.** Steps 2 and 3 are manual today. A guided Setup, project picker and code-rule selection are planned (roadmap phase P3).
-- **Client-wide installation.** Brain does not put itself into your agent's global files or skill folders. The [safe-install engine](core/install.md) can do that for a spec you write, with a preview, backups and rollback, but it ships no rule content and installs nothing by default.
+- **Client-wide installation.** Brain does not put itself into your agent's global files or skill folders. The [safe-install engine](core/install.md) can do that for a spec you write, with a preview, backups and rollback, and `rules.py` can write a spec for the optional [code rules](core/code-rules.md); nothing is installed unless you choose it.
 - **Evidence that new users succeed.** The steps above have not yet been tried by someone who did not write them.
 
 ## Staying up to date
@@ -73,6 +73,7 @@ All tools are explicit about the paths they read, run without a network or model
 | `core/scripts/sources.py` | Reports whether a note's declared sources changed ([source checks](core/source-checks.md)) |
 | `core/scripts/review.py` | Writes the pending-review Markdown list ([report](core/pending-review.md)) |
 | `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
+| `core/scripts/rules.py` | Lists the optional [code rules](core/code-rules.md) and writes an install spec for the ones you choose |
 | `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
 | `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
 
