@@ -22,6 +22,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- Project picker (`pick.py`): lists local Git repositories under the project root and appends the chosen one to the configuration after a dry run (this change).
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
 
 ### Upgrade notes
