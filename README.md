@@ -4,7 +4,7 @@ A working foundation for source-backed project memory in Claude Code and Codex. 
 
 ## Current scope
 
-This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Project import, automatic on-use integration and review-report generation are not implemented here.
+This first slice defines file ownership, English working principles, user-local templates, a versioned configuration contract and a read-only configuration checker. The [project-note contract](core/project-notes.md) and its fictional card/compiled/written examples define the next data layer. A read-only [repo-map lint](core/repo-map-lint.md) resolves note ids to configured Git roots. The [link checker](core/link-checks.md) makes broken local navigation fail CI. A read-only [source-change checker](core/source-checks.md) reports review signals for explicitly selected notes. Import is provided as the Add Project agent workflow below; no standalone importer, automatic on-use integration or review-report generator is implemented here.
 
 ## First release and repository boundaries
 
@@ -15,11 +15,15 @@ The first release targets a complete project-memory loop in **Brain**: a new use
 - On-use source verification.
 - Controlled updates of compiled notes after source inspection.
 
-These workflows are planned, not installed or implemented by this README change. The commands below exercise the tools currently available.
+The [Add Project skill](core/skills/add-project/SKILL.md) now defines a draft-first light/full import workflow using the existing tools. It is an agent procedure, not a standalone importer or an installed client integration. Setup, automatic on-use integration and controlled refresh remain planned. The commands below exercise the tools currently available.
 
 The three-repository split remains: **Skills** owns general workflows such as Project Start/Brief, requested-language translation, daily briefing and note capture; **Orchestration** owns delegation and agent/model/effort policy. Neither repository is required for Brain's first release. Their repository names and delivery are still pending. These boundaries are approved in [roadmap PR #21 / decision 0014](https://github.com/UzimeStudio/roadmap/pull/21).
 
 Brain will also manage installation of shared code rules and the optional Claude Code attribution setting. Global changes must be explicitly authorized, previewed, backed up and reversible. Default rules await the [research in roadmap issue #22](https://github.com/UzimeStudio/roadmap/issues/22); no installer, global settings or rule defaults are changed here.
+
+## Add an existing project
+
+Ask the agent to read [Add Project](core/skills/add-project/SKILL.md), providing the Brain checkout, local config, target vault, selected repository and light/full depth. It will inspect relevant sources and propose concrete drafts before requesting write approval. The repository agent entry routes import requests to the same package; installing it into Claude Code or Codex discovery directories remains Setup work.
 
 ## Layout
 
