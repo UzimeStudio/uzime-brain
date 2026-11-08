@@ -27,6 +27,15 @@ id = "update-project-note"
 kind = "link"              # a symbolic link, for skill discovery
 target = "~/.claude/skills/update-project-note"
 source = "/path/to/uzime-brain/core/skills/update-project-note"
+
+[[item]]
+id = "claude-attribution"
+kind = "json"              # named keys inside a JSON settings file
+target = "~/.claude/settings.json"
+
+[item.set]
+"attribution.commit" = ""  # dotted keys; values are strings, booleans or integers
+"attribution.pr" = ""
 ```
 
 `target` is an absolute path or starts with `~`. Keep the state folder in the ignored vault, for example `vault/.local/install`: it holds copies of the user's files and must not be committed or published. The tool refuses a state folder inside the product's `core`, `examples` or `tests` folders.
@@ -41,6 +50,7 @@ source = "/path/to/uzime-brain/core/skills/update-project-note"
 | `append_block` | The file exists; the block is added at the end and everything else stays byte for byte |
 | `replace_block` | Brain's earlier block is replaced with new content; nothing outside it changes |
 | `create_link` | The link does not exist and its folder does |
+| `set_json` | Named keys in a JSON file are added or changed; the plan lists each key with its old and new value |
 | `unchanged` | Already installed exactly as specified |
 | `refuse` | With a reason. The whole plan is blocked |
 
@@ -50,9 +60,15 @@ source = "/path/to/uzime-brain/core/skills/update-project-note"
 
 **Rollback** undoes the latest run (or `--run`) in reverse order and removes or restores only the managed block: text the user added to the file afterwards stays. A file that this run created is deleted only if nothing else remains in it. A link is removed only if it still points where it was installed. Anything changed since the install is reported as a failure and left alone; the full-file backup remains for manual recovery. `status` shows each recorded item and whether it is still present and unmodified.
 
+**JSON settings** (`kind = "json"`) change only the keys you name, in a file that must be strict JSON (comments, trailing commas, duplicate keys and non-object roots are refused, because they cannot be edited without guessing). The file is rewritten with its own indentation and key order; every other key is kept. A key you already set to a different value is replaced only if the spec says so, and the plan shows the old and new value first. Rollback restores each key's previous value, or removes the key and any object the install created, and leaves keys you changed since; a key whose installed value was changed is reported and left alone.
+
+## Claude Code attribution (P3-5)
+
+Claude Code adds a co-author trailer to commits and an attribution line to pull request text by default. The `attribution` setting changes or hides them: an empty string hides the trailer (`attribution.commit`) or the line (`attribution.pr`) ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). The item above hides both. It is **off by default**: Brain changes this only when you ask, and the choice is yours or your project's, not a quality rule ([decision 0015](https://github.com/UzimeStudio/roadmap/blob/main/docs/decisions/0015-shared-code-rules.md)). Some communities expect AI use to be disclosed, so check the policy of anything you contribute to. Brain never adds a `Signed-off-by` line for you. Codex has no documented equivalent in its official configuration reference, so nothing is offered for it.
+
 ## What it does not do
 
-- It does not choose or ship rule content, install skills on its own, edit JSON settings such as the Claude Code `attribution` setting, or ask the user anything. Those are Setup's separate, consented steps.
+- It does not choose what to install, install skills on its own, or ask the user anything. Those are Setup's separate, consented steps. Which optional code rules exist is a separate catalog.
 - It never replaces an existing file, folder or link that it did not create, never writes through a symbolic link, and never creates missing parent folders (a missing `~/.claude` means the agent is not set up).
 - It does not prove an agent follows an installed rule, and the plan hash binds *what will be written*, not the user's intent.
 - Updating Brain does not change installed copies by itself. After an update, preview the spec again: a changed source shows as `replace_block`.

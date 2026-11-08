@@ -23,6 +23,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- The install engine can set named keys in a JSON settings file (`kind = "json"`), used for the optional Claude Code attribution setting (this change).
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
 
 ### Upgrade notes
