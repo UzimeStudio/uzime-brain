@@ -24,7 +24,7 @@ jobs:
             python: '3.14'
           - os: windows-latest
             python: '3.12'
-          - os: macos-latest
+          - os: macos-15-intel
             python: '3.12'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,5 +39,7 @@ jobs:
         run: python core/scripts/config.py examples/vault.toml
       - name: Check product Markdown links
         run: python core/scripts/links.py .
+      - name: Run isolated fictional example
+        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
       - name: Run deterministic tests
         run: python -m unittest discover -s tests -v
