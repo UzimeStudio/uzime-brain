@@ -50,14 +50,19 @@ def load_spec(path):
         if item_id in seen:
             raise Refusal(f"duplicate item id {item_id!r}")
         seen.add(item_id)
-        if kind not in ("block", "link"):
-            raise Refusal(f"item {item_id}: kind must be block or link")
+        if kind not in ("block", "link", "json"):
+            raise Refusal(f"item {item_id}: kind must be block, link or json")
         target, source = entry.get("target"), entry.get("source")
-        if not isinstance(target, str) or not target.strip() or not isinstance(source, str) or not source.strip():
-            raise Refusal(f"item {item_id}: target and source must be non-empty strings")
+        if not isinstance(target, str) or not target.strip():
+            raise Refusal(f"item {item_id}: target must be a non-empty string")
         target = Path(target).expanduser()
         if not target.is_absolute():
             raise Refusal(f"item {item_id}: target must be an absolute path or start with ~")
+        if kind == "json":
+            items.append({"id": item_id, "kind": kind, "target": target, "source": None, "set": json_settings(item_id, entry)})
+            continue
+        if not isinstance(source, str) or not source.strip():
+            raise Refusal(f"item {item_id}: source must be a non-empty string")
         source = Path(source).expanduser()
         source = (source if source.is_absolute() else path.parent / source).resolve()
         item = {"id": item_id, "kind": kind, "target": target, "source": source}
@@ -72,6 +77,82 @@ def load_spec(path):
             raise Refusal(f"item {item_id}: link source does not exist")
         items.append(item)
     return items
+
+
+KEY = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
+
+
+def json_settings(item_id, entry):
+    values = entry.get("set")
+    if entry.get("source") is not None or not isinstance(values, dict) or not values:
+        raise Refusal(f"item {item_id}: a json item needs a non-empty [item.set] table and no source")
+    for key, value in values.items():
+        if not KEY.fullmatch(key) or not isinstance(value, (str, bool, int)):
+            raise Refusal(f"item {item_id}: setting {key!r} must be a dotted key with a string, boolean or integer value")
+    return dict(values)
+
+
+def parse_json(text):
+    def pairs(items):
+        keys = [key for key, _ in items]
+        if len(keys) != len(set(keys)):
+            raise Refusal("target JSON has duplicate keys; resolve them first")
+        return dict(items)
+    try:
+        data = json.loads(text, object_pairs_hook=pairs)
+    except json.JSONDecodeError as error:
+        raise Refusal(f"target is not valid JSON ({error.msg}); comments and trailing commas are not allowed") from error
+    if not isinstance(data, dict):
+        raise Refusal("target JSON is not an object")
+    return data
+
+
+def same(left, right):
+    return type(left) is type(right) and left == right
+
+
+def walk(data, keys):
+    node = data
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return None, False
+        node = node[key]
+    return node, True
+
+
+def set_values(data, values):
+    changes = []
+    for path, value in values.items():
+        keys = path.split(".")
+        node, created = data, []
+        for index, key in enumerate(keys[:-1]):
+            if key not in node:
+                node[key] = {}
+                created.append(".".join(keys[:index + 1]))
+            elif not isinstance(node[key], dict):
+                raise Refusal(f"{'.'.join(keys[:index + 1])} is not an object in the target")
+            node = node[key]
+        leaf = keys[-1]
+        existed = leaf in node
+        previous = node.get(leaf)
+        if existed and same(previous, value):
+            continue
+        node[leaf] = value
+        changes.append({"path": path, "existed": existed, "previous": previous, "to": value, "created": created})
+    return changes
+
+
+def indent_of(text):
+    if "\n" not in text.strip():
+        return None
+    match = re.search(r"^([ \t]+)\S", text, re.MULTILINE)
+    if not match:
+        return 2
+    return "\t" if match.group(1).startswith("\t") else len(match.group(1))
+
+
+def dump_json(data, indent, trailing):
+    return json.dumps(data, indent=indent, ensure_ascii=False) + ("\n" if trailing else "")
 
 
 def read_target(path):
@@ -91,10 +172,24 @@ def read_target(path):
 
 
 def plan_item(item):
-    result = {"id": item["id"], "kind": item["kind"], "target": str(item["target"]), "source": str(item["source"])}
+    result = {"id": item["id"], "kind": item["kind"], "target": str(item["target"])}
+    if item["source"] is not None:
+        result["source"] = str(item["source"])
     target = item["target"]
     try:
-        if item["kind"] == "block":
+        if item["kind"] == "json":
+            result["settings"] = item["set"]
+            if not os.path.lexists(target):
+                if not target.parent.is_dir():
+                    raise Refusal("target folder does not exist")
+                result.update(action="create_file", current_sha256=None)
+            else:
+                raw, text, _ = read_target(target)
+                result["current_sha256"] = sha(raw)
+                changes = set_values(parse_json(text), item["set"])
+                result["action"] = "set_json" if changes else "unchanged"
+                result["changes"] = [{"path": c["path"], "from": c["previous"] if c["existed"] else None, "to": c["to"]} for c in changes]
+        elif item["kind"] == "block":
             result["source_sha256"] = sha(item["content"])
             if not os.path.lexists(target):
                 if not target.parent.is_dir():
@@ -172,10 +267,25 @@ def write_text(path, text, crlf, mode_from=None):
 
 
 def apply_step(item, step, backups):
-    record = {"id": item["id"], "kind": item["kind"], "target": step["target"], "action": step["action"], "source": step["source"]}
+    record = {"id": item["id"], "kind": item["kind"], "target": step["target"], "action": step["action"], "source": step.get("source")}
     target = item["target"]
     if step["action"] == "unchanged":
         return None
+    if item["kind"] == "json":
+        if step["action"] == "create_file":
+            data = {}
+            record.update(changes=set_values(data, item["set"]), file_created=True)
+            write_text(target, dump_json(data, 2, True), False)
+        else:
+            raw, text, crlf = read_target(target)
+            backups.mkdir(parents=True, exist_ok=True)
+            backup = backups / f"{item['id']}.bak"
+            shutil.copy2(target, backup)
+            data = parse_json(text)
+            record.update(changes=set_values(data, item["set"]), backup=str(backup), before_sha256=sha(raw))
+            write_text(target, dump_json(data, indent_of(text), text.endswith("\n")), crlf, target)
+        record["after_sha256"] = sha(target.read_bytes())
+        return record
     if item["kind"] == "link":
         target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
         return record
@@ -200,6 +310,29 @@ def apply_step(item, step, backups):
     return record
 
 
+def undo_json(record, target, text, crlf):
+    data = parse_json(text)
+    for change in record["changes"]:
+        node, found = walk(data, change["path"].split("."))
+        if not found or not same(node, change["to"]):
+            raise Refusal(f"setting {change['path']} was changed or removed since install")
+    for change in reversed(record["changes"]):
+        keys = change["path"].split(".")
+        parent, _ = walk(data, keys[:-1])
+        if change["existed"]:
+            parent[keys[-1]] = change["previous"]
+        else:
+            del parent[keys[-1]]
+        for created in reversed(change["created"]):
+            holder, _ = walk(data, created.split(".")[:-1])
+            if holder.get(created.split(".")[-1]) == {}:
+                del holder[created.split(".")[-1]]
+    if record.get("file_created") and not data:
+        target.unlink()
+    else:
+        write_text(target, dump_json(data, indent_of(text), text.endswith("\n")), crlf, target)
+
+
 def undo_record(record):
     target = Path(record["target"])
     action = record["action"]
@@ -209,6 +342,9 @@ def undo_record(record):
         target.unlink()
         return
     raw, text, crlf = read_target(target)
+    if record["kind"] == "json":
+        undo_json(record, target, text, crlf)
+        return
     match = block_pattern(record["id"]).search(text)
     if match is None or sha(match.group(2)) != match.group(1):
         raise Refusal("managed block was edited or removed since install")
@@ -300,6 +436,10 @@ def cmd_status(args):
             try:
                 if record["kind"] == "link":
                     ok = target.is_symlink() and target.resolve() == Path(record["source"]).resolve()
+                elif record["kind"] == "json":
+                    data = parse_json(read_target(target)[1])
+                    ok = all(walk(data, c["path"].split("."))[1] and same(walk(data, c["path"].split("."))[0], c["to"])
+                             for c in record["changes"])
                 else:
                     _, text, _ = read_target(target)
                     match = block_pattern(record["id"]).search(text)
