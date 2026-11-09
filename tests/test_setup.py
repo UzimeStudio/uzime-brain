@@ -237,10 +237,21 @@ class DetectTests(SetupBase):
         self.make_repos('Projects', 3)
         self.make_repos('code', 1)
         (self.home / 'dev').mkdir()
+        (self.home / 'Code').mkdir(exist_ok=True)  # the same folder as 'code' on a case-insensitive file system
         report, _ = self.detect()
         counts = [(Path(item['path']).name, item['repositories']) for item in report['project_root_candidates']
                   if Path(item['path']).parent == self.home]
         self.assertEqual(counts, [('Projects', 3), ('code', 1)])
+
+    def test_two_names_for_one_folder_are_listed_once(self):
+        self.make_repos('Projects', 2)
+        try:
+            os.symlink(self.home / 'Projects', self.home / 'projects')
+        except (OSError, NotImplementedError):
+            self.skipTest('symbolic links are not available here')
+        report, _ = self.detect()
+        names = [Path(item['path']).name for item in report['project_root_candidates'] if Path(item['path']).parent == self.home]
+        self.assertEqual(names, ['Projects'])
 
     def test_agent_folders_are_reported_by_existence_only(self):
         (self.home / '.claude/skills').mkdir(parents=True)

@@ -208,7 +208,7 @@ def project_root_candidates(home, checkout):
         folders.append(checkout.parent)
     for folder in folders:
         count = count_repositories(folder) - (1 if folder == checkout.parent and (checkout / ".git").exists() else 0)
-        if count > 0 and not any(item["path"] == str(folder) for item in found):
+        if count > 0 and not any(os.path.samefile(item["path"], folder) for item in found):
             found.append({"path": str(folder), "repositories": count})
     return sorted(found, key=lambda item: -item["repositories"])[:5]
 
