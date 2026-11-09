@@ -20,6 +20,7 @@ Check that your working tree is clean, then fast-forward.
 ```bash
 git status --short
 git pull --ff-only
+# with the checkout's virtual environment active (see the README)
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests
 ```

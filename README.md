@@ -13,11 +13,17 @@ You need Python 3.12 or newer, Git, and an agent such as Claude Code or Codex. N
 ```bash
 git clone https://github.com/UzimeStudio/uzime-brain.git
 cd uzime-brain
+python -m venv .venv
+```
+
+Activate the environment (Linux and macOS: `source .venv/bin/activate`; Windows PowerShell: `.venv\Scripts\Activate.ps1`), then:
+
+```bash
 python -m pip install -r requirements.txt
 python core/scripts/demo.py /absolute/path/to/a-new-folder
 ```
 
-The last command builds a fictional sandbox project in a **new** folder and runs every check on it, so you can see what the tools report before touching a real project.
+The virtual environment keeps the pinned packages out of your system Python. Many Linux distributions refuse a system-wide `pip install` ("externally managed environment"), so skip this only if you know your Python allows it. Run every later `python` command from the same activated environment, or call `.venv/bin/python` (`.venv\Scripts\python.exe` on Windows) directly. The `demo.py` command builds a fictional sandbox project in a **new** folder and runs every check on it, so you can see what the tools report before touching a real project.
 
 **2. Tell Brain where your projects live.** Open the Brain checkout in your agent and ask it to set Brain up (it follows the [Setup skill](core/skills/setup/SKILL.md): a few questions, a draft of each file, and nothing written until you approve). Or do it by hand: copy two templates into the ignored `vault/` folder and fill them in:
 

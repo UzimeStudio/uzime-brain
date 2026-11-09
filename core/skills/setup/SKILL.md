@@ -19,7 +19,7 @@ Get one person from a fresh Brain checkout to a working configuration. Ask, show
 
 Run `python core/scripts/setup.py detect` once. It reads only: the Python and Git versions, whether the pinned requirements import, the Git global `user.name`, the system language and time zone, which agent folders exist (existence only), the repositories counted in common project folders, and whether `vault/vault.toml` and `vault/Me.local.md` exist. It opens no agent memory, settings, instruction file or transcript, writes nothing and makes no network or model call. Do not run separate exploratory commands for what it reports.
 
-If `python_ok` is false, stop and say Python 3.12 or newer is needed. If `requirements_importable` is false, give the exact command `python -m pip install -r requirements.txt` and ask before running it.
+If `python_ok` is false, stop and say Python 3.12 or newer is needed. If `requirements_importable` is false, first look for the checkout's `.venv` and, if it exists, run every Brain command with its Python (`.venv/bin/python`, or `.venv\Scripts\python.exe` on Windows). If there is none, give the README commands (`python -m venv .venv`, then `python -m pip install -r requirements.txt` with that Python) and ask before running them; a system-wide install may be refused as an externally managed environment.
 
 ## 2. Show one prefilled form, ask once
 
