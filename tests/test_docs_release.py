@@ -1,4 +1,7 @@
+import json
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -40,6 +43,35 @@ class ReleaseDocsTests(unittest.TestCase):
             self.assertIn(f'add_parser("{command}"', installer)
         for flag in sorted(set(re.findall(r'(--state|--plan-hash)', guide))):
             self.assertIn(f'"{flag}"', installer)
+
+
+class FirstRunTests(unittest.TestCase):
+    """The first-run path must work where a system-wide pip install is refused (PEP 668)."""
+
+    def test_readme_creates_the_environment_before_installing(self):
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8').replace('\r\n', '\n')
+        start = readme.index('## Start in three steps')
+        step_one = readme[start:readme.index('**2. Tell Brain')]
+        self.assertIn('python -m venv .venv', step_one)
+        self.assertLess(step_one.index('python -m venv .venv'), step_one.index('pip install -r requirements.txt'))
+        self.assertIn('Activate.ps1', step_one)
+        self.assertIn('externally managed', step_one)
+
+    def test_setup_skill_uses_the_checkout_environment(self):
+        skill = (ROOT / 'core/skills/setup/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('.venv', skill)
+        self.assertIn('externally managed environment', skill)
+
+    def test_detect_runs_without_the_pinned_packages(self):
+        """Setup's first command must report missing packages, not crash on importing them."""
+        code = ("import sys, runpy\n"
+                f"sys.path.insert(0, {str(ROOT / 'core/scripts')!r})\n"
+                "sys.modules['yaml'] = None\nsys.modules['markdown_it'] = None\n"
+                "sys.argv = ['setup.py', 'detect']\n"
+                f"runpy.run_path({str(ROOT / 'core/scripts/setup.py')!r}, run_name='__main__')\n")
+        result = subprocess.run([sys.executable, '-B', '-c', code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIs(json.loads(result.stdout)['checks']['requirements_importable'], False)
 
 
 if __name__ == '__main__':
