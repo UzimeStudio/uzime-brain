@@ -182,5 +182,128 @@ class SpecTests(SetupBase):
         self.assertFalse(other.exists())
 
 
+
+class DetectTests(SetupBase):
+    SECRET = 'SECRET-MEMORY-CONTENT-do-not-read'
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.base / 'home'
+        self.home.mkdir()
+        gitconfig = self.base / 'gitconfig'
+        gitconfig.write_text('[user]\n\tname = Ada Lovelace\n\temail = ada@example.invalid\n', encoding='utf-8')
+        self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), GIT_CONFIG_GLOBAL=str(gitconfig),
+                        LANG='tr_TR.UTF-8', TZ='Europe/Istanbul')
+        for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'CODEX_HOME'):
+            self.env.pop(key, None)
+
+    def detect(self, **overrides):
+        env = {**self.env, **overrides}
+        result = subprocess.run([sys.executable, '-B', str(SETUP), 'detect'], cwd=self.base, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout), result.stdout
+
+    def make_repos(self, folder, count):
+        for index in range(count):
+            (self.home / folder / f'repo{index}' / '.git').mkdir(parents=True)
+
+    def test_proposes_values_with_their_sources(self):
+        report, _ = self.detect()
+        self.assertEqual(report['identity']['name'], {'value': 'Ada Lovelace', 'source': 'git config --global user.name'})
+        self.assertEqual(report['languages']['reading']['value'], 'tr')
+        self.assertIn('LANG', report['languages']['reading']['source'])
+        self.assertEqual(report['languages']['reply'], report['languages']['reading'])
+        self.assertEqual(report['time_zone']['value'], 'Europe/Istanbul')
+        self.assertTrue(report['checks']['python_ok'])
+        self.assertTrue(report['checks']['requirements_importable'])
+
+    def test_email_is_never_reported(self):
+        _, raw = self.detect()
+        self.assertNotIn('ada@example.invalid', raw)
+
+    def test_missing_fields_are_listed_together(self):
+        empty = self.base / 'empty-gitconfig'
+        empty.write_text('', encoding='utf-8')
+        report, _ = self.detect(GIT_CONFIG_GLOBAL=str(empty), LANG='C.UTF-8')
+        self.assertIsNone(report['identity']['name'])
+        self.assertIn('name', report['missing'])
+        if sys.platform != 'win32':  # Windows falls back to the display language
+            self.assertIsNone(report['languages']['reading'])
+            self.assertIn('languages', report['missing'])
+        self.assertEqual(report['time_zone']['value'], 'Europe/Istanbul')
+        self.assertNotIn('time_zone', report['missing'])
+
+    def test_project_folder_candidates_are_ranked_by_repository_count(self):
+        self.make_repos('Projects', 3)
+        self.make_repos('code', 1)
+        (self.home / 'dev').mkdir()
+        (self.home / 'Code').mkdir(exist_ok=True)  # the same folder as 'code' on a case-insensitive file system
+        report, _ = self.detect()
+        counts = [(Path(item['path']).name, item['repositories']) for item in report['project_root_candidates']
+                  if Path(item['path']).parent == self.home]
+        self.assertEqual(counts, [('Projects', 3), ('code', 1)])
+
+    def test_two_names_for_one_folder_are_listed_once(self):
+        self.make_repos('Projects', 2)
+        try:
+            os.symlink(self.home / 'Projects', self.home / 'projects')
+        except (OSError, NotImplementedError):
+            self.skipTest('symbolic links are not available here')
+        report, _ = self.detect()
+        names = [Path(item['path']).name for item in report['project_root_candidates'] if Path(item['path']).parent == self.home]
+        self.assertEqual(names, ['Projects'])
+
+    def test_agent_folders_are_reported_by_existence_only(self):
+        (self.home / '.claude/skills').mkdir(parents=True)
+        (self.home / '.claude/CLAUDE.md').write_text(self.SECRET, encoding='utf-8')
+        (self.home / '.claude/settings.json').write_text('{"secret": "%s"}' % self.SECRET, encoding='utf-8')
+        (self.home / '.codex').mkdir()
+        (self.home / '.codex/AGENTS.override.md').write_text(self.SECRET, encoding='utf-8')
+        report, raw = self.detect()
+        self.assertNotIn(self.SECRET, raw)
+        claude, codex = report['agents']['claude'], report['agents']['codex']
+        self.assertTrue(claude['home']['exists'] and claude['skills_folder']['exists'] and claude['instruction_file']['exists'])
+        self.assertTrue(codex['home']['exists'])
+        self.assertTrue(codex['override_file']['exists'])
+        self.assertFalse(codex['instruction_file']['exists'])
+
+    def test_empty_codex_override_does_not_count(self):
+        (self.home / '.codex').mkdir()
+        (self.home / '.codex/AGENTS.override.md').write_text('', encoding='utf-8')
+        report, _ = self.detect()
+        self.assertFalse(report['agents']['codex']['override_file']['exists'])
+
+    def test_codex_home_variable_moves_the_codex_folder(self):
+        elsewhere = self.base / 'elsewhere'
+        elsewhere.mkdir()
+        report, _ = self.detect(CODEX_HOME=str(elsewhere))
+        self.assertEqual(Path(report['agents']['codex']['home']['path']), elsewhere)
+        self.assertTrue(report['agents']['codex']['home']['exists'])
+
+    def test_detect_writes_nothing(self):
+        (self.home / '.claude').mkdir()
+        before = sorted(str(path.relative_to(self.base)) for path in self.base.rglob('*'))
+        self.detect()
+        self.assertEqual(sorted(str(path.relative_to(self.base)) for path in self.base.rglob('*')), before)
+        self.assertFalse((ROOT / 'vault/vault.toml').exists())
+
+    def test_language_and_time_zone_helpers(self):
+        import setup
+        none = lambda: None
+        self.assertEqual(setup.detect_languages({'LANG': 'en_US.UTF-8'}, none)['value'], 'en')
+        self.assertEqual(setup.detect_languages({'LC_ALL': 'de_DE', 'LANG': 'en_US'}, none)['value'], 'de')
+        self.assertEqual(setup.detect_languages({'LANGUAGE': 'tr:en'}, none)['value'], 'tr')
+        for value in ('C', 'C.UTF-8', 'POSIX', ''):
+            self.assertIsNone(setup.detect_languages({'LANG': value}, none), value)
+        zone = self.base / 'timezone'
+        zone.write_text('Europe/Istanbul\n', encoding='utf-8')
+        missing = str(self.base / 'no-localtime')
+        self.assertEqual(setup.detect_time_zone({}, missing, str(zone))['value'], 'Europe/Istanbul')
+        self.assertEqual(setup.detect_time_zone({'TZ': ':UTC'}, missing, str(zone))['value'], 'UTC')
+        self.assertEqual(setup.detect_time_zone({'TZ': 'rm -rf /'}, missing, str(zone))['value'], 'Europe/Istanbul')
+        zone.write_text('../../etc/passwd; x\n', encoding='utf-8')
+        self.assertIsNone(setup.detect_time_zone({}, missing, str(zone)))
+
+
 if __name__ == '__main__':
     unittest.main()
