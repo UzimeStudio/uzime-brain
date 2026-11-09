@@ -15,17 +15,21 @@ Get one person from a fresh Brain checkout to a working configuration. Ask, show
 - No secrets in any file, no network or clone without the developer's explicit go-ahead, no model benchmark, no `pip install` without asking. Keep generated notes and specs in English; reply in the developer's reply language once known.
 - Skip any question the request or context already answers, and say what a skipped optional item means (nothing is installed).
 
-## 1. Check the checkout
+## 1. Detect, read-only
 
-Confirm the Brain checkout path, Python 3.12 or newer and Git. Check that the pinned requirements import (`python -c "import yaml, markdown_it"`). If they do not, give the exact command `python -m pip install -r requirements.txt` and ask before running it.
+Run `python core/scripts/setup.py detect` once. It reads only: the Python and Git versions, whether the pinned requirements import, the Git global `user.name`, the system language and time zone, which agent folders exist (existence only), the repositories counted in common project folders, and whether `vault/vault.toml` and `vault/Me.local.md` exist. It opens no agent memory, settings, instruction file or transcript, writes nothing and makes no network or model call. Do not run separate exploratory commands for what it reports.
 
-## 2. Ask, in one batch
+If `python_ok` is false, stop and say Python 3.12 or newer is needed. If `requirements_importable` is false, give the exact command `python -m pip install -r requirements.txt` and ask before running it.
 
-Use the agent's question form if there is one; otherwise one short numbered list. Offer defaults. Required answers come first.
+## 2. Show one prefilled form, ask once
 
-1. **About you** (local only): name, reading language, reply language (identifiers such as `en` or `tr`), time zone (for example `Europe/Istanbul`), optional one-line working preferences.
-2. **Where projects live:** the folder that holds your repositories.
-3. **Which agents:** Claude Code, Codex or both. This decides the instruction files and skill folders below.
+Build a single form from three sources: the `detect` output, what the request already states, and what is already in your own context about the developer (such as name or language). Use that context as it stands; do not open files to find it. Label every prefilled value with where it came from (for example "from Git config", "from system language"), because a detected value is a guess about the developer, not a fact.
+
+Present the form once, using the agent's question form if there is one, otherwise one short numbered list. Required items show the proposed value to confirm or change. Items `detect` listed under `missing`, or that nothing answered, are collected together as the only things the developer has to type. Optional items default to skip. Wait for one reply and ask a follow-up only for a required answer that is still missing or invalid. A confirmed form is not approval to write: the draft in step 3 is what gets approved. If the developer wants a value taken from a global agent file, they name the file; do not read one to prefill.
+
+1. **About you** (local only): name, reading language, reply language (identifiers such as `en` or `tr`), time zone (for example `Europe/Istanbul`), optional one-line working preferences. Propose the detected values.
+2. **Where projects live:** the folder that holds your repositories. Propose the candidate with the most repositories and list the others.
+3. **Which agents:** Claude Code, Codex or both. Propose the ones whose folders `detect` found. This decides the instruction files and skill folders below.
 4. **Code rules** (optional): show `python core/scripts/rules.py list`; pre-select what the catalog pre-selects and let the developer change it. See [code rules](../../code-rules.md).
 5. **Claude Code attribution** (optional, Claude Code only): hide the commit trailer and pull request line? Default is no and nothing changes. Mention that some projects expect AI use to be disclosed.
 6. **Skill links** (optional): make Brain's skills discoverable to the chosen agents.

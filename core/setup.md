@@ -3,11 +3,16 @@
 The [Setup skill](skills/setup/SKILL.md) asks the questions and keeps the approval boundary. `setup.py` is the deterministic part: it writes only what you approved and never overwrites.
 
 ```bash
+python core/scripts/setup.py detect
 python core/scripts/setup.py init --vault vault --name "Ada" --reading-language en --reply-language tr --time-zone Europe/Istanbul --project-root ~/Projects
 python core/scripts/setup.py init ... --apply
 python core/scripts/setup.py attribution --target claude=~/.claude/settings.json --output vault/.local/specs/attribution.toml
 python core/scripts/setup.py skills --folder claude=~/.claude/skills --folder codex=~/.agents/skills --output vault/.local/specs/skills.toml
 ```
+
+## detect
+
+Read-only. Prints JSON with what Setup can propose from this machine so the agent can show one prefilled form instead of asking each question: `checks` (Python and Git versions, whether the pinned requirements import), `identity.name` (the Git global `user.name`), `languages` (from `LC_ALL`, `LC_MESSAGES`, `LANG` or `LANGUAGE`, or the Windows display language), `time_zone` (from `TZ`, `/etc/localtime` or `/etc/timezone`; empty where the system gives no IANA name, such as Windows), `project_root_candidates` (common project folders and Brain's parent folder with their repository counts, at most five), `agents` (whether each agent's folders and files exist, and for Codex whether a non-empty `AGENTS.override.md` exists), `existing_files` and `missing` (the fields nothing was found for). Every detected value carries its `source`. It does not open any agent memory, settings, instruction file or transcript, writes nothing and makes no network or model call. A detected value is a proposal for the developer to confirm, not an approval to write.
 
 ## init
 

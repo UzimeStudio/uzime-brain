@@ -53,6 +53,23 @@ class SetupSkillContractTests(unittest.TestCase):
         self.assertIn('core/scripts/setup.py', readme)
 
 
+class PrefilledFormTests(unittest.TestCase):
+    """Setup shows one prefilled form from read-only detection instead of asking every question."""
+
+    def test_skill_detects_first_and_asks_once(self):
+        for phrase in ('setup.py detect', 'Show one prefilled form, ask once',
+                       'It opens no agent memory, settings, instruction file or transcript',
+                       'the draft in step 3 is what gets approved', 'do not read one to prefill', 'Label every prefilled value'):
+            self.assertIn(phrase, SKILL)
+        self.assertLess(SKILL.index('## 1. Detect'), SKILL.index('## 2. Show one prefilled form'))
+
+    def test_tool_doc_describes_detect_and_its_limits(self):
+        tools = (ROOT / 'core/setup.md').read_text(encoding='utf-8')
+        self.assertIn('## detect', tools)
+        for phrase in ('Read-only', 'does not open any agent memory', 'not an approval to write'):
+            self.assertIn(phrase, tools)
+
+
 class CodexInstructionPathTests(unittest.TestCase):
     """The verified Codex global-instruction discovery rules must stay in the Setup docs."""
 

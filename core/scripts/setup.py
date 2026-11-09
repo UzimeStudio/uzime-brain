@@ -1,6 +1,8 @@
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -13,6 +15,9 @@ TEMPLATES = PRODUCT / "core/templates"
 SKILLS = PRODUCT / "core/skills"
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 LABEL = re.compile(r"[a-z0-9]{1,16}")
+TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
+PROJECT_FOLDERS = ("Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
+                   "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub")
 TRANSLATION = ("Shared Brain files stay in English. Replies come in your reply language. To read something in another language, "
                "ask for a translation of that note or section; it is produced for that request only and no translated copy is kept.")
 
@@ -140,9 +145,126 @@ def cmd_skills(args):
     return 0
 
 
+def run_quiet(command, env):
+    try:
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def system_language():
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        import locale
+        name = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage())
+    except (AttributeError, OSError):
+        return None
+    return ({"value": name.split("_")[0], "source": "Windows display language"}) if name else None
+
+
+def detect_languages(env, fallback=system_language):
+    for key in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        value = env.get(key, "")
+        match = re.match(r"([a-z]{2,3})(?:[_.@-]|$)", value.split(":")[0])
+        if match:
+            return {"value": match.group(1), "source": f"{key}={value}"}
+    return fallback()
+
+
+def detect_time_zone(env, localtime="/etc/localtime", timezone_file="/etc/timezone"):
+    candidates = []
+    if env.get("TZ"):
+        candidates.append((env["TZ"].lstrip(":"), "TZ"))
+    try:
+        link = os.path.realpath(localtime).replace("\\", "/")
+        if "zoneinfo/" in link:
+            candidates.append((link.split("zoneinfo/", 1)[1].removeprefix("posix/"), localtime))
+    except OSError:
+        pass
+    try:
+        candidates.append((Path(timezone_file).read_text(encoding="utf-8").strip(), timezone_file))
+    except (OSError, UnicodeDecodeError):
+        pass
+    for name, source in candidates:
+        if TIME_ZONE.fullmatch(name):
+            return {"value": name, "source": source}
+    return None
+
+
+def count_repositories(folder):
+    try:
+        return sum(1 for child in list(folder.iterdir())[:300] if child.is_dir() and (child / ".git").exists())
+    except OSError:
+        return 0
+
+
+def project_root_candidates(home, checkout):
+    found = []
+    folders = [home / name for name in PROJECT_FOLDERS]
+    if checkout.parent != home:
+        folders.append(checkout.parent)
+    for folder in folders:
+        count = count_repositories(folder) - (1 if folder == checkout.parent and (checkout / ".git").exists() else 0)
+        if count > 0 and not any(item["path"] == str(folder) for item in found):
+            found.append({"path": str(folder), "repositories": count})
+    return sorted(found, key=lambda item: -item["repositories"])[:5]
+
+
+def exists_flags(**paths):
+    return {name: {"path": str(path), "exists": path.exists()} for name, path in paths.items()}
+
+
+def agent_facts(home, env):
+    claude = home / ".claude"
+    codex = Path(env["CODEX_HOME"]).expanduser() if env.get("CODEX_HOME") else home / ".codex"
+    override = codex / "AGENTS.override.md"
+    return {
+        "claude": exists_flags(home=claude, skills_folder=claude / "skills", instruction_file=claude / "CLAUDE.md",
+                               settings_file=claude / "settings.json"),
+        "codex": {**exists_flags(home=codex, skills_folder=home / ".agents" / "skills", instruction_file=codex / "AGENTS.md"),
+                  "override_file": {"path": str(override), "exists": override.is_file() and override.stat().st_size > 0}},
+    }
+
+
+def detect(home, env, checkout):
+    name = run_quiet(["git", "config", "--global", "user.name"], env)
+    languages = detect_languages(env)
+    time_zone = detect_time_zone(env)
+    roots = project_root_candidates(home, checkout)
+    try:
+        import markdown_it  # noqa: F401
+        import yaml  # noqa: F401
+        requirements = True
+    except ImportError:
+        requirements = False
+    git = run_quiet(["git", "--version"], env)
+    report = {
+        "checks": {"python": sys.version.split()[0], "python_ok": sys.version_info >= (3, 12), "git": git,
+                   "requirements_importable": requirements},
+        "identity": {"name": {"value": name, "source": "git config --global user.name"} if name else None},
+        "languages": {"reading": languages, "reply": languages},
+        "time_zone": time_zone,
+        "project_root_candidates": roots,
+        "agents": agent_facts(home, env),
+        "existing_files": exists_flags(vault_toml=checkout / "vault/vault.toml", identity=checkout / "vault/Me.local.md"),
+    }
+    report["missing"] = [field for field, value in (("name", report["identity"]["name"]), ("languages", languages),
+                                                    ("time_zone", time_zone), ("project_root", roots)) if not value]
+    return report
+
+
+def cmd_detect(args):
+    print(json.dumps(detect(Path.home(), dict(os.environ), PRODUCT), indent=2, sort_keys=True))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Write the files Setup needs, after you have approved the draft")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("detect", help="print what can be proposed from this machine (read-only; no file is written or opened beyond Git settings)")
     init = commands.add_parser("init", help="write vault/vault.toml and vault/Me.local.md; dry run unless --apply")
     init.add_argument("--vault", type=Path, required=True)
     init.add_argument("--name", required=True)
@@ -161,7 +283,7 @@ def main():
     skills.add_argument("--output", required=True)
     args = parser.parse_args()
     try:
-        return {"init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
+        return {"detect": cmd_detect, "init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
     except (OSError, ValueError, UnicodeDecodeError) as error:
         print(f"Cannot run setup command: {error}", file=sys.stderr)
         return 2
