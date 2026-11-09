@@ -108,5 +108,60 @@ class ProcessSkillTests(unittest.TestCase):
                     self.assertNotRegex(text, r'[çğıİöşüÇĞÖŞÜ]', path.name)
 
 
+class ReviewRoundTwoTests(unittest.TestCase):
+    """Rules added after the second independent review."""
+
+    def flat(self, name):
+        return ' '.join(read(SKILLS / name / 'SKILL.md').split())
+
+    def test_verification_never_runs_in_the_building_session(self):
+        verify = self.flat('feature-verify')
+        self.assertIn('Verification never runs in the session that built or fixed the change', verify)
+        self.assertIn('In a sensitive area always use a new session', verify)
+        chain = self.flat('new-feature')
+        self.assertIn('This session never verifies its own build', chain)
+        self.assertIn('session that built or fixed the change never verifies it', ' '.join(read(PROCESS).split()))
+
+    def test_triage_lives_in_the_plan_with_severity_and_fix_commit(self):
+        plan = read(ROOT / 'core/skills/project-start/templates/specs/plans/TEMPLATE.md')
+        self.assertIn('| Finding | Severity | Verdict | Fixed in | Note |', plan)
+        self.assertIn('| Criterion | Planned test | Proven by | Command | Broken on purpose |', plan)
+        build = self.flat('feature-build')
+        self.assertIn('findings have no verdict yet, ask the person for each verdict first', build)
+        self.assertIn('Fixed in column', build)
+        self.assertIn('Low or Info findings', build)
+
+    def test_a_revised_plan_loses_its_approval(self):
+        plan = self.flat('feature-plan')
+        self.assertIn('A revision sets `Status: Awaiting approval` and `Approved by / on: —`', plan)
+        self.assertIn('`Self-check: done`', plan)
+        self.assertIn('reset to `—` whenever the plan is revised', read(PROCESS))
+
+    def test_each_stage_commits_its_file_on_the_branch(self):
+        self.assertIn('Create the branch from `docs/git.md`', self.flat('feature-analyze'))
+        self.assertIn('commit the spec by name on the branch', self.flat('feature-analyze'))
+        self.assertIn('commit the plan by name on the branch', self.flat('feature-plan'))
+        self.assertIn('ANALYZE creates the work\'s branch', ' '.join(read(PROCESS).split()))
+
+    def test_defects_are_reviewed_without_a_spec(self):
+        review = self.flat('feature-review')
+        self.assertIn('**A `fix/` branch:** a report and a reproduction test exist on it.', review)
+        self.assertIn('for a defect into the pull request description', review)
+        self.assertIn('/feature-review fix/<report id>', self.flat('fix-bug'))
+        self.assertIn('for a defect: the report, the reproduction test and the diff', ' '.join(read(ROOT / 'core/agents/brain-reviewer.md').split()))
+
+    def test_the_chain_continues_after_an_approved_gate(self):
+        self.assertIn('once the person approves, continue with the next stage in this same run', self.flat('new-feature'))
+
+    def test_every_status_a_skill_writes_is_a_defined_value(self):
+        fields = read(PROCESS)
+        defined = set(re.findall(r'`(Draft|Approved|In progress|Shipped|Awaiting approval|Superseded|Proposed|Accepted)`', fields))
+        written = set()
+        for name in NAMES:
+            written.update(re.findall(r'`Status: ([A-Za-z ]+?)`', read(SKILLS / name / 'SKILL.md')))
+        self.assertTrue(written)
+        self.assertLessEqual(written, defined, written - defined)
+
+
 if __name__ == '__main__':
     unittest.main()

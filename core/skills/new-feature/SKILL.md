@@ -7,7 +7,7 @@ argument-hint: "<short description of the feature>"
 
 # New feature
 
-Chain the stages of the project's process for: $ARGUMENTS
+Chain the stages of the project's process for the request given with the command: $ARGUMENTS
 
 ## Before anything
 
@@ -16,17 +16,20 @@ Chain the stages of the project's process for: $ARGUMENTS
    - **missing, or `docs/process.md` absent:** stop. Say the project has no process yet and offer Project Start.
    - **strict:** stop with: "Mode is strict: each stage runs in its own session. Start with /feature-analyze." Do nothing else.
    - **lite:** continue.
-3. Look in `specs/active/` for a spec that already covers this request. If one exists, report its `Status` and its plan's approval line, and resume from the next gate. Never open a second spec for the same work.
+3. Look in `specs/active/` for a spec that already covers this request. If one exists, show where it stands (the spec's `Status`, whether the plan is approved) and pick up at the gate it has reached. A request already covered by a spec never gets a twin.
 
 ## The chain (lite)
 
-Run each stage exactly as its own skill describes, with its entry check, and stop at every gate:
+Run each stage as its own skill describes, with its entry check. When a stage reaches its gate, ask
+that gate's one decision; once the person approves, continue with the next stage in this same run.
+The command names below are written with `/`; in Codex they start with `$`.
 
 1. [ANALYZE](../feature-analyze/SKILL.md) → **gate: spec approval** (a quick yes or no, never skipped).
 2. [PLAN](../feature-plan/SKILL.md) → **gate: plan approval**, recorded in the plan.
 3. [BUILD](../feature-build/SKILL.md) → no gate; a deviation from the plan stops the chain.
-4. [REVIEW](../feature-review/SKILL.md) by someone other than the builder: the `brain-reviewer` agent in Claude Code, otherwise ask the person to run `/feature-review` in a new session. Outside sensitive areas, when no criterion needs to be broken on purpose, that independent session may also verify after a clean verdict.
-5. **Gate: triage.** The person marks each finding real, noise, defer or investigate; record it in the plan's Triage table. Real findings go through fix rounds with [BUILD](../feature-build/SKILL.md), followed by another review and triage when the round requires it (`docs/process.md`, Review, triage and fix rounds).
-6. [VERIFY](../feature-verify/SKILL.md) → **gate: ship.** The person decides; the spec moves to `specs/done/` with `Status: Shipped`.
+4. [REVIEW](../feature-review/SKILL.md) by someone other than the builder: the `brain-reviewer` agent in Claude Code, otherwise ask the person to run `/feature-review` in a new session. Outside sensitive areas, ask the reviewer to add the criterion ↔ proof table if its verdict is clean (one-pass review).
+5. **Gate: triage.** Copy the findings into the plan's Triage table under a new review round and ask the person for each verdict (or one decision accepting every listed recommendation). Real findings go through fix rounds with [BUILD](../feature-build/SKILL.md), followed by another review and triage when the round requires it (`docs/process.md`, Review, triage and fix rounds).
+6. **Verification by someone other than the builder.** After a clean one-pass review whose verdict the person confirmed, copy its table into the plan's Criterion ↔ proof map. Otherwise, and always in a sensitive area, ask the person to run [VERIFY](../feature-verify/SKILL.md) in a new session. This session never verifies its own build.
+7. **Gate: ship.** The person ticks the proven criteria and decides; the spec moves to `specs/done/` with `Status: Shipped` in the pull request.
 
 One decision per gate message. Never answer a gate on the person's behalf, and never continue past a gate on silence.

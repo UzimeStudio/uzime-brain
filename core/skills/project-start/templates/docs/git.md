@@ -4,7 +4,7 @@
 
 ## Branches
 
-- New behavior: `feature/<spec number>-<short name>`; there is no branch without a spec.
+- New behavior: `feature/<spec number>-<short name>`; there is no branch without a spec. ANALYZE creates it when the spec gets its number, and the spec, the plan and every gate record are committed there.
 - Changed behavior: `change/<spec number>-<short name>`, from a mini-spec.
 - Defects: `fix/<report id>-<short name>`.
 - Small changes: `trivial/<short name>` (see below).

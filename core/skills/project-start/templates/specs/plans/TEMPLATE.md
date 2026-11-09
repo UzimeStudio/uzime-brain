@@ -17,8 +17,8 @@ this machine needs) and whether it does. -->
 
 ## Criterion ↔ proof map
 
-| Criterion | Proven by | Command | Broken on purpose |
-|---|---|---|---|
+| Criterion | Planned test | Proven by | Command | Broken on purpose |
+|---|---|---|---|---|
 
 ## Build evidence
 
@@ -30,7 +30,7 @@ this machine needs) and whether it does. -->
 
 ## Triage
 
-<!-- One table per review round:
-### Review round 1 — <name>, YYYY-MM-DD
-| Finding | Verdict | Note |
-|---|---|---| -->
+<!-- One table per review round; findings copied from the review report, verdicts from the person:
+### Review round 1 — <reviewer>, YYYY-MM-DD
+| Finding | Severity | Verdict | Fixed in | Note |
+|---|---|---|---|---| -->

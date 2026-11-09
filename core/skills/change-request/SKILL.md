@@ -25,5 +25,5 @@ decision. How small the request sounds decides nothing.
 ## Lanes
 
 - **Change:** run [ANALYZE](../feature-analyze/SKILL.md) with `specs/TEMPLATE-mini.md` (`Source:` filled, changed and at least two preserved behaviors, `Supersedes:` when it replaces a shipped criterion), then the same stages and gates as a feature. In lite mode `/new-feature` may chain them.
-- **Small change:** follow the policy in `docs/git.md`, Small changes: one narrow commit with the verification command green. If it turns out to need a second file or a new test, triage again.
+- **Small change:** follow the policy in `docs/git.md`, Small changes: one narrow commit with the verification command green. If more than one file or a new test proves necessary, it was not small: triage again.
 - **Defect:** hand over to fix-bug with the request as the report.

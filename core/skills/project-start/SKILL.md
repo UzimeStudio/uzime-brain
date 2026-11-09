@@ -61,8 +61,8 @@ Each of these is its own decision message, asked in this order, only when it app
 
 Show the [report](references/report.md) as one page. It records the answers given above; it asks
 nothing new except the single decision to accept the workspace. After acceptance, write it to
-`docs/project-start-report.md` with `NEXT_COMMAND` replaced by the `Next:` line for the chosen mode,
-and commit it. Then offer to add the project to Brain if Brain is available.
+`docs/project-start-report.md` with `NEXT_COMMAND` replaced by the command for the chosen mode (the
+template already says `Next:`), and commit it. Then offer to add the project to Brain if Brain is available.
 
 ## Boundaries
 

@@ -14,6 +14,7 @@ PRODUCT = Path(__file__).resolve().parents[2]
 TEMPLATES = PRODUCT / "core/templates"
 SKILLS = PRODUCT / "core/skills"
 AGENTS = PRODUCT / "core/agents"
+PROCESS_SKILLS = ("new-feature", "feature-analyze", "feature-plan", "feature-build", "feature-review", "feature-verify", "change-request", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 LABEL = re.compile(r"[a-z0-9]{1,16}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
@@ -136,6 +137,9 @@ def cmd_skills(args):
     unknown = [name for name in chosen if name not in available]
     if unknown:
         raise ValueError("unknown skill: " + ", ".join(unknown) + "; available: " + ", ".join(available))
+    family = [name for name in PROCESS_SKILLS if name in available]
+    if any(name in chosen for name in family) and not all(name in chosen for name in family):
+        raise ValueError("the process skills link to each other; choose all of them or none: " + ", ".join(family))
     lines = ["schema_version = 1", ""]
     for label, folder in parse_targets(args.folder):
         for name in chosen:
@@ -147,12 +151,14 @@ def cmd_skills(args):
 
 
 def cmd_agents(args):
-    available = sorted(path.stem for path in AGENTS.glob("*.md"))
+    available = sorted(path.stem for path in AGENTS.glob("*.md") if path.name != "README.md")
+    if not available:
+        raise ValueError("Brain has no agent definitions in core/agents")
     lines = ["schema_version = 1", ""]
     for label, folder in parse_targets(args.folder):
         for name in available:
             lines += ["[[item]]", f'id = "agent-{name}-{label}"', 'kind = "link"', f"target = {json.dumps(str(folder / (name + '.md')))}",
-                      f"source = {json.dumps(str(AGENTS / (name + '.md')))}", ""]
+                      f"source = {json.dumps(str(AGENTS / (name + '.md')))}", "create_folder = true", ""]
     output = write_new(args.output, "\n".join(lines))
     print(json.dumps({"spec": str(output), "agents": available, "next": "preview it with core/scripts/install.py plan; nothing has been linked"}, indent=2))
     return 0
