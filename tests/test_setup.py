@@ -60,7 +60,10 @@ class InitTests(SetupBase):
 
     def test_no_preferences_leaves_the_template_line(self):
         self.assertEqual(self.init('--apply').returncode, 0)
-        self.assertIn('- Working preferences:\n\nKeep secrets', (self.vault / 'Me.local.md').read_text(encoding='utf-8'))
+        identity = (self.vault / 'Me.local.md').read_text(encoding='utf-8')
+        self.assertIn('- Working preferences:\n\n', identity)
+        self.assertNotIn('  - ', identity)
+        self.assertIn('Keep secrets', identity)
 
     def test_hostile_values_cannot_break_the_toml(self):
         answers = ['--name', 'Ada "Q" \\ Lovelace', '--reading-language', 'en', '--reply-language', 'en',

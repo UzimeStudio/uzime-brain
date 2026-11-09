@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -43,6 +44,29 @@ def load_config(path):
     return {"project_root": root, "repos": resolved, "preferences": languages}
 
 
+IDENTITY_LINES = (("Reading language", "reading_language"), ("Reply language", "reply_language"), ("Time zone", "time_zone"))
+
+
+def identity_warnings(config_path, preferences):
+    """Compare the language and time-zone lines of Me.local.md, if it sits next to the configuration, with the configuration.
+
+    The configuration is what Brain's tools read; Me.local.md is the human-facing copy. Disagreement is reported, never
+    treated as invalid, and nothing is read beyond these three lines.
+    """
+    identity = Path(config_path).resolve().parent / "Me.local.md"
+    try:
+        text = identity.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    warnings = []
+    for label, key in IDENTITY_LINES:
+        match = re.search(rf"^- {re.escape(label)}:[ \t]*(\S.*?)[ \t]*$", text, re.MULTILINE)
+        if match and match.group(1).casefold() != preferences[key].casefold():
+            warnings.append(f"{label} is '{match.group(1)}' in Me.local.md but '{preferences[key]}' in the configuration; "
+                            "Brain's tools use the configuration, so make them match")
+    return warnings
+
+
 def main():
     parser = argparse.ArgumentParser(description="Read and validate an explicit local workspace configuration")
     parser.add_argument("config", type=Path)
@@ -52,7 +76,13 @@ def main():
     except (OSError, ValueError) as error:
         print(f"Invalid configuration: {error}", file=sys.stderr)
         return 1
-    print(json.dumps({"status": "valid", "repositories": len(result["repos"])}, sort_keys=True))
+    report = {"status": "valid", "repositories": len(result["repos"])}
+    warnings = identity_warnings(args.config, result["preferences"])
+    if warnings:
+        report["warnings"] = warnings
+        for warning in warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+    print(json.dumps(report, sort_keys=True))
     return 0
 
 

@@ -27,6 +27,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - Project Start skill: a portable, English package that turns an idea into a plan with settled scope, acceptance criteria and reasoned technical decisions, with three helper references and six unrun scenarios ([#24](https://github.com/UzimeStudio/uzime-brain/pull/24)).
 - `setup.py detect`: a read-only scan that proposes name, languages, time zone, project folder and installed agents from the machine, so Setup shows one prefilled form and asks only for what is missing ([#25](https://github.com/UzimeStudio/uzime-brain/pull/25)).
 - Setup trial guide and observation form for watching a first-time user without helping, with assist levels, success steps S1 to S5 and a safety check ([#27](https://github.com/UzimeStudio/uzime-brain/pull/27)).
+- `config.py` warns when the language or time-zone lines of `Me.local.md` disagree with `vault.toml`; the configuration stays authoritative and the check never fails ([#29](https://github.com/UzimeStudio/uzime-brain/pull/29)).
 
 ### Changed
 
