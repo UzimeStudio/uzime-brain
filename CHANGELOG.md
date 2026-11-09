@@ -26,7 +26,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
-- Setup documents the verified Codex global-instruction rules: `~/.codex` (or `CODEX_HOME`), `AGENTS.override.md` first when present, then `AGENTS.md`.
+- Setup documents the verified Codex global-instruction rules: `~/.codex` (or `CODEX_HOME`), `AGENTS.override.md` first when present, then `AGENTS.md` ([#22](https://github.com/UzimeStudio/uzime-brain/pull/22)).
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
 
 ### Upgrade notes
