@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -81,6 +83,18 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fixture.build(ROOT / 'measurement-sandbox-should-not-exist')
         self.assertFalse((ROOT / 'measurement-sandbox-should-not-exist').exists())
+
+    def test_read_only_git_objects_can_be_removed(self):
+        """Windows refuses to delete read-only files; the repo_missing case must clear the flag first."""
+        locked = self.base / 'locked.bin'
+        locked.write_bytes(b'x')
+        os.chmod(locked, stat.S_IREAD)
+        fixture._make_writable_and_retry(os.unlink, str(locked), PermissionError())
+        self.assertFalse(locked.exists())
+
+    def test_repo_missing_case_removes_a_real_repository(self):
+        sandbox = fixture.build_case(self.base / 'gone', 'D14')
+        self.assertFalse(sandbox['repo'].path.exists())
 
     def test_unknown_case_is_refused(self):
         with self.assertRaises(ValueError):

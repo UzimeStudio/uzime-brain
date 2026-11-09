@@ -8,6 +8,7 @@ import datetime
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -198,8 +199,14 @@ def baseline_missing(sandbox):
     _rewrite_baseline(sandbox, 'a' * 40)
 
 
+def _make_writable_and_retry(function, path, error):
+    """Git object files are read-only; Windows refuses to delete them until the flag is cleared."""
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
 def repo_missing(sandbox):
-    shutil.rmtree(sandbox['repo'].path)
+    shutil.rmtree(sandbox['repo'].path, onexc=_make_writable_and_retry)
 
 
 def baseline_not_ancestor(sandbox):
