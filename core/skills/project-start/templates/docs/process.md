@@ -1,7 +1,8 @@
 # Process
 
 How work moves from an idea to a merge in this project. The rules live here once; the commands only
-point to them. Mode and languages are set in [AGENTS.md](../AGENTS.md).
+point to them. Mode and languages are set in [AGENTS.md](../AGENTS.md). If a command is not installed,
+follow its stage by hand from this file.
 
 ## Modes
 
@@ -37,8 +38,9 @@ and finishes by writing a handoff line `Next: <stage> — <who>`. It never start
 | BUILD | `/feature-build <number>` | The plan's approval line names a person and a date | none; a deviation from the plan stops the build | Spec `In progress`, commits, `Build evidence` in the plan |
 | REVIEW | `/feature-review <number>` | Commits exist for an `In progress` spec | none; findings go to triage | A findings report; changes nothing |
 | TRIAGE | the person | A findings report exists | Each finding: real, noise, defer or investigate | `Triage` table in the plan |
-| VERIFY | `/feature-verify <number>` | Every finding is triaged | none | Criterion ↔ proof table |
-| SHIP | the person | Every criterion proven or moved out | Ship decision | Spec moved to `specs/done/` with `Status: Shipped` |
+| FIX | `/feature-build <number>` | Triage marked at least one finding real | none | One commit per finding, tagged `[plan <number>/fix-<round>]`; Build evidence |
+| VERIFY | `/feature-verify <number>` | The last required review round is triaged and no real finding is open | none | The Proven by column of the plan's Criterion ↔ proof map |
+| SHIP | the person | Every criterion proven or moved out | Ship decision: the person ticks the proven criteria | Spec moved to `specs/done/` with `Status: Shipped` |
 
 `/new-feature "<request>"` chains these stages in lite mode and stops at the four gates. In strict mode
 it refuses and points to `/feature-analyze`. If no mode is set, it stops and points to Project Start.
@@ -50,14 +52,29 @@ it refuses and points to `/feature-analyze`. If no mode is set, it stops and poi
 - Gates leave a trace in files, not in chat: the Status field of the spec, the approval line of the plan, the triage table.
 - Every question comes with a recommendation and its reason.
 
+## Fields
+
+These names and values stay in English in every language, because agents and checks read them.
+
+| File | Field | Values and who sets them |
+|---|---|---|
+| Spec | `Status:` | `Draft` (Analyst) → `Approved` (person, at spec approval) → `In progress` (Developer, before the first change) → `Shipped` (person, at ship) |
+| Spec | `Mode:` | `lite` or `strict`, copied from `AGENTS.md` when the spec is written |
+| Spec | `Sensitive area:` | `none` or the `SA-n` names from [domain.md](domain.md) the work touches |
+| Spec | `Self-check:` | `pending` → `done`, set by the Analyst after the hostile-reader pass, before spec approval |
+| Mini-spec | `Source:`, `Supersedes:` | The request it comes from (required); the shipped `NNNN/AC-x` it replaces (optional) |
+| Plan | `Status:` | `Awaiting approval` → `Approved` (person) → `Superseded` (when a new plan replaces it) |
+| Plan | `Approved by / on:` | `—` until the person approves, then `<name>, <YYYY-MM-DD>` |
+| Decision record | `Status:` | `Proposed` → `Accepted`, later `Superseded by NNNN` |
+
 ## Review, triage and fix rounds
 
-- Review is independent: in Claude Code the read-only `brain-reviewer` agent; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
+- Review is independent: in Claude Code the `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
 - Findings are ordered by severity and quoted as they are; "clean" is a valid verdict.
 - The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first).
 - After a fix round that dealt with a finding rated Medium or above, review again; a round with only Low findings, or that changes documentation only, goes on to VERIFY.
 - After three fix rounds, stop changing code and decide with the person whether the code, the plan or the spec is wrong.
-- In lite mode, outside sensitive areas, one independent session may review and, on a clean verdict, also verify. It never saves a gate.
+- In lite mode, outside sensitive areas, the independent review may also verify on a clean verdict: it adds the criterion ↔ proof table to its report instead of writing it. After the person confirms the verdict at triage, the table is copied into the plan. It never saves a gate.
 
 ## Ship
 
@@ -76,15 +93,17 @@ it refuses and points to `/feature-analyze`. If no mode is set, it stops and poi
 ## Defects
 
 `/fix-bug "<report>"`: no fix before a test that fails for the reported reason. Then the smallest fix,
-the test turning green, an independent review, and the test staying for good. A fix that changes
-agreed behavior is a change request instead.
+the test turning green, an independent review, and the test staying for good. A defect needs no spec
+or plan: the report and its reproduction test are its record. A fix that changes agreed behavior is a
+change request instead.
 
 ## Sensitive areas
 
 Work that touches an area listed in [domain.md](domain.md) states it in the spec (`Sensitive area:`).
 There, in every mode: clarifying questions are asked before the spec, every fix round is reviewed
 again unless it changes documentation only, each criterion is proven once by breaking it on purpose
-in a temporary copy, and no criterion is moved out at ship.
+in a temporary copy outside the working tree (noted in the plan's map), and no criterion is moved out
+at ship.
 
 ## Evidence
 

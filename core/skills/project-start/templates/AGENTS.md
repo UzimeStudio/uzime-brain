@@ -10,8 +10,8 @@ Language: chat=CHAT_LANGUAGE · docs=DOCS_LANGUAGE — headings, field names and
 
 ## Rules that always hold
 
-1. Code starts only from a spec: open one in `specs/active/` first.
-2. Before the first line of code, a person signs off the plan.
+1. Code starts only from a spec: open one in `specs/active/` first. The exceptions are a small change under [docs/git.md](docs/git.md) and a defect, which starts from a failing test ([docs/process.md](docs/process.md), Defects).
+2. Before the first line of code for a spec, a person signs off its plan.
 3. Whoever produced a change does not review or verify it.
 4. Done means the verification command is green and every acceptance criterion points to its proof.
 5. Tests are never weakened, skipped or deleted to reach green.

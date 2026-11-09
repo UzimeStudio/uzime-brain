@@ -2,16 +2,17 @@
 
 Helper for [Project Start](../SKILL.md). The report closes the run. It is shown in the chat as one
 page and, once the developer accepts it, written to `docs/project-start-report.md` from
-[the template](../templates/docs/project-start-report.md), in the document language.
+[the template](../templates/docs/project-start-report.md), in the document language. It records the
+answers given before the write gate; it asks nothing new except whether to accept the workspace.
 
 ## What it contains
 
 1. **Decisions:** one line per interview step, with the file and section it was written to and the decision record, if any.
 2. **Written files:** every file created or changed, one line each. Name any existing file that was left alone and why.
 3. **Assumptions:** every value nobody stated, with what changes if it is wrong. Write "none" only if that is true.
-4. **Open decisions:** each with your recommendation. Every item the developer defers is written to `specs/backlog.md` as `B-n` with `Source: project-start <date>`; the report names the entry.
-5. **This machine:** for each need in `docs/architecture.md`, whether it is present, with the command that checked it. A missing need comes with options and a recommendation; the developer decides now, not at the first build.
-6. **Remote and CI:** ask if the project has a remote repository and CI. Without them, say where the full green run will come from (a full local run) and how the `chore/project-start` branch gets merged.
+4. **Open decisions:** each deferred item with its recommendation and its `B-n` entry in `specs/backlog.md`, written at the write gate.
+5. **This machine:** for each need in `docs/architecture.md`, whether it is present, the command that checked it, and the decision taken for anything missing.
+6. **Remote and CI:** the answer given before the write gate, and where the full green run comes from if there is no CI.
 7. **First work:** name the first spec. For an empty folder it is the walking skeleton: a thin slice through every layer that sets up the tools and makes the planned verification steps real. For existing code it is the first change the developer named, or a question about it.
 8. **Next:** one line with the command that starts that work in the chosen mode:
    - lite: `Next: /new-feature "<first work>"`

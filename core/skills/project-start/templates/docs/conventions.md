@@ -7,8 +7,8 @@ a tool (preferred) or checked in review. -->
 
 - Chat (interviews, sessions, agent messages): CHAT_LANGUAGE
 - Documents (docs/, specs, plans, decision records, reports): DOCS_LANGUAGE
-- Always English: headings, field names and the values tools read: Status (Draft, Approved, In progress, Shipped), `Approved by / on:`, `Source:`.
-- Identifiers in code, names of branches, commit messages: <!-- decided at step 8 -->
+- Always English: headings, and every field name and value listed in docs/process.md (Fields).
+- Identifiers in code and user-facing messages: <!-- decided at step 8 -->
 
 ## Naming
 

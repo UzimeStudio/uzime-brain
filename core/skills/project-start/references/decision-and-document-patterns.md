@@ -13,9 +13,9 @@ boundaries in `docs/architecture.md`, how to build and prove in `docs/testing.md
 ## Technical decision
 
 **Need and constraint → meaningful options → recommendation → reason with gain and cost → status.**
-Status is proposed, accepted, deferred or superseded. No fixed number of alternatives. Under
+A record's status is Proposed, Accepted or Superseded by NNNN; a decision put off goes to `specs/backlog.md` instead. No fixed number of alternatives. Under
 uncertainty write **unknown → smallest experiment → what success looks like → the decision it
-affects**. A decision that is hard to reverse gets a record from `docs/decisions/TEMPLATE.md`.
+affects**. A decision that is hard to reverse gets a record from `docs/decisions/TEMPLATE.md` with the next free number, and a row in `docs/decisions/README.md`.
 
 ## Business rule
 

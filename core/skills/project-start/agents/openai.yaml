@@ -1,5 +1,5 @@
 interface:
   display_name: "Project Start"
-  short_description: "Turn an idea into a plan with settled scope and decisions"
+  short_description: "Interview a new project step by step and write its documents"
 policy:
   allow_implicit_invocation: true

@@ -7,8 +7,9 @@ description: Start a software project through a step-by-step interview (language
 
 Turn an idea, or an existing repository, into a project with written context, rules and a working
 process. Interview the developer one decision at a time, recommend every answer, write nothing until
-the full picture is approved, and finish with a report and the first command to run. This skill is not
-tied to any agent, stack or to Brain.
+the full picture is approved, and finish with a report and the first command to run. The interview
+needs no particular agent or stack. The process commands the written project points to come with
+Brain; where they are not installed, the project's `docs/process.md` is followed by hand.
 
 ## When to use
 
@@ -28,31 +29,40 @@ tied to any agent, stack or to Brain.
 
 ## Steps
 
-Run [step 0 and steps 1–13](references/interview.md) in order, numbering messages "Step n of 13":
-language · product and goal · domain terms and business rules · sensitive areas · stack · versions and
-environment · architecture and boundaries · conventions · testing · known traps · security · git and
-small changes · working mode.
+Run [step 0 and steps 1–13](references/interview.md) in order, numbering messages "Step n of 13"
+(step 0 asks nothing unless it finds something): language · product and goal · domain terms and
+business rules · sensitive areas · stack · versions and environment · architecture and boundaries ·
+conventions · testing · known traps · security · git and small changes · working mode.
 
-Before the write gate, run the [completion check](references/completion-check.md) and raise only the
-gaps that need a decision.
+## Before the write gate
+
+Each of these is its own decision message, asked in this order, only when it applies:
+
+1. **Gaps.** Run the [completion check](references/completion-check.md) and ask about each gap that needs a decision.
+2. **This machine.** For each need in the architecture answers, run its check command. Each missing need is a decision with options and a recommendation: fix the machine, run that part only in CI, or change the step.
+3. **Remote and CI.** Ask whether a remote repository and CI exist; without them, where the full green run will come from and how the `chore/project-start` branch gets merged.
+4. **Deferred items.** Anything the developer chose to decide later becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`; list them, they are written at the write gate.
 
 ## Write gate
 
-1. List every file you will write from [the templates](templates/AGENTS.md) (`AGENTS.md`, `CLAUDE.md`, `docs/`, `specs/`) and the decision records, with one line each, and ask one decision: write them.
+1. List every file you will write from [the templates](templates/AGENTS.md) (`AGENTS.md`, `CLAUDE.md`, `docs/`, `specs/`, the decision records and the backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written after the report gate.
 2. Never overwrite an existing file. For a file that exists, show the difference you propose and let the developer decide per file.
-3. Write on a `chore/project-start` branch when the folder is a Git repository; create the repository only if the developer asks.
-4. Replace every placeholder (`PROJECT_NAME`, `PROJECT_SUMMARY`, `MODE`, `CHAT_LANGUAGE`, `DOCS_LANGUAGE`, `VERIFY_COMMAND`, `COMMIT_RULE`, `TRIVIAL_POLICY`, `NEXT_COMMAND`) and every comment that an answer covers. Keep headings, field names and Status values in English; write the content in the document language. `AGENTS.md` stays a short signpost of about forty lines that points to the documents and never copies them.
+3. Work on a `chore/project-start` branch when the folder is a Git repository; create a repository only if the developer asks. After writing, commit the written files by name, not the whole tree.
+4. Replace every placeholder (`PROJECT_NAME`, `PROJECT_SUMMARY`, `MODE`, `CHAT_LANGUAGE`, `DOCS_LANGUAGE`, `VERIFY_COMMAND`, `COMMIT_RULE`, `TRIVIAL_POLICY`) and every comment that an answer covers. The interview's answers are written in the document language. The fixed text stays as written, in English: the "Rules that always hold" block of `AGENTS.md`, `docs/process.md`, headings, field names and Status values. `AGENTS.md` stays a short signpost of about forty lines that points to the documents and never copies them.
 5. Use the [patterns](references/decision-and-document-patterns.md) for decision records and rules.
 
-After writing, check that no placeholder is left where an answer exists and that every link between
-the written files resolves. Run the verification command only if its steps exist; for an empty folder
-say that it is planned, not passed.
+## After writing
+
+- No placeholder or answer-covered comment is left, and every link between the written files resolves.
+- Run the verification command only if its steps exist; for an empty folder say that it is planned, not passed.
+- Context check: answer one project question only the files can answer (for example "what type holds money?") from the written files alone. If you cannot, the files are not teaching; fix them before the report.
 
 ## Report
 
-Show the [report](references/report.md) as one page, ask the single decision to accept the workspace,
-and then write it to `docs/project-start-report.md`. End with the `Next:` line for the chosen mode.
-After that, offer to add the project to Brain if Brain is available.
+Show the [report](references/report.md) as one page. It records the answers given above; it asks
+nothing new except the single decision to accept the workspace. After acceptance, write it to
+`docs/project-start-report.md` with `NEXT_COMMAND` replaced by the `Next:` line for the chosen mode,
+and commit it. Then offer to add the project to Brain if Brain is available.
 
 ## Boundaries
 

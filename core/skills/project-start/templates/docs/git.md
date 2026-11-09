@@ -33,4 +33,4 @@ green; if it needs another file or a new test, it was not a small change. -->
 
 ## Pull requests
 
-- The verification command is green in CI, the description names the spec and plan, and gate records are copied from the files.
+- The verification command is green in CI, or in a full local run where there is no CI; the description names the spec and plan; gate records are copied from the files.

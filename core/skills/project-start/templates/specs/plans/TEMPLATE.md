@@ -1,6 +1,6 @@
 # Plan NNNN — short name
 
-Spec: specs/active/NNNN-short-name.md
+Spec: NNNN (in specs/active/ until shipped, then in specs/done/)
 Status: Awaiting approval
 Approved by / on: —
 
@@ -17,8 +17,8 @@ this machine needs) and whether it does. -->
 
 ## Criterion ↔ proof map
 
-| Criterion | Proven by | Command |
-|---|---|---|
+| Criterion | Proven by | Command | Broken on purpose |
+|---|---|---|---|
 
 ## Build evidence
 

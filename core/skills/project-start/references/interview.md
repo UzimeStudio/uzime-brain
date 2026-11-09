@@ -8,7 +8,7 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 - Look at the working folder before asking anything. Only template files or nothing: start from the answers. Application code present: detect the stack, the build and test tools and the conventions the code already follows, and present them for confirmation in the steps that need them instead of asking from scratch.
 - An existing project keeps its build flags and habits. Changes to them are proposed, never imposed.
-- If `AGENTS.md`, `docs/` or `specs/` already exist, say so now; nothing existing is overwritten later (see the skill's write gate).
+- If `AGENTS.md`, `docs/` or `specs/` already exist, note them and report them right after step 1, in the chat language; nothing existing is overwritten later (see the skill's write gate).
 
 ## 1. Language
 
@@ -21,8 +21,8 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 - **Asks:** what is built, for whom, why, and the first release.
 - **Recommend:** the narrowest reading that delivers a usable first release, with its reason. Offer one or two meaningfully different alternatives (for example one organization versus many), each with what it adds in cost.
-- **Fill in:** what the request, the folder name or an existing README already says; mark it as read, not as decided.
-- **Writes to:** `docs/product.md` and the one-paragraph summary in `AGENTS.md`.
+- **Fill in:** what the request, the folder name or an existing README already says, including the project name; mark it as read, not as decided.
+- **Writes to:** `docs/product.md`, and the project name and one-paragraph summary in `AGENTS.md`.
 
 ## 3. Domain terms and business rules
 
@@ -42,7 +42,7 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 - **Asks:** language, framework, data store and user interface technology.
 - **Recommend:** from the needs of steps 2–4 and from what this machine already has. Check installed toolchains with read-only version commands first (for example `python3 --version`, `node --version`, `dotnet --version`, `java -version`, `go version`, `docker --version`) and say what you found. Name the trade-off of each option, including cost to install and to run tests.
 - **Fill in:** for existing code, what step 0 detected; ask only for confirmation.
-- **Writes to:** the Stack and versions table of `docs/architecture.md` and decision record `0001`.
+- **Writes to:** the Stack and versions table of `docs/architecture.md`, and a decision record with the next free number in `docs/decisions/` plus its row in `docs/decisions/README.md`.
 
 ## 6. Versions and environment
 
@@ -55,12 +55,12 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 - **Asks:** the architectural style, the modules with their single responsibility and the data each owns, how modules communicate, and the dependencies that are forbidden.
 - **Recommend:** the simplest style that keeps the invariants safe, usually one deployable with clear modules for a first release. Forbidden dependencies are written so a test or a linter can check them (`FD-1 — …`). Name the tool that will check them, if one exists for the stack. Rules for adding outside libraries are decided at step 11.
-- **Writes to:** `docs/architecture.md` and, for a significant choice, decision record `0002`.
+- **Writes to:** `docs/architecture.md` and, for a significant choice, a decision record with the next free number plus its row in `docs/decisions/README.md`.
 
 ## 8. Conventions
 
-- **Asks:** the language of identifiers, messages and commits; naming; the one error-handling pattern; data rules (money, time, identifiers, enumerations); the formatter, linter and type checker.
-- **Recommend:** what the stack's community uses, enforced by tools rather than by review. Rules the developer already keeps for every project (for example a commit message format they configured for their agent) are proposed as they stand, not asked again.
+- **Asks:** the language of identifiers and of user-facing messages; naming; the one error-handling pattern; data rules (money, time, identifiers, enumerations); the formatter, linter and type checker.
+- **Recommend:** what the stack's community uses, enforced by tools rather than by review. Commits are decided at step 12, not here.
 - **Writes to:** `docs/conventions.md` (Language, Naming, Error handling, Data rules, Enforced by tooling).
 
 ## 9. Testing
@@ -84,8 +84,8 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 ## 12. Git and small changes
 
-- **Asks:** the commit message rule and the policy for small changes (a typo, a label).
-- **Recommend:** for small changes, a pull request with one reviewer and no spec: a cheap safety net. The other options are a direct commit on a `trivial/` branch (fastest, no second pair of eyes) and a mini-spec for everything (strictest). Keep the branch names of the template unless the team has its own.
+- **Asks:** the commit message rule (its format and language) and the policy for small changes (a typo, a label).
+- **Recommend:** for small changes, a pull request with one reviewer and no spec: a cheap safety net. The other options are a direct commit on a `trivial/` branch (fastest, no second pair of eyes) and a mini-spec for everything (strictest). Keep the branch names of the template unless the team has its own. A commit rule the developer already keeps for every project (for example one configured for their agent) is proposed as it stands, not asked again.
 - **Writes to:** `docs/git.md` (the commit rule and the small-change policy).
 
 ## 13. Working mode

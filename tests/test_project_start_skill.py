@@ -13,6 +13,19 @@ LINK = re.compile(r'\]\(([^)#\s]+)(?:#[^)]*)?\)')
 STEPS = ['Inspect', 'Language', 'Product and goal', 'Domain terms and business rules', 'Sensitive areas', 'Stack',
          'Versions and environment', 'Architecture and boundaries', 'Conventions', 'Testing', 'Known traps', 'Security',
          'Git and small changes', 'Working mode']
+KNOWN_WORDS = {'AGENTS', 'README', 'TEMPLATE', 'NNNN', 'YYYY', 'UTC', 'INV', 'ANALYZE', 'PLAN', 'BUILD', 'REVIEW', 'TRIAGE', 'FIX', 'VERIFY', 'SHIP'}
+SECTIONS = {
+    'AGENTS.md': ('Mode: MODE', 'Language: chat=CHAT_LANGUAGE', 'PROJECT_NAME', 'PROJECT_SUMMARY', 'Verification command: `VERIFY_COMMAND`'),
+    'docs/product.md': ('## Problem and users', '## Goal', '## First release', '## Out of scope', '## Success'),
+    'docs/domain.md': ('## Terms', '## Business rules', '## Invariants', '## Sensitive areas'),
+    'docs/architecture.md': ('## Stack and versions', '## What this machine needs', '## Overview', '## Modules', '## Communication',
+                             '## Forbidden dependencies'),
+    'docs/conventions.md': ('## Language', '## Naming', '## Error handling', '## Data rules', '## Enforced by tooling', '## Known traps'),
+    'docs/testing.md': ('## The verification command', '## Layers', '## What must be tested', '## Determinism'),
+    'docs/security.md': ('## Secrets', '## Identity and access', '## Input and output', '## Dependencies', '## Data'),
+    'docs/git.md': ('COMMIT_RULE', '## Small changes', 'TRIVIAL_POLICY'),
+    'docs/decisions/README.md': ('| # | Decision | Status |',),
+}
 PLACEHOLDERS = ('PROJECT_NAME', 'PROJECT_SUMMARY', 'MODE', 'CHAT_LANGUAGE', 'DOCS_LANGUAGE', 'VERIFY_COMMAND', 'COMMIT_RULE',
                 'TRIVIAL_POLICY', 'NEXT_COMMAND')
 
@@ -97,12 +110,35 @@ class InterviewTests(unittest.TestCase):
 
     def test_every_placeholder_is_listed_and_used(self):
         gate = section(self.skill, '## Write gate')
+        report = section(self.skill, '## Report')
         text = ''.join(read(path) for path in TEMPLATES.rglob('*.md'))
-        self.assertEqual({word for word in PLACEHOLDERS if word in text}, set(PLACEHOLDERS))
         for word in PLACEHOLDERS:
-            self.assertIn(f'`{word}`', gate, word)
-        unknown = {word for word in re.findall(r'\b[A-Z]+(?:_[A-Z]+)+\b', text)} - set(PLACEHOLDERS)
-        self.assertEqual(unknown, set(), 'templates use a placeholder the skill does not list')
+            self.assertRegex(text, rf'\b{word}\b', f'{word} is listed but no template uses it')
+            self.assertIn(f'`{word}`', report if word == 'NEXT_COMMAND' else gate, word)
+        tokens = set(re.findall(r'\b[A-Z][A-Z_]{2,}\b', text))
+        self.assertEqual(tokens - set(PLACEHOLDERS) - KNOWN_WORDS, set(), 'templates use an all-caps word that is neither a placeholder nor known')
+
+    def test_steps_write_into_sections_the_templates_have(self):
+        for path, headings in SECTIONS.items():
+            text = read(TEMPLATES / path)
+            for heading in headings:
+                self.assertIn(heading, text, f'{path} lacks {heading}, which an interview step writes to')
+
+    def test_checks_run_in_the_order_the_skill_states(self):
+        self.assertIn('Use before the write gate', read(FOLDER / 'references/completion-check.md'))
+        order = [self.skill.index(heading) for heading in ('## Steps', '## Before the write gate', '## Write gate', '## After writing', '## Report')]
+        self.assertEqual(order, sorted(order))
+        before = section(self.skill, '## Before the write gate')
+        for decision in ('**Gaps.**', '**This machine.**', '**Remote and CI.**', '**Deferred items.**'):
+            self.assertIn(decision, before)
+
+    def test_the_report_is_written_only_after_its_gate_and_fixed_text_is_kept(self):
+        gate = section(self.skill, '## Write gate')
+        self.assertIn('The report file is not on this list', gate)
+        self.assertIn('"Rules that always hold" block of `AGENTS.md`, `docs/process.md`', gate)
+        flat = lambda value: ' '.join(value.split())
+        self.assertIn('it asks nothing new except the single decision to accept the workspace', flat(section(self.skill, '## Report')))
+        self.assertIn('it asks nothing new except whether to accept the workspace', flat(read(FOLDER / 'references/report.md')))
 
 
 class TemplateTests(unittest.TestCase):
@@ -145,12 +181,33 @@ class ReportTests(unittest.TestCase):
         for part in ('**Decisions:**', '**Written files:**', '**Assumptions:**', '**Open decisions:**', '**This machine:**',
                      '**Remote and CI:**', '**First work:**', '**Next:**', 'walking skeleton', 'specs/backlog.md'):
             self.assertIn(part, report)
-        self.assertIn('Next: /new-feature', report)
-        self.assertIn('Next: /feature-analyze', report)
         template = read(TEMPLATES / 'docs/project-start-report.md')
         for heading in ('## Decisions', '## Written files', '## Assumptions', '## Open decisions', '## This machine', '## Remote and CI',
                         '## First work', 'Next: NEXT_COMMAND'):
             self.assertIn(heading, template)
+
+    def test_next_lines_name_commands_the_process_defines(self):
+        report = read(FOLDER / 'references/report.md')
+        process_commands = set(re.findall(r'`/([a-z-]+)', read(TEMPLATES / 'docs/process.md')))
+        named = set(re.findall(r'Next: /([a-z-]+)', report))
+        self.assertEqual(named, {'new-feature', 'feature-analyze'})
+        self.assertLessEqual(named, process_commands)
+
+    def test_process_defines_every_field_value_the_templates_use(self):
+        fields = section(read(TEMPLATES / 'docs/process.md'), '## Fields')
+        for value in ('`Draft`', '`Approved`', '`In progress`', '`Shipped`', '`Awaiting approval`', '`Superseded`', '`Proposed`', '`Accepted`',
+                      '`Self-check:`', '`Mode:`', '`Sensitive area:`', '`Approved by / on:`', '`Source:`'):
+            self.assertIn(value, fields)
+        self.assertIn('Status: Draft', read(TEMPLATES / 'specs/TEMPLATE.md'))
+        self.assertIn('Status: Awaiting approval', read(TEMPLATES / 'specs/plans/TEMPLATE.md'))
+        self.assertIn('Status: Proposed | Accepted | Superseded by NNNN', read(TEMPLATES / 'docs/decisions/TEMPLATE.md'))
+        self.assertIn('docs/process.md (Fields)', read(TEMPLATES / 'docs/conventions.md'))
+
+    def test_rules_name_the_exceptions_that_the_process_allows(self):
+        rules = section(read(TEMPLATES / 'AGENTS.md'), '## Rules that always hold')
+        self.assertIn('small change under [docs/git.md]', rules)
+        self.assertIn('a defect, which starts from a failing test', rules)
+        self.assertIn('A defect needs no spec or plan', ' '.join(read(TEMPLATES / 'docs/process.md').split()))
 
 
 class ScenarioTests(unittest.TestCase):

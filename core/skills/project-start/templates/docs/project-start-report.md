@@ -25,12 +25,13 @@ Started from: empty folder | existing code
 
 ## This machine
 
-<!-- For each need in docs/architecture.md: present or missing, with the command that checked it. -->
+<!-- For each need in docs/architecture.md: present or missing, the command that checked it, and the
+decision taken before the write gate for anything missing. -->
 
 ## Remote and CI
 
-<!-- Is there a remote repository and CI? Without them: where the full green run comes from and
-how the chore/project-start branch gets merged. -->
+<!-- The answer given before the write gate: whether a remote repository and CI exist, and without
+them where the full green run comes from and how the chore/project-start branch gets merged. -->
 
 ## First work
 
