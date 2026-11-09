@@ -49,7 +49,7 @@ target = "~/.claude/settings.json"
 | `create_file` | The target does not exist and will be created with only the managed block |
 | `append_block` | The file exists; the block is added at the end and everything else stays byte for byte |
 | `replace_block` | Brain's earlier block is replaced with new content; nothing outside it changes |
-| `create_link` | The link does not exist and its folder does |
+| `create_link` | The link does not exist and its folder does. If the item sets `create_folder = true`, only the folder is missing and its parent exists (a fresh `~/.claude/agents`), the plan says `create_folder`; the folder is created with the link and removed again on rollback if it is empty |
 | `replace_link` | The target is a link to the same skill or agent in another Brain checkout (`…/core/skills/<name>` or `…/core/agents/<name>.md`), which may since have been deleted; the plan shows where it points now, and the link is pointed at this checkout |
 | `set_json` | Named keys in a JSON file are added or changed; the plan lists each key with its old and new value |
 | `unchanged` | Already installed exactly as specified |

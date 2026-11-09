@@ -36,10 +36,11 @@ class RelinkTests(unittest.TestCase):
         self.target = self.skills / 'setup'
         self.state = self.base / 'state'
 
-    def spec(self, target=None, source=None):
+    def spec(self, target=None, source=None, create_folder=False):
         path = self.base / 'links.toml'
-        path.write_text('schema_version = 1\n\n[[item]]\nid = "setup-claude"\nkind = "link"\ntarget = %s\nsource = %s\n'
-                        % (json.dumps(str(target or self.target)), json.dumps(str(source or self.source))), encoding='utf-8')
+        path.write_text('schema_version = 1\n\n[[item]]\nid = "setup-claude"\nkind = "link"\ntarget = %s\nsource = %s\n%s'
+                        % (json.dumps(str(target or self.target)), json.dumps(str(source or self.source)),
+                           'create_folder = true\n' if create_folder else ''), encoding='utf-8')
         return path
 
     def run_install(self, *args):
@@ -131,10 +132,47 @@ class RelinkTests(unittest.TestCase):
         _, plan = self.plan(self.spec(target, source))
         self.assertEqual(plan['steps'][0]['action'], 'replace_link')
 
+    def test_a_missing_agents_folder_is_created_with_the_link_and_removed_on_rollback(self):
+        agents = self.base / 'home/.claude/agents'
+        target = agents / 'brain-reviewer.md'
+        source = ROOT / 'core/agents/brain-reviewer.md' if (ROOT / 'core/agents/brain-reviewer.md').exists() else self.source / 'SKILL.md'
+        self.assertEqual(self.plan(self.spec(target, source))[1]['steps'][0]['action'], 'refuse')
+        spec = self.spec(target, source, create_folder=True)
+        result, plan = self.plan(spec)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((plan['steps'][0]['action'], plan['steps'][0]['create_folder']), ('create_link', str(agents)))
+        self.assertFalse(agents.exists(), 'planning must create nothing')
+        self.assertEqual(self.run_install('apply', spec, '--state', self.state, '--plan-hash', plan['plan_hash']).returncode, 0)
+        self.assertTrue(target.is_symlink())
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertFalse(agents.exists())
+
+    def test_a_folder_two_levels_missing_is_still_refused(self):
+        target = self.base / 'nowhere/deeper/brain-reviewer.md'
+        result, plan = self.plan(self.spec(target, self.source / 'SKILL.md', create_folder=True))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+        self.assertFalse((self.base / 'nowhere').exists())
+
     def test_the_guide_documents_the_action(self):
         guide = (ROOT / 'core/install.md').read_text(encoding='utf-8')
         self.assertIn('| `replace_link` |', guide)
         self.assertIn('another Brain checkout', guide)
+
+
+
+class CreateFolderOptionTests(unittest.TestCase):
+    def test_create_folder_is_only_accepted_on_a_link(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / 'rules.md').write_text('rule\n', encoding='utf-8')
+            spec = base / 'spec.toml'
+            spec.write_text('schema_version = 1\n\n[[item]]\nid = "rules"\nkind = "block"\ntarget = %s\nsource = "rules.md"\ncreate_folder = true\n'
+                            % json.dumps(str(base / 'missing/CLAUDE.md')), encoding='utf-8')
+            result = subprocess.run([sys.executable, '-B', str(INSTALL), 'plan', str(spec)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn('create_folder', result.stderr)
+            self.assertFalse((base / 'missing').exists())
 
 
 if __name__ == '__main__':
