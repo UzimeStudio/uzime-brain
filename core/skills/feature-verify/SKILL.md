@@ -30,7 +30,8 @@ Triage table is real with a Fixed in commit, noise (with a written reason), defe
 2. Use the latest full green run of the verification command for the last commit that changed code, or run it. A fast-only run is not proof.
 3. A test that cannot fail proves nothing. For a spec with a sensitive area, break each criterion once on purpose in a temporary copy outside the working tree, confirm its test turns red, note it in the map's Broken on purpose column, and delete the copy.
 4. For a criterion about a screen, capture a screenshot of each state the spec lists, outside the repository, and list them for the ship gate.
-5. Write no production code. Write a failing reproduction test only when triage marked a finding investigate.
+5. Run Brain's [workspace check](../../workspace-check.md), `python <Brain>/core/scripts/workspace.py <project>`, where `<Brain>` is the checkout this skill's folder links to. List its findings at the handoff for the ship gate; if Brain is not available, say the check was not run.
+6. Write no production code. Write a failing reproduction test only when triage marked a finding investigate.
 
 ## Handoff
 
