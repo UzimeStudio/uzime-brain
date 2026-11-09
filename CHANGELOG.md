@@ -28,6 +28,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - `setup.py detect`: a read-only scan that proposes name, languages, time zone, project folder and installed agents from the machine, so Setup shows one prefilled form and asks only for what is missing ([#25](https://github.com/UzimeStudio/uzime-brain/pull/25)).
 - Setup trial guide and observation form for watching a first-time user without helping, with assist levels, success steps S1 to S5 and a safety check ([#27](https://github.com/UzimeStudio/uzime-brain/pull/27)).
 - `config.py` warns when the language or time-zone lines of `Me.local.md` disagree with `vault.toml`; the configuration stays authoritative and the check never fails ([#29](https://github.com/UzimeStudio/uzime-brain/pull/29)).
+- First-run welcome: while `vault/vault.toml` does not exist, the agent greets the developer and offers Setup in one question; `CLAUDE.md` imports `AGENTS.md` so Claude Code loads it in every version, and Setup tells Obsidian users to open `vault/` ([#31](https://github.com/UzimeStudio/uzime-brain/pull/31)).
 
 ### Changed
 
