@@ -32,6 +32,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- Fixed the install engine overwriting its own work: several blocks aimed at one new file were all planned as `create_file`, so each replaced the one before and only the last survived. Items are now planned in order against the result of the earlier ones, `create_file` refuses to replace a file that exists at apply time, and Setup verifies with `status` before it reports ([#32](https://github.com/UzimeStudio/uzime-brain/pull/32)).
 - The setup trial guide separates `human` sessions from `agent-run` rehearsals, which never count toward P6-1, and records approval behavior and the Setup-or-by-hand path ([#30](https://github.com/UzimeStudio/uzime-brain/pull/30)).
 - First-run instructions create and use a virtual environment: a system-wide `pip install` is refused on many Linux distributions, so the README's first step failed there ([#26](https://github.com/UzimeStudio/uzime-brain/pull/26)).
 - Setup documents the verified Codex global-instruction rules: `~/.codex` (or `CODEX_HOME`), `AGENTS.override.md` first when present, then `AGENTS.md` ([#22](https://github.com/UzimeStudio/uzime-brain/pull/22)).

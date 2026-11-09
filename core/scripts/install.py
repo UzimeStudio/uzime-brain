@@ -155,6 +155,37 @@ def dump_json(data, indent, trailing):
     return json.dumps(data, indent=indent, ensure_ascii=False) + ("\n" if trailing else "")
 
 
+def block_after(item, action, text):
+    """The file text after a block step, and the facts the ledger records. Planning and applying both use this."""
+    block = render_block(item["id"], item["content"])
+    if action == "create_file":
+        return block, {}
+    if action == "append_block":
+        prefix = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+        return text + prefix + block, {"prefix": prefix}
+    match = block_pattern(item["id"]).search(text)
+    return text[:match.start()] + block + text[match.end():], {"previous_content": match.group(2)}
+
+
+def json_after(item, action, text):
+    if action == "create_file":
+        data = {}
+        changes = set_values(data, item["set"])
+        return dump_json(data, 2, True), {"changes": changes}
+    data = parse_json(text)
+    changes = set_values(data, item["set"])
+    return dump_json(data, indent_of(text), text.endswith("\n")), {"changes": changes}
+
+
+def write_new(path, text):
+    """Create a file that must not exist yet; never replace what appeared since the preview."""
+    try:
+        with open(path, "xb") as stream:
+            stream.write(text.encode("utf-8"))
+    except FileExistsError as error:
+        raise Refusal("target appeared since the preview and will not be overwritten") from error
+
+
 def read_target(path):
     if path.is_symlink():
         raise Refusal("target is a symbolic link; refusing to write through it")
@@ -171,32 +202,52 @@ def read_target(path):
     return raw, text.replace("\r\n", "\n"), crlf
 
 
-def plan_item(item):
+def plan_item(item, virtual=None):
+    """Plan one item against the disk plus what earlier items of the same spec will have written (`virtual`)."""
+    virtual = {} if virtual is None else virtual
+    target = item["target"]
+
+    def exists():
+        return target in virtual or os.path.lexists(target)
+
+    def read():
+        if target in virtual:
+            if virtual[target][0] == "link":
+                raise Refusal("target exists and is not a regular file")
+            return virtual[target][1:]
+        return read_target(target)
+
+    def remember(text, crlf):
+        virtual[target] = ("file", (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"), text, crlf)
+
     result = {"id": item["id"], "kind": item["kind"], "target": str(item["target"])}
     if item["source"] is not None:
         result["source"] = str(item["source"])
-    target = item["target"]
     try:
         if item["kind"] == "json":
             result["settings"] = item["set"]
-            if not os.path.lexists(target):
+            if not exists():
                 if not target.parent.is_dir():
                     raise Refusal("target folder does not exist")
                 result.update(action="create_file", current_sha256=None)
+                remember(json_after(item, "create_file", None)[0], False)
             else:
-                raw, text, _ = read_target(target)
+                raw, text, crlf = read()
                 result["current_sha256"] = sha(raw)
                 changes = set_values(parse_json(text), item["set"])
                 result["action"] = "set_json" if changes else "unchanged"
                 result["changes"] = [{"path": c["path"], "from": c["previous"] if c["existed"] else None, "to": c["to"]} for c in changes]
+                if changes:
+                    remember(json_after(item, "set_json", text)[0], crlf)
         elif item["kind"] == "block":
             result["source_sha256"] = sha(item["content"])
-            if not os.path.lexists(target):
+            if not exists():
                 if not target.parent.is_dir():
                     raise Refusal("target folder does not exist")
                 result.update(action="create_file", current_sha256=None)
+                remember(block_after(item, "create_file", None)[0], False)
             else:
-                raw, text, _ = read_target(target)
+                raw, text, crlf = read()
                 result["current_sha256"] = sha(raw)
                 matches = block_pattern(item["id"]).findall(text)
                 if len(matches) > 1 or (not matches and f"BEGIN {MARKER}:{item['id']} " in text):
@@ -209,11 +260,19 @@ def plan_item(item):
                     result["action"] = "unchanged"
                 else:
                     result["action"] = "replace_block"
+                if result["action"] != "unchanged":
+                    remember(block_after(item, result["action"], text)[0], crlf)
         else:
-            if not os.path.lexists(target):
+            if target in virtual:
+                if virtual[target] == ("link", item["source"]):
+                    result["action"] = "unchanged"
+                else:
+                    raise Refusal("target already exists and is not this link; it will not be replaced")
+            elif not os.path.lexists(target):
                 if not target.parent.is_dir():
                     raise Refusal("target folder does not exist")
                 result["action"] = "create_link"
+                virtual[target] = ("link", item["source"])
             elif target.is_symlink() and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
             else:
@@ -224,7 +283,8 @@ def plan_item(item):
 
 
 def build_plan(items):
-    steps = [plan_item(item) for item in items]
+    virtual = {}
+    steps = [plan_item(item, virtual) for item in items]
     canonical = json.dumps(steps, sort_keys=True, separators=(",", ":"))
     return {"steps": steps, "plan_hash": sha(canonical), "blocked": any(step["action"] == "refuse" for step in steps)}
 
@@ -273,39 +333,33 @@ def apply_step(item, step, backups):
         return None
     if item["kind"] == "json":
         if step["action"] == "create_file":
-            data = {}
-            record.update(changes=set_values(data, item["set"]), file_created=True)
-            write_text(target, dump_json(data, 2, True), False)
+            text, extra = json_after(item, "create_file", None)
+            record.update(changes=extra["changes"], file_created=True)
+            write_new(target, text)
         else:
             raw, text, crlf = read_target(target)
             backups.mkdir(parents=True, exist_ok=True)
             backup = backups / f"{item['id']}.bak"
             shutil.copy2(target, backup)
-            data = parse_json(text)
-            record.update(changes=set_values(data, item["set"]), backup=str(backup), before_sha256=sha(raw))
-            write_text(target, dump_json(data, indent_of(text), text.endswith("\n")), crlf, target)
+            new_text, extra = json_after(item, step["action"], text)
+            record.update(changes=extra["changes"], backup=str(backup), before_sha256=sha(raw))
+            write_text(target, new_text, crlf, target)
         record["after_sha256"] = sha(target.read_bytes())
         return record
     if item["kind"] == "link":
         target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
         return record
-    block = render_block(item["id"], item["content"])
     if step["action"] == "create_file":
-        write_text(target, block, False)
+        write_new(target, block_after(item, "create_file", None)[0])
         record.update(after_sha256=sha(target.read_bytes()), file_created=True)
         return record
     raw, text, crlf = read_target(target)
     backups.mkdir(parents=True, exist_ok=True)
     backup = backups / f"{item['id']}.bak"
     shutil.copy2(target, backup)
-    if step["action"] == "append_block":
-        prefix = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
-        write_text(target, text + prefix + block, crlf, target)
-        record["prefix"] = prefix
-    else:
-        match = block_pattern(item["id"]).search(text)
-        record["previous_content"] = match.group(2)
-        write_text(target, text[:match.start()] + block + text[match.end():], crlf, target)
+    new_text, extra = block_after(item, step["action"], text)
+    write_text(target, new_text, crlf, target)
+    record.update(extra)
     record.update(backup=str(backup), before_sha256=sha(raw), after_sha256=sha(target.read_bytes()))
     return record
 
