@@ -34,6 +34,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - Setup documents the verified Codex global-instruction rules: `~/.codex` (or `CODEX_HOME`), `AGENTS.override.md` first when present, then `AGENTS.md` ([#22](https://github.com/UzimeStudio/uzime-brain/pull/22)).
 - Use Project Note skill: a question about open work reads the authority named by the card's `task_source`, not the card ([#21](https://github.com/UzimeStudio/uzime-brain/pull/21)).
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
+- The README, the vault README and the pending-review guide say to open `vault/`, not the checkout, as the Obsidian vault, so Brain's own documents and fixtures stay out of the graph ([#28](https://github.com/UzimeStudio/uzime-brain/pull/28)).
 
 ### Upgrade notes
 

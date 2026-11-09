@@ -48,6 +48,10 @@ After that, the everyday loop is:
 
 A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
 
+### Reading your notes in Obsidian (optional)
+
+Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
+
 ## What is not there yet
 
 - **A tried Setup.** The Setup skill exists but has not been run with a real agent by anyone yet; its checks are on the files and plans it produces, not on how an agent follows it. Step 2 by hand is the fallback.

@@ -1,6 +1,6 @@
 # Pending-review report
 
-P2-10 gives the developer a plain Markdown list of notes whose sources may have changed, readable in Obsidian or any editor. It needs no plugin and no Dataview.
+P2-10 gives the developer a plain Markdown list of notes whose sources may have changed, readable in Obsidian or any editor (open the `vault/` folder as the Obsidian vault, not the whole checkout). It needs no plugin and no Dataview.
 
 ```bash
 python core/scripts/review.py /path/to/vault/vault.toml /path/to/vault/projects "/path/to/vault/Pending review.md"
