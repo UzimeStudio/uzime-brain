@@ -177,6 +177,25 @@ def json_after(item, action, text):
     return dump_json(data, indent_of(text), text.endswith("\n")), {"changes": changes}
 
 
+def link_text(path):
+    current = Path(os.readlink(path))
+    return current if current.is_absolute() else path.parent / current
+
+
+def same_brain_item(target, source):
+    """An existing link that points to the same skill or agent in another Brain checkout, present or deleted."""
+    current = link_text(target)
+    tail = source.parts[-3:]
+    return len(tail) == 3 and tail[:2] in (("core", "skills"), ("core", "agents")) and current.parts[-3:] == tail and current != source
+
+
+def replace_link_with(target, source, is_directory):
+    temporary = target.with_name(target.name + ".uzime-tmp")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(source, target_is_directory=is_directory)
+    os.replace(temporary, target)
+
+
 def write_new(path, text):
     """Create a file that must not exist yet; never replace what appeared since the preview."""
     try:
@@ -275,6 +294,9 @@ def plan_item(item, virtual=None):
                 virtual[target] = ("link", item["source"])
             elif target.is_symlink() and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
+            elif target.is_symlink() and same_brain_item(target, item["source"]):
+                result.update(action="replace_link", current_link=os.readlink(target))
+                virtual[target] = ("link", item["source"])
             else:
                 raise Refusal("target already exists and is not this link; it will not be replaced")
     except Refusal as error:
@@ -347,6 +369,13 @@ def apply_step(item, step, backups):
         record["after_sha256"] = sha(target.read_bytes())
         return record
     if item["kind"] == "link":
+        if step["action"] == "replace_link":
+            current = os.readlink(target) if target.is_symlink() else None
+            if current != step["current_link"]:
+                raise Refusal("the link changed after the preview and will not be replaced")
+            replace_link_with(target, item["source"], item["source"].is_dir())
+            record["previous_link"] = current
+            return record
         target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
         return record
     if step["action"] == "create_file":
@@ -393,6 +422,9 @@ def undo_record(record):
     if record["kind"] == "link":
         if not target.is_symlink() or target.resolve() != Path(record["source"]).resolve():
             raise Refusal("link was changed or removed since install")
+        if action == "replace_link":
+            replace_link_with(target, record["previous_link"], Path(record["source"]).is_dir())
+            return
         target.unlink()
         return
     raw, text, crlf = read_target(target)
