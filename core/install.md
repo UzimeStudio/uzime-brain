@@ -54,6 +54,8 @@ target = "~/.claude/settings.json"
 | `unchanged` | Already installed exactly as specified |
 | `refuse` | With a reason. The whole plan is blocked |
 
+**Several items on one target.** Items are planned in the order of the spec, each against the file as the earlier items will have left it. Three blocks aimed at a file that does not exist yet therefore show `create_file` once and `append_block` for the other two, and all three end up in the file. A link target already planned by an earlier item is `unchanged` if the source is the same and refused if it differs. A `create_file` step also checks at apply time that the target still does not exist and refuses, with the run rolled back, rather than replace a file that appeared after the preview.
+
 **Apply.** `apply` needs the hash from the preview. If a file changed after the preview, or the plan was never previewed, it refuses and nothing is written. One refused item blocks every item. Each modified file is first copied to `STATE/backups/<run>/<id>.bak`; writes go through a temporary file and an atomic replace. If anything fails midway, items already done in the run are undone and the command fails. Running apply again on an installed spec does nothing.
 
 **Managed blocks** are bracketed by `<!-- BEGIN uzime-brain:<id> sha256=... -->` and `<!-- END uzime-brain:<id> -->`. The hash covers the block's content, so a hand edit is detectable. An edited block is never overwritten or removed: the plan refuses and the user decides. CRLF files keep their line endings; a file that mixes endings, is not UTF-8 or is a symbolic link is refused.
