@@ -1,7 +1,6 @@
 ---
 name: new-feature
-description: Run a new feature through the project's gated process in lite mode, stage by stage, stopping at the spec, plan, triage and ship gates. Use only when explicitly invoked as /new-feature (or $new-feature) in a project set up by Project Start.
-disable-model-invocation: true
+description: Run new behavior through a project's gated process in lite mode, stage by stage, stopping at the spec, plan, triage and ship gates. Use when the developer asks for a new feature in a project whose AGENTS.md has a Mode line (set up by Project Start). Not for changing existing behavior (change-request) or a defect (fix-bug).
 argument-hint: "<short description of the feature>"
 ---
 

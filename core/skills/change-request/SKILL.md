@@ -1,7 +1,6 @@
 ---
 name: change-request
-description: Sort a request to change existing behavior into a defect, a specified change or a small change, then run the matching lane of the project's process. Use only when explicitly invoked as /change-request (or $change-request).
-disable-model-invocation: true
+description: Sort a request to change existing behavior into a defect, a specified change or a small change, then run the matching lane of a project's gated process. Use when someone asks to change behavior that already exists in a project with docs/process.md.
 argument-hint: "<request and its work item>"
 ---
 

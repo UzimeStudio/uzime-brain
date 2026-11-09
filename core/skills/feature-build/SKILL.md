@@ -1,13 +1,12 @@
 ---
 name: feature-build
-description: BUILD stage of the project's gated process - implement an approved plan step by step, or run a fix round after triage, and record build evidence. Use only when explicitly invoked as /feature-build (or $feature-build) with a spec number, or when /new-feature runs this stage.
-disable-model-invocation: true
+description: BUILD stage of a project's gated process - implement an approved plan step by step, or run a fix round after triage, and record build evidence. Use when a plan's Approved by / on line is filled and its steps are not built yet, or triage left real findings to fix.
 argument-hint: "<spec number>"
 ---
 
 # Build
 
-Role: Developer. Spec (the number given with the command): $ARGUMENTS
+Role: Developer. Spec (the number given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 Read `AGENTS.md`, `docs/process.md`, `docs/conventions.md`, `docs/testing.md`, `docs/git.md`, the
 spec and its plan. If `AGENTS.md` has no `Mode:` line or `docs/process.md` is missing, stop and offer

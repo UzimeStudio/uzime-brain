@@ -1,13 +1,12 @@
 ---
 name: fix-bug
-description: Fix a defect in a project that uses the gated process - reproduce it with a failing test first, then make the smallest fix and get it reviewed. Use only when explicitly invoked as /fix-bug (or $fix-bug) with a report.
-disable-model-invocation: true
+description: Fix a defect in a project that uses the gated process - reproduce it with a failing test first, then make the smallest fix and get it reviewed. Use when a defect is reported in a project with docs/process.md.
 argument-hint: "<report or issue>"
 ---
 
 # Fix bug
 
-Report (the text given with the command): $ARGUMENTS
+Report (the text given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 Read `AGENTS.md`, `docs/process.md` (Defects), `docs/testing.md` and `docs/git.md`. If `AGENTS.md`
 has no `Mode:` line or `docs/process.md` is missing, stop and offer Project Start.

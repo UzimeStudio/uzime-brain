@@ -1,13 +1,12 @@
 ---
 name: feature-verify
-description: VERIFY stage of the project's gated process - map every acceptance criterion to its proof after triage, before the human ship decision. Use only when explicitly invoked as /feature-verify (or $feature-verify) with a spec number, in a session that did not build the change.
-disable-model-invocation: true
+description: VERIFY stage of a project's gated process - map every acceptance criterion to its proof after triage, before the human ship decision. Use when triage left no open real finding, in a session that did not build the change.
 argument-hint: "<spec number>"
 ---
 
 # Verify
 
-Role: QA. Spec (the number given with the command): $ARGUMENTS
+Role: QA. Spec (the number given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 ## Independence first
 

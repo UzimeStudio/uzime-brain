@@ -2,4 +2,4 @@ interface:
   display_name: "Feature: build"
   short_description: "Implement an approved plan with evidence"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

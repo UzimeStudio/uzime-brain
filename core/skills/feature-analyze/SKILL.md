@@ -1,13 +1,12 @@
 ---
 name: feature-analyze
-description: ANALYZE stage of the project's gated process - turn a request into an approved spec with testable acceptance criteria. Use only when explicitly invoked as /feature-analyze (or $feature-analyze), or when /new-feature or /change-request runs this stage.
-disable-model-invocation: true
+description: ANALYZE stage of a project's gated process - turn a request into an approved spec with testable acceptance criteria. Use when new or changed behavior in a project with docs/process.md needs a spec, or when new-feature or change-request reaches this stage. Not for planning or building an already approved spec.
 argument-hint: "<request>"
 ---
 
 # Analyze
 
-Role: Analyst. Request (the text given with the command): $ARGUMENTS
+Role: Analyst. Request (the text given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 Read `AGENTS.md`, `docs/process.md`, `docs/product.md` and `docs/domain.md`. If `AGENTS.md` has no
 `Mode:` line or `docs/process.md` is missing, stop and offer Project Start.

@@ -1,13 +1,12 @@
 ---
 name: feature-plan
-description: PLAN stage of the project's gated process - write the plan for an approved spec and record its approval. Use only when explicitly invoked as /feature-plan (or $feature-plan) with a spec number, or when /new-feature runs this stage.
-disable-model-invocation: true
+description: PLAN stage of a project's gated process - write the plan for an approved spec and record its approval. Use when a spec in specs/active/ is Approved and has no approved plan yet, or its plan must be revised. Not for writing code.
 argument-hint: "<spec number>"
 ---
 
 # Plan
 
-Role: Developer. Spec (the number given with the command): $ARGUMENTS
+Role: Developer. Spec (the number given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 Read `AGENTS.md`, `docs/process.md`, `docs/architecture.md`, `docs/conventions.md` and
 `docs/testing.md`. If `AGENTS.md` has no `Mode:` line or `docs/process.md` is missing, stop and offer

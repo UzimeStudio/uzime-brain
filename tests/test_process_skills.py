@@ -30,14 +30,15 @@ class ProcessSkillTests(unittest.TestCase):
     def test_names_avoid_built_in_commands(self):
         self.assertEqual(set(NAMES) & BUILT_IN, set())
 
-    def test_every_process_skill_is_explicit_only_in_both_agents(self):
+    def test_every_process_skill_may_be_chosen_by_the_agent_in_both_agents(self):
         for name in NAMES:
             fields = frontmatter(SKILLS / name / 'SKILL.md')
             self.assertEqual(fields['name'], name)
-            self.assertIs(fields.get('disable-model-invocation'), True, name)
-            self.assertIn('explicitly invoked', fields['description'], name)
+            self.assertNotIn('disable-model-invocation', fields, name)
+            self.assertIn('Use when', fields['description'], name)
+            self.assertNotIn('explicitly invoked', fields['description'], name)
             policy = yaml.safe_load(read(SKILLS / name / 'agents/openai.yaml'))
-            self.assertIs(policy['policy']['allow_implicit_invocation'], False, name)
+            self.assertIs(policy['policy']['allow_implicit_invocation'], True, name)
 
     def test_every_skill_routes_to_the_project_rules_and_stops_without_them(self):
         for name in NAMES:

@@ -1,13 +1,12 @@
 ---
 name: feature-review
-description: REVIEW stage of the project's gated process - an independent, read-only review of a built spec or a defect fix, reporting findings for human triage. Use only when explicitly invoked as /feature-review (or $feature-review) with a spec number or a fix branch, or when /new-feature or /fix-bug runs this stage.
-disable-model-invocation: true
+description: REVIEW stage of a project's gated process - an independent, read-only review of a built spec or a defect fix, reporting findings for human triage. Use when a spec's build or a fix/ branch is ready for review by someone other than its builder.
 argument-hint: "<spec number or fix/<report id> branch>"
 ---
 
 # Review
 
-Role: Reviewer. What to review (the text given with the command): $ARGUMENTS
+Role: Reviewer. What to review (the text given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 ## Independence first
 

@@ -48,7 +48,7 @@ After that, the everyday loop is:
 
 ### Building in a started project
 
-A project set up by Project Start carries its own process in `docs/process.md`. These commands run it; they never start by themselves, and each stage stops at its gate:
+A project set up by Project Start carries its own process in `docs/process.md`. These commands run it. You can type them, and your agent can also start the one that fits a request, as with Brain's other skills; each stage still stops at its gate:
 
 | Command | Does |
 |---|---|

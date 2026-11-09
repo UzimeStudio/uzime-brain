@@ -2,4 +2,4 @@ interface:
   display_name: "New feature"
   short_description: "Chain a feature through the gated stages (lite mode)"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true
