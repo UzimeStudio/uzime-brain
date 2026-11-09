@@ -14,6 +14,7 @@ Copy this file for each session. Fill it in during the session, not afterwards. 
 | Operating system and version | |
 | Python and Git versions already installed | |
 | Agent, version and model | |
+| Folder the agent was opened in (the Brain checkout itself, the folder above it, or other) | |
 | Stop rule used (minutes) | |
 | Conditions agreed with the participant (tick) | [ ] own machine and repository, read-only [ ] may stop any time [ ] no secrets recorded [ ] only this redacted form kept |
 | Brain commit (`git rev-parse HEAD` in the checkout) | |
