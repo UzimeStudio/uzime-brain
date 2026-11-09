@@ -1,0 +1,291 @@
+{
+  "schema_version": 1,
+  "note": "Labels are written before any run. expected_state is what sources.py should report; true_impact is whether the note's claims stopped being true.",
+  "cases": [
+    {
+      "id": "D01",
+      "change": "add_outside_file",
+      "description": "Commit a new file outside every declared scope",
+      "labels": {
+        "overview": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D02",
+      "change": "edit_readme",
+      "description": "Reword one README sentence (in the overview scope only); no behavior described changes",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D03",
+      "change": "format_only",
+      "description": "Wrap one long line in loans.py; behavior unchanged (a false alarm by design)",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D04",
+      "change": "limit_change_committed",
+      "description": "Committed: the loan limit check allows one more loan than the setting",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D05",
+      "change": "limit_change_unstaged",
+      "description": "Same change as D04, unstaged only",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D06",
+      "change": "limit_change_staged",
+      "description": "Same change as D04, staged only",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D07",
+      "change": "new_module_untracked",
+      "description": "A new untracked module in shelf/; the overview claims seven modules",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D08",
+      "change": "revert_change",
+      "description": "The D04 change committed, then reverted; net content unchanged",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D09",
+      "change": "move_fees",
+      "description": "fees.py renamed to penalties.py with its caller updated",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        }
+      }
+    },
+    {
+      "id": "D10",
+      "change": "delete_fees",
+      "description": "fees.py deleted; returns no longer charge a fee",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        }
+      }
+    },
+    {
+      "id": "D11",
+      "change": "setting_loan_days",
+      "description": "settings.py LOAN_DAYS 14 to 21; settings.py is outside every scope (a miss by design)",
+      "labels": {
+        "overview": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "yes"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D12",
+      "change": "setting_fee_rate",
+      "description": "settings.py late fee 25 to 50 cents per day; outside every scope (a miss by design)",
+      "labels": {
+        "overview": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "yes"
+        }
+      }
+    },
+    {
+      "id": "D13",
+      "change": "baseline_missing",
+      "description": "Recorded baseline commit does not exist in the repository",
+      "labels": {
+        "overview": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "checkout": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "returns": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        }
+      }
+    },
+    {
+      "id": "D14",
+      "change": "repo_missing",
+      "description": "The mapped repository directory is gone",
+      "labels": {
+        "overview": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "checkout": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "returns": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        }
+      }
+    },
+    {
+      "id": "D15",
+      "change": "baseline_not_ancestor",
+      "description": "Recorded baseline exists but is not an ancestor of HEAD",
+      "labels": {
+        "overview": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "checkout": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "returns": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        }
+      }
+    }
+  ]
+}
