@@ -47,5 +47,18 @@ class FirstRunWelcomeTests(unittest.TestCase):
         self.assertIn('CLAUDE.md', step)
 
 
+class WorkingFolderTests(unittest.TestCase):
+    def test_readme_tells_the_user_to_open_the_checkout_not_its_parent(self):
+        readme = read('README.md')
+        step = readme[readme.index('**2. Tell Brain'):readme.index('**3. Import')]
+        for phrase in ('Open the `uzime-brain` folder itself', 'Do not open the folder above it',
+                       'only from its working folder and the folders above it'):
+            self.assertIn(phrase, step)
+
+    def test_trial_form_and_guide_record_the_working_folder(self):
+        self.assertIn('Folder the agent was opened in', read('measurement/pilot/observation-form.md'))
+        self.assertIn('Record the folder the agent was opened in', read('measurement/pilot/README.md'))
+
+
 if __name__ == '__main__':
     unittest.main()
