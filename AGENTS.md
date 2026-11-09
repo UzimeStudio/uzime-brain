@@ -10,4 +10,4 @@ Before relying on source-backed project memory for a project question or change,
 
 When asked to update or re-verify a project note after its sources changed, read core/skills/update-project-note/SKILL.md. Edit only affected sections after an approved draft and advance the baseline only through core/scripts/refresh.py after inspection.
 
-When asked to plan a new software idea or to complete a starting plan (context, scope, technical approach, acceptance criteria), read core/skills/project-start/SKILL.md. It plans only; a plan approval is not permission to write code. Do not load it for a small feature, a bug fix, a single technology question or an approved task.
+When asked to start a new software project, or to bring an existing repository into a written process, read core/skills/project-start/SKILL.md. It interviews one decision at a time and writes the project's documents only after approval; accepting them is not permission to write code. Do not load it for a small feature, a bug fix, a single technology question or an approved task.

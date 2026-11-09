@@ -1,33 +1,36 @@
 # Decision and document patterns
 
-Helper for [Project Start](../SKILL.md). Use only the pattern you need. Do not open empty files or headings, and do not fill every field for every decision.
+Helper for [Project Start](../SKILL.md). The files themselves come from [templates](../templates/AGENTS.md);
+these are the patterns for filling them. Use only what the project needs: an empty section is left
+with its comment, not padded.
 
-## Context and session state
+## One home for each fact
 
-**Problem / User / Expected benefit / First release / Out of scope / Constraints.** Then **Stage / Settled / Open questions / Assumption and its effect / Next step**. Reference an existing note if there is one; a new state file is not required.
-
-## Feature
-
-**Need, user scenario, acceptance criterion, related module or flow, phase or task, verification.** Add the error, permission, offline or repeated-operation behavior when it matters. Do not split tasks only along technical layers; first consider verifying a small end-to-end result.
+Each fact is written once and linked from elsewhere: terms and rules in `docs/domain.md`, stack and
+boundaries in `docs/architecture.md`, how to build and prove in `docs/testing.md`, the process in
+`docs/process.md`. `AGENTS.md` points to them and stays short; it never copies them.
 
 ## Technical decision
 
-**Need and constraint, meaningful options, recommendation, reason with gain and cost, decision status.** Frontend, backend and database technology are not prefilled. Status: proposed, accepted, deferred or superseded. A fixed number of alternatives is not required. Under uncertainty use **unknown, smallest experiment, success criterion, the decision it will affect**.
+**Need and constraint → meaningful options → recommendation → reason with gain and cost → status.**
+Status is proposed, accepted, deferred or superseded. No fixed number of alternatives. Under
+uncertainty write **unknown → smallest experiment → what success looks like → the decision it
+affects**. A decision that is hard to reverse gets a record from `docs/decisions/TEMPLATE.md`.
 
-## What each document is for
+## Business rule
 
-| Document | Contents |
-|---|---|
-| `implementation-plan.md` | Context, scope, architecture, modules, data model, flows, folder structure, quality and operations approach |
-| `roadmap.md` | Phases, dependencies, the exit or transition condition of each phase |
-| `decisions.md` | A short index of current decisions; a link to an ADR for important ones |
-| `adr/` | The reasoning for decisions with meaningful architecture, data, security or maintenance impact or cost of reversal; do not open an ADR for every small choice |
-| `tasks.md` | Concrete work related to a phase, with status and verification criteria; the single task source |
+`BR-n — <one testable statement in business language>`. It names behavior, not technology. If a test
+cannot fail against it, rewrite it or move it to the product description.
 
-Keep the detail of a piece of information in one document and link from the others. A new decision is updated together with the documents it changes; an old ADR is never deleted, and the decision that replaces it is named. For a small project, suggest the developer merge the contents.
+## Requirement to work
 
-## ADR and task
+**Need → user scenario → acceptance criterion → module or flow → spec → proof.** Prefer a small slice
+that works end to end over tasks split by technical layer.
 
-**ADR:** identity or title, status, context and constraints, decision, alternatives considered, consequences and trade-offs, and the decision it replaces if any. Add the basis and the verification date for a technology claim when needed.
+## Decision record and task
 
-**Task:** identity, linked need or phase, expected result, acceptance criterion, verification method, dependency, status. Do not invent an unassigned owner or a date that was not given. Do not state a duration as certain without a reliable basis.
+**Record:** title, status, context and constraints, decision, consequences (both sides), alternatives
+considered, the trigger to revisit it.
+
+**Backlog entry:** `B-n`, what, source, recommendation, who deferred it, when and why. Do not invent an
+owner or a date nobody gave, and do not state a duration without a reliable basis.

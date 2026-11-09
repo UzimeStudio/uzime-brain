@@ -1,31 +1,43 @@
 # Worked example and hand-over
 
-Helper for [Project Start](../SKILL.md). Use the relevant section when it is unclear how to make the output concrete or when the work will continue in another session. The example shows a format; do not carry its choices into a real project. [Decision and document patterns](decision-and-document-patterns.md) are the basis.
+Helper for [Project Start](../SKILL.md). It shows the shape of the messages, not choices to carry into
+a real project.
 
-## Short example
+## One interview step
 
-**Request:** A small team should track equipment loans and returns. Let us prepare a plan for now; no technology is chosen.
+> **Step 4 of 13 — Sensitive areas**
+>
+> Two of the rules above decide whether people get leave they are not entitled to: approval (BR-5)
+> and the balance (INV-1). I recommend making these two sensitive areas. Work that touches them then
+> gets clarifying questions before the spec, every fix round reviewed again, and each criterion
+> proven by breaking it on purpose; that costs time on exactly these features and nowhere else.
+> This is a demo with no real personal data, so personal data is not on the list.
+>
+> 1. Authorization and balance (Recommended) — the two areas above
+> 2. None — faster, mistakes there get only the normal review
+> 3. Authorization, balance and personal data — right if real employee data is planned
+> 4. Accept this and every remaining recommendation
 
-- **Problem and benefit:** It is unclear who holds which equipment; the responsible person should see the current state.
-- **First release:** Equipment list, lend, return, view open loans. Purchasing and maintenance tracking are out of scope.
-- **Acceptance criteria:** The same equipment cannot be lent to two people at once; returned equipment can be lent again; an unauthorized user cannot change a loan record.
-- **Technical decision status:** Frontend, backend and database are not chosen yet. A reasoned choice is made once the usage platform, the offline need and the existing infrastructure are clear; technology is not assumed.
-- **Boundaries:** The equipment catalog and the loan and return records have separate responsibilities; the folder structure follows the choices. The scope of multiple languages and the languages are settled; brand is left for later.
-- **First working flow:** Pick the equipment, lend it to an authorized user, block lending it again, accept the return, show it as available. The first phase is verified with this flow's acceptance criteria.
-- **Open items:** User roles, platform, behavior when the connection drops, and the retention need for records. Do not settle the whole architecture before they are answered.
+Then wait. "Yes" after a message like this answers the recommended option; an answer that could
+mean two options is asked again.
 
-This is a first draft, not the whole project plan. Complete the remaining quality and operations topics with the [completion check](completion-check.md) at the right stage. Do not create files, a prototype or an installation without an implementation instruction.
+## Accepting the remaining recommendations
 
-## Conflicting requirement
+When the developer picks "accept every remaining recommendation", list each remaining step with its
+recommendation in one message, then ask the single decision "accept all of these". Nothing is skipped
+silently.
 
-**Request:** Let us be able to change records while offline, but no data may be stored on the device.
+## A conflicting requirement
 
-**Essence of the reply:** Keeping an offline change until the connection returns needs some form of storage. Holding it only in memory risks loss when the app closes; an encrypted and bounded local record changes the retention rule. Deferring offline writes is also an option. Clarify the wanted result and the scope of the no-storage rule; do not make the choice on your own.
+**Request:** records can be changed while offline, but nothing may be stored on the device.
 
-## Hand-over summary
+**Shape of the reply:** keeping an offline change until the connection returns needs some storage.
+Memory alone loses the change when the app closes; an encrypted, bounded local record changes the
+storage rule; deferring offline writes is a third option. Ask which result matters and how far the
+storage rule reaches; do not choose for the developer.
 
-When a long piece of work pauses, use the status section of the existing plan; do not open a second task list. For a short piece of work a chat summary is enough, and writing it to a file depends on the authority given.
+## Hand-over
 
-**Goal / Settled decisions and their sources / Open question or assumption and its effect / Next decision or task / Authority limit.**
-
-When continuing, read this summary and the relevant decision sources first; do not reopen choices that have not changed. In the example: "First release is lend and return; technical choice is open; platform and offline behavior come next; only planning authority was given."
+If the interview pauses, show what is decided so far before stopping: language, then one line per
+finished step, the next step, and that nothing has been written yet. A new session continues from that
+summary and does not ask the finished steps again.

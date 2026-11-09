@@ -1,0 +1,113 @@
+# Process
+
+How work moves from an idea to a merge in this project. The rules live here once; the commands only
+point to them. Mode and languages are set in [AGENTS.md](../AGENTS.md).
+
+## Modes
+
+| | lite | strict |
+|---|---|---|
+| For | One person, low risk | Teams, critical systems |
+| Start new behavior with | `/new-feature` (runs the stages and stops at each gate) | `/feature-analyze`, then one stage command per role, each in its own session |
+| Clarifying questions before the spec | Folded into the spec draft, except in a sensitive area | Asked and answered first |
+| Human gates | Spec approval (a quick yes or no), plan approval, triage, ship | The same four, each with full records |
+| Review | Independent: a separate session or the read-only reviewer | Independent, and every role in its own session |
+
+## Roles
+
+| Role | Does | Never |
+|---|---|---|
+| Analyst | Intent, clarifying questions, spec, change triage | Chooses technology in requirements, plans, fills a gap with a guess |
+| Developer | Plan, build, tests, fix rounds | Builds without an approved plan, weakens a test, leaves the plan's file list silently, says done without a green run |
+| Reviewer | Reads everything, runs the verification command, reports findings | Writes or changes any file, fixes, invents findings |
+| QA | Maps every criterion to its proof, writes failing reproduction tests | Writes production code, softens a criterion, ships |
+| Person | Approves the spec and the plan, triages findings, decides to ship | Is skipped at any of these four, in any mode |
+
+A role that changes inside one session says so first ("Switching to Reviewer").
+
+## The feature loop
+
+Every stage checks its entry condition from files, never from chat, does its work, waits at its gate
+and finishes by writing a handoff line `Next: <stage> — <who>`. It never starts the next stage by itself.
+
+| Stage | Command | Entry check | Gate | Writes |
+|---|---|---|---|---|
+| ANALYZE | `/feature-analyze "<request>"` | No open spec for the same work; otherwise resume it | Spec approval | Spec with `Status: Approved` |
+| PLAN | `/feature-plan <number>` | Spec is `Approved` (or `In progress` when revising) | Plan approval | Plan with `Status: Approved` and `Approved by / on: <name>, <date>` |
+| BUILD | `/feature-build <number>` | The plan's approval line names a person and a date | none; a deviation from the plan stops the build | Spec `In progress`, commits, `Build evidence` in the plan |
+| REVIEW | `/feature-review <number>` | Commits exist for an `In progress` spec | none; findings go to triage | A findings report; changes nothing |
+| TRIAGE | the person | A findings report exists | Each finding: real, noise, defer or investigate | `Triage` table in the plan |
+| VERIFY | `/feature-verify <number>` | Every finding is triaged | none | Criterion ↔ proof table |
+| SHIP | the person | Every criterion proven or moved out | Ship decision | Spec moved to `specs/done/` with `Status: Shipped` |
+
+`/new-feature "<request>"` chains these stages in lite mode and stops at the four gates. In strict mode
+it refuses and points to `/feature-analyze`. If no mode is set, it stops and points to Project Start.
+
+## Gates
+
+- One decision per message. Several open items: ask them in turn, or bundle them as one decision to accept all the listed recommendations, each spelled out.
+- If it is unclear which decision an answer belongs to, ask again rather than guess.
+- Gates leave a trace in files, not in chat: the Status field of the spec, the approval line of the plan, the triage table.
+- Every question comes with a recommendation and its reason.
+
+## Review, triage and fix rounds
+
+- Review is independent: in Claude Code the read-only `brain-reviewer` agent; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
+- Findings are ordered by severity and quoted as they are; "clean" is a valid verdict.
+- The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first).
+- After a fix round that dealt with a finding rated Medium or above, review again; a round with only Low findings, or that changes documentation only, goes on to VERIFY.
+- After three fix rounds, stop changing code and decide with the person whether the code, the plan or the spec is wrong.
+- In lite mode, outside sensitive areas, one independent session may review and, on a clean verdict, also verify. It never saves a gate.
+
+## Ship
+
+- Every acceptance criterion is ticked with its proof, or moved out: the line stays struck through with where it went (`specs/backlog.md` or a new spec), who decided, when and why. A criterion in a sensitive area is never moved out.
+- In the same pull request the spec gets `Status: Shipped` and moves to `specs/done/`. It is not edited after that.
+
+## Change requests
+
+`/change-request "<request>"` sorts a request in this order:
+
+1. Does it describe behavior that differs from what was agreed? It is a defect: `/fix-bug`.
+2. Does an acceptance criterion change or appear? It is a change: a mini-spec (`specs/TEMPLATE-mini.md`) through the same stages.
+3. Does it touch code shared by other features? It is a change.
+4. Otherwise it is a small change, handled by the policy in [git.md](git.md).
+
+## Defects
+
+`/fix-bug "<report>"`: no fix before a test that fails for the reported reason. Then the smallest fix,
+the test turning green, an independent review, and the test staying for good. A fix that changes
+agreed behavior is a change request instead.
+
+## Sensitive areas
+
+Work that touches an area listed in [domain.md](domain.md) states it in the spec (`Sensitive area:`).
+There, in every mode: clarifying questions are asked before the spec, every fix round is reviewed
+again unless it changes documentation only, each criterion is proven once by breaking it on purpose
+in a temporary copy, and no criterion is moved out at ship.
+
+## Evidence
+
+Proof is a pointer to a test and the command that runs it, never a saved output. Only the full
+verification command counts. For a criterion about a screen, the agent captures screenshots of the
+states the spec lists, outside the repository, and shows them at the ship gate.
+
+## When things go wrong
+
+| Situation | What to do |
+|---|---|
+| Build or runtime error | Find the cause, propose one fix, apply it after approval. Never hide the error. |
+| A test is red | Rule out the environment first, then decide whether the code, the test or the spec is wrong. A test changes only with approval. |
+| A test is flaky | Find the source of nondeterminism and remove it. No retries, sleeps or skips. |
+| A fix broke something else | Revert to the last green state first, then fix more narrowly with a test for the regression. |
+| The build drifts from the plan | List each deviation; each becomes an approved amendment or is reverted. |
+| The spec changes during work | Update the spec, write a delta plan, get it approved, then continue. |
+| Something is ambiguous, or docs and code disagree | Stop. Show both sides, the options with their costs and a recommendation. Write the decision where it belongs before any code. |
+| The machine cannot run a step | Show the output, the options and a recommendation; the person decides; record it. |
+| The session lost track | Write `specs/plans/<number>-handoff.md` with what is done (with proof), in progress, next and open. A new session continues from it and deletes it. |
+| Something must be undone | Revert; never rewrite shared history. |
+
+## Numbering
+
+Specs and plans share one sequence across `specs/active/`, `specs/done/` and `specs/plans/`: a new
+number is the highest one plus one. There is never a second spec for the same work.

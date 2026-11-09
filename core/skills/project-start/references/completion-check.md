@@ -1,18 +1,17 @@
 # Completion check
 
-Use when [Project Start](../SKILL.md) finishes a plan or when an important change arrives. Do not produce a report line for every item: show only the gaps and the points that need a decision. Skip what does not apply, with a short reason.
+Use before the report of [Project Start](../SKILL.md), and when an important answer changes later.
+Show only the gaps and the points that need a decision; skip what does not apply, with a short reason.
 
-- Are the problem, user, first release, out-of-scope work and success criteria clear?
-- Was each feature and method evaluated for purpose, fit, existing solutions and a better way? Is there an imposed technology or an unnecessary layer?
-- Are module responsibilities and data ownership clear? Do the folders follow them and the chosen technology?
-- Were authorization, sensitive data, retention and deletion, error and connection loss, and any needed repeated-operation behavior addressed?
-- Were multiple languages, interface states, responsive behavior, accessibility and the deferral of the brand decision considered?
-- How will the critical business rules be tested? Are the quality commands and realistic performance goals known?
-- Are the environment, secrets, deployment and migration, rollback, monitoring, backup and restore, and external service cost and limits clear to the needed degree?
-- Do needs trace to acceptance criteria, modules or flows, phases, tasks and verification? Is the first end-to-end working piece clear?
-- Are documents and decisions consistent? Are recommendation, assumption and verified information kept apart? In an existing project, did only the affected places change?
-- Are the effect and next step of open items clear? Are plan approval and permission to code kept separate?
-
-## Final presentation
-
-**Settled / Critical open items / Recommendation and its cost, if any / First implementation step / Decision expected.** Do not dump the whole plan again, and do not present gaps that do not block development as blockers.
+- Are the problem, the users, the first release, what is out of scope and how success shows clear?
+- Is every business rule one testable statement, numbered without gaps, and is every invariant stated?
+- Are sensitive areas either listed with their reason, or explicitly "none"?
+- Does every stack choice have a reason, a version and a decision record where it matters? Is there an imposed technology or an unnecessary layer?
+- Does every module have one responsibility and an owner for its data? Are the forbidden dependencies checkable?
+- Is there one verification command, with its steps and a fast subset? Is each business rule and invariant something a test can prove?
+- Do security rules cover identity, authorization, input, dependencies and the data from the sensitive areas?
+- Are the commit rule and the small-change policy written?
+- Does the machine have what the build and tests need, or is the gap a decision in the report?
+- Are recommendation, assumption and decided fact kept apart in every file?
+- Is no placeholder (`PROJECT_NAME`, `MODE`, `VERIFY_COMMAND`, comment-only sections) left where an answer exists?
+- Is the first work named, and does the last line give the command for the chosen mode?
