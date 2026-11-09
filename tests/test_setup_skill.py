@@ -53,5 +53,15 @@ class SetupSkillContractTests(unittest.TestCase):
         self.assertIn('core/scripts/setup.py', readme)
 
 
+class CodexInstructionPathTests(unittest.TestCase):
+    """The verified Codex global-instruction discovery rules must stay in the Setup docs."""
+
+    def test_skill_and_doc_state_override_and_codex_home(self):
+        for rel in ('core/skills/setup/SKILL.md', 'core/setup.md'):
+            text = (ROOT / rel).read_text(encoding='utf-8')
+            for needle in ('~/.codex', 'CODEX_HOME', 'AGENTS.override.md'):
+                self.assertIn(needle, text, f'{rel} lacks {needle}')
+
+
 if __name__ == '__main__':
     unittest.main()
