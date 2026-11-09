@@ -39,6 +39,7 @@ class ProcessSkillTests(unittest.TestCase):
             self.assertNotIn('explicitly invoked', fields['description'], name)
             policy = yaml.safe_load(read(SKILLS / name / 'agents/openai.yaml'))
             self.assertIs(policy['policy']['allow_implicit_invocation'], True, name)
+            self.assertIn('or taken from the request when the agent started this', read(SKILLS / name / 'SKILL.md'), name)
 
     def test_every_skill_routes_to_the_project_rules_and_stops_without_them(self):
         for name in NAMES:

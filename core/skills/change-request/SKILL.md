@@ -6,7 +6,7 @@ argument-hint: "<request and its work item>"
 
 # Change request
 
-Request: $ARGUMENTS
+Request (the text given with the command, or taken from the request when the agent started this stage itself): $ARGUMENTS
 
 Read `AGENTS.md`, `docs/process.md` (Change requests) and `docs/git.md`. If `AGENTS.md` has no `Mode:`
 line or `docs/process.md` is missing, stop and offer Project Start.

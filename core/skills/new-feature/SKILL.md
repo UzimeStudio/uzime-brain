@@ -6,7 +6,7 @@ argument-hint: "<short description of the feature>"
 
 # New feature
 
-Chain the stages of the project's process for the request given with the command: $ARGUMENTS
+Chain the stages of the project's process for the request (the text given with the command, or taken from the request when the agent started this skill itself): $ARGUMENTS
 
 ## Before anything
 
