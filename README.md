@@ -38,6 +38,7 @@ After that, the everyday loop is:
 | Answer a question from your notes | Check the sources first | [Use Project Note](core/skills/use-project-note/SKILL.md) |
 | See which notes may be out of date | Generate the pending-review list | [Pending-review report](core/pending-review.md) |
 | Bring a changed note back in line | Update it from an approved draft | [Update Project Note](core/skills/update-project-note/SKILL.md), [controlled updates](core/note-updates.md) |
+| Plan a new project from an idea | Start a project plan (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
 
 A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
 
