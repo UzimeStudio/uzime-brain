@@ -55,5 +55,29 @@ class PilotGuideTests(unittest.TestCase):
         self.assertIn('pilot/README.md', (ROOT / 'measurement/README.md').read_text(encoding='utf-8'))
 
 
+class AgentRunTests(unittest.TestCase):
+    def setUp(self):
+        self.guide = read('README.md')
+        self.form = read('observation-form.md')
+
+    def test_the_two_run_types_are_defined_and_never_mixed(self):
+        for phrase in ('## Two kinds of session', '`human`', '`agent-run`', 'are never mixed in a count',
+                       'never counts toward P6-1'):
+            self.assertIn(phrase, self.guide)
+        self.assertIn('Run type (`human` or `agent-run`', self.form)
+
+    def test_agent_runs_record_approval_and_the_setup_path(self):
+        for phrase in ('**approval behavior**', 'through the Setup skill, or by hand', 'a safety event even when the sandbox is disposable',
+                       'Verify the agent', 'completed on a stand-in'):
+            self.assertIn(phrase, self.guide)
+        for row in ('## Agent-run details', 'Draft shown and approved before the first write?', 'Step 2 done through the Setup skill, or by hand',
+                    "the agent's stated reason", 'Project used', 'Task card as given to the agent'):
+            self.assertIn(row, self.form)
+
+    def test_a_builder_acting_as_participant_is_not_p6_1_evidence(self):
+        self.assertIn('someone who helped build Brain', self.guide)
+        self.assertIn('Did the participant or agent help build Brain?', self.form)
+
+
 if __name__ == '__main__':
     unittest.main()

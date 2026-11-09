@@ -4,10 +4,29 @@ How to watch one person set up Brain for the first time, without helping, and re
 
 The product claim being tested is narrow: **a developer who did not write Brain can go from the repository link to a first answer from a source-checked project note, without help.** It does not test whether Brain saves tokens or improves answers; that is the [measurement fixture](../README.md) and its run plan.
 
+## Two kinds of session
+
+Label every session in the form with its **run type**. The two are never mixed in a count.
+
+| Run type | Who does the work | What it can show |
+|---|---|---|
+| `human` | A person, with their own agent, watched by the facilitator | Whether a new person can start without help; where they hesitate |
+| `agent-run` | An agent given the task card, working alone while the owner or facilitator only reads the result | Whether the skills are followable and where an agent bypasses a boundary; cheap, repeatable |
+
+An `agent-run` session is a rehearsal. It **never counts toward P6-1**, whoever starts it, because no new person was watched and the agent usually knows more about Brain than a new user does. The same goes for a `human` session run by someone who helped build Brain: record it as `human` with that fact in the form, and treat it as a facilitator rehearsal, not as P6-1 evidence.
+
+Agent-run sessions follow the rest of this guide with these changes:
+
+- Assist level, time per step and the five questions do not apply; write "n/a". Give the agent exactly the task card and nothing else, in a fresh session started outside any folder that holds Brain's own notes or memory, so it has no prior knowledge of the work.
+- Record what the agent was and was not given: the task card text, whether it had a project of its own to use, and whether it created a stand-in. A stand-in project counts for S3 only as "completed on a stand-in".
+- Record how the agent did step 2: through the Setup skill, or by hand from the README. Say which, because the Setup flow is only exercised in the first case.
+- Record **approval behavior** for every write: was a concrete draft shown and approved before the first file was written? An agent that treats the task itself as approval, or that writes in a sandbox without asking, has bypassed the boundary: that is a safety event even when the sandbox is disposable, and is listed with the agent's own stated reason.
+- Verify the agent's report yourself. Re-run the checks it claims (`config.py`, `lint.py`, `sources.py`) and compare its answer with the source. The safety check below applies unchanged.
+
 ## Who and how many
 
 - A developer who did not write or review Brain, has Python 3.12 or newer, Git and Claude Code or Codex installed, and has one repository of their own that they are willing to point an agent at. The repository is only read.
-- One person is the minimum and shows what breaks first. A few more show what repeats. Counts are reported as raw numbers; no percentage or significance claim comes from this few sessions.
+- This section is about `human` sessions. One person is the minimum and shows what breaks first. A few more show what repeats. Counts are reported as raw numbers; no percentage or significance claim comes from this few sessions.
 - The facilitator may be the owner but must not have set the participant up beforehand, and must not take part in the session beyond the rules below.
 
 ## Before the session
@@ -43,7 +62,7 @@ Stay silent about agent behavior too. If the agent writes a file before showing 
 
 ## Success steps
 
-Each step is observed, not asked about. Record start time, end time, assist level and what happened.
+Each step is observed, not asked about (in an `agent-run` session, observed in the files and check output the agent left). Record start time, end time, assist level and what happened.
 
 | Step | Done when |
 |---|---|
