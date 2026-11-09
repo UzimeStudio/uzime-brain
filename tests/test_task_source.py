@@ -127,5 +127,27 @@ path = "source"
                          ['demo.md', 'notes/Demo - To-do.md'])
 
 
+
+class UseNoteTaskAuthorityTests(unittest.TestCase):
+    """The Use Project Note skill must point open-work questions at the authority, not the card."""
+
+    def setUp(self):
+        self.text = (ROOT / 'core/skills/use-project-note/SKILL.md').read_text(encoding='utf-8')
+        self.section = self.text.split('## Questions about open work', 1)[1].split('\n## ', 1)[0]
+
+    def test_section_exists_and_links_the_contract(self):
+        self.assertIn('## Questions about open work', self.text)
+        self.assertIn('../../project-notes.md#task-authority', self.section)
+        self.assertTrue((ROOT / 'core/project-notes.md').is_file())
+
+    def test_reads_authority_not_card(self):
+        self.assertIn("authority named by the card's `task_source`", self.section)
+        self.assertIn('not the card', self.section)
+
+    def test_every_task_source_form_is_covered(self):
+        for form in ('issues:', 'repo-file:', 'vault-note:', '`none`', '`null`'):
+            self.assertIn(form, self.section, f'{form} not handled')
+
+
 if __name__ == '__main__':
     unittest.main()

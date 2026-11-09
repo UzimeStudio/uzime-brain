@@ -21,6 +21,18 @@ For source-backed cards or compiled notes, run the [existing source checker](../
 
 If the checker is unavailable, disclose the missing check and use directly inspected sources where feasible. Do not invent a successful result, fetch missing history, install tools globally, or broaden access. A written note or navigation-only card being skipped is normal; it is neither stale nor source-verified.
 
+## Questions about open work
+
+For a question about open work, tasks or what is left, read the authority named by the card's `task_source` (see [task authority](../../project-notes.md#task-authority)), not the card. The card links to the tasks and never holds them, so an answer taken from the card is a second list. Resolve the value by kind:
+
+- `issues:<URL>`: the tracker at that URL. Read it only if access is already available; otherwise say the tracker was not read.
+- `repo-file:<path>`: that file in the mapped repository.
+- `vault-note:notes/<name>.md`: that developer-written note in the project folder. Read it; add tasks only with permission.
+- `none`: the developer decided there is no authoritative list. Say so; do not search for one.
+- `null` or an absent field: not selected yet. Say that, offer to record a choice through Add Project, and do not guess a location.
+
+Name the authority you read. If it cannot be read, say which one and answer nothing about open work from memory of the card.
+
 ## Finish without changing memory
 
 Separate the note's recorded claim, present source evidence and your inference when they differ. Cite the relevant source file/function and the note used; explain only limitations material to the current answer. No fixed report is needed for an ordinary lookup.
