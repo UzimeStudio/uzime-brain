@@ -8,6 +8,7 @@ python core/scripts/setup.py init --vault vault --name "Ada" --reading-language 
 python core/scripts/setup.py init ... --apply
 python core/scripts/setup.py attribution --target claude=~/.claude/settings.json --output vault/.local/specs/attribution.toml
 python core/scripts/setup.py skills --folder claude=~/.claude/skills --folder codex=~/.agents/skills --output vault/.local/specs/skills.toml
+python core/scripts/setup.py agents --folder claude=~/.claude/agents --output vault/.local/specs/agents.toml
 ```
 
 ## detect
@@ -18,6 +19,8 @@ Read-only. Prints JSON with what Setup can propose from this machine so the agen
 
 Fills the two [templates](../core/templates/vault.toml) with your answers and writes `vault/vault.toml` and `vault/Me.local.md`. Without `--apply` it only prints both drafts. It checks each answer (one line, language identifiers like `en`), renders values through TOML-safe quoting, loads the result with the [configuration checker](configuration.md) before writing anything, and removes the files again if the final check fails. It refuses if either file already exists: edit an existing file by hand. Both files are local and excluded from Git. It prints a short explanation of how translation works: shared files stay English, replies use your reply language, and a translation is produced on request and not kept as a second copy.
 
-## attribution and skills
+## attribution, skills and agents
 
-Both write an install spec and nothing else; preview and apply it with [install.py](install.md). `attribution` writes the optional Claude Code setting that hides the commit trailer and pull request line. `skills` writes links from your agent's skill folder to Brain's skills (Setup pre-selects this step, because skills that are not linked cannot be found from other projects; it is still previewed and approved like every other write) (all of them, or the ones named with `--skill`). An existing spec is never overwritten. Claude Code documents personal skills at `~/.claude/skills/<name>/SKILL.md`, including symbolic links; Codex documents `$HOME/.agents/skills` for skills and, for global instructions, `~/.codex/AGENTS.md` (the folder is `CODEX_HOME` when set). Codex reads `AGENTS.override.md` there first when it exists and is not empty and ignores `AGENTS.md` then, so target the override file in that case.
+Each writes an install spec and nothing else; preview and apply it with [install.py](install.md). `attribution` writes the optional Claude Code setting that hides the commit trailer and pull request line. `skills` writes links from your agent's skill folder to Brain's skills (Setup pre-selects this step, because skills that are not linked cannot be found from other projects; it is still previewed and approved like every other write) (all of them, or the ones named with `--skill`). An existing spec is never overwritten. Claude Code documents personal skills at `~/.claude/skills/<name>/SKILL.md`, including symbolic links; Codex documents `$HOME/.agents/skills` for skills and, for global instructions, `~/.codex/AGENTS.md` (the folder is `CODEX_HOME` when set). Codex reads `AGENTS.override.md` there first when it exists and is not empty and ignores `AGENTS.md` then, so target the override file in that case.
+
+`agents` writes links from Claude Code's personal agents folder (`~/.claude/agents/<name>.md`) to Brain's agent definitions in `core/agents/`. Today that is `brain-reviewer`, the read-only reviewer the review stage of the project process delegates to; it has no editing tools. Codex has no equivalent, so there the review runs in a new session.

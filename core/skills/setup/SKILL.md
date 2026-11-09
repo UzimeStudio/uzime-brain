@@ -32,7 +32,7 @@ Present the form once, using the agent's question form if there is one, otherwis
 3. **Which agents:** Claude Code, Codex or both. Propose the ones whose folders `detect` found. This decides the instruction files and skill folders below.
 4. **Code rules** (optional): show `python core/scripts/rules.py list`; pre-select what the catalog pre-selects and let the developer change it. See [code rules](../../code-rules.md).
 5. **Claude Code attribution** (optional, Claude Code only): hide the commit trailer and pull request line? Default is no and nothing changes. Mention that some projects expect AI use to be disclosed.
-6. **Skill links** (pre-selected for each chosen agent whose skills folder `detect` found): make Brain's skills discoverable to those agents. Without them an agent opened in any project other than the Brain checkout cannot find the skills, so the memory loop would work only inside the checkout. Say plainly that the links point into this checkout, so they stop working if it is moved or deleted, and that `install.py rollback` removes them. The pre-selection is a proposal: nothing is linked until step 4 previews the plan and the developer approves it, and a developer who deselects the item gets no links.
+6. **Skill links** (pre-selected for each chosen agent whose skills folder `detect` found): make Brain's skills discoverable to those agents, and for Claude Code also link the read-only `brain-reviewer` agent into `~/.claude/agents` (the review stage of the project process uses it). Without them an agent opened in any project other than the Brain checkout cannot find the skills, so the memory loop would work only inside the checkout. Say plainly that the links point into this checkout, so they stop working if it is moved or deleted, and that `install.py rollback` removes them. The pre-selection is a proposal: nothing is linked until step 4 previews the plan and the developer approves it, and a developer who deselects the item gets no links.
 7. **Projects to add now** (optional).
 
 ## 3. Write identity and configuration
@@ -45,7 +45,7 @@ Explain the language settings once, using the `translation` text the tool prints
 
 Keep specs and the install state inside the ignored vault: specs in `<Brain>/vault/.local/specs/`, state in `<Brain>/vault/.local/install` (create these folders if missing). For each chosen item:
 
-1. Write the spec: `rules.py spec` for code rules, `setup.py attribution` for the attribution setting, `setup.py skills` for skill links.
+1. Write the spec: `rules.py spec` for code rules, `setup.py attribution` for the attribution setting, `setup.py skills` for skill links, `setup.py agents` for the reviewer agent.
 2. Run `python core/scripts/install.py plan <spec>` and describe the result per item. Stop on any `refuse` and explain it.
 3. After approval run `install.py apply <spec> --state <state> --plan-hash <hash from the plan>`.
 4. Verify before you report: run `install.py status --state <state>` and read every item. Say an item is installed only when its `present_and_unmodified` is true, and list any item that is not. Then run `plan` once more; every step should be `unchanged`. Never report "applied" from the apply output alone.

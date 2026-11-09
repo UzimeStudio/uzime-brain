@@ -1,0 +1,5 @@
+interface:
+  display_name: "Feature: review"
+  short_description: "Independent read-only review for triage"
+policy:
+  allow_implicit_invocation: false

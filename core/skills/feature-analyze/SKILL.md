@@ -1,0 +1,31 @@
+---
+name: feature-analyze
+description: ANALYZE stage of the project's gated process - turn a request into an approved spec with testable acceptance criteria. Use only when explicitly invoked as /feature-analyze (or $feature-analyze), or when /new-feature or /change-request runs this stage.
+disable-model-invocation: true
+argument-hint: "<request>"
+---
+
+# Analyze
+
+Role: Analyst. Request: $ARGUMENTS
+
+Read `AGENTS.md`, `docs/process.md`, `docs/product.md` and `docs/domain.md`. If `AGENTS.md` has no
+`Mode:` line or `docs/process.md` is missing, stop and offer Project Start.
+
+## Entry check
+
+- Search `specs/active/` for a spec covering the same work. If one exists, offer to resume it; never open a twin.
+- The new number is the highest number in `specs/active/`, `specs/done/` and `specs/plans/`, plus one, four digits.
+
+## Work
+
+1. Write the intent in three to five sentences of business language, including what is deliberately not done.
+2. Clarifying questions: at most about seven, ordered by impact, each with your recommendation. In strict mode, or when the work touches a sensitive area from `docs/domain.md`, ask them and wait for the answers before the spec. In lite mode outside sensitive areas, fold them into the draft as clearly marked assumptions.
+3. Write `specs/active/NNNN-<short-name>.md` from `specs/TEMPLATE.md` (`specs/TEMPLATE-mini.md` for a change request, with `Source:` filled and at least two preserved behaviors). Keep `Status: Draft`. Requirements describe behavior only, no technology. Every state in User experience gets a criterion. Set `Sensitive area:` to the area it touches or `none`.
+4. Self-check: read the spec as a hostile developer who must build it from this file alone. List the gaps with a recommendation each, let the person choose which to fold in, then set `Self-check: done`.
+5. Size: more than about ten criteria, or more than one user capability, means propose a split and name the specs.
+
+## Gate and handoff
+
+Ask one decision: approve the spec. On approval set `Status: Approved`. End with
+`Next: PLAN — Developer (/feature-plan NNNN)` and stop. Never write a plan or code here.

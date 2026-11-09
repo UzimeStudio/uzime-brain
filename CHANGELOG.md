@@ -30,6 +30,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - `config.py` warns when the language or time-zone lines of `Me.local.md` disagree with `vault.toml`; the configuration stays authoritative and the check never fails ([#29](https://github.com/UzimeStudio/uzime-brain/pull/29)).
 - First-run welcome: while `vault/vault.toml` does not exist, the agent greets the developer and offers Setup in one question; `CLAUDE.md` imports `AGENTS.md` so Claude Code loads it in every version, and Setup tells Obsidian users to open `vault/` ([#31](https://github.com/UzimeStudio/uzime-brain/pull/31)).
 - Project Start interviews the developer in thirteen steps, one decision per message with a recommendation, and after approval writes the project's `AGENTS.md`, `docs/` (product, domain, architecture, conventions, testing, security, git, process), `specs/` templates and a report. The interview order, the written process and several pilot lessons are adapted from ANEW, the AI Native Engineering Workspace (MIT) ([#35](https://github.com/UzimeStudio/uzime-brain/pull/35)).
+- The gated build process for started projects: `/new-feature` (lite chain), the stage skills `/feature-analyze`, `/feature-plan`, `/feature-build`, `/feature-review`, `/feature-verify`, plus `/change-request` and `/fix-bug`, all explicit-only; the read-only `brain-reviewer` agent for Claude Code, linked by `setup.py agents` ([#35](https://github.com/UzimeStudio/uzime-brain/pull/35)).
 
 ### Changed
 

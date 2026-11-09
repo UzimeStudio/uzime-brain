@@ -13,6 +13,7 @@ from config import load_config
 PRODUCT = Path(__file__).resolve().parents[2]
 TEMPLATES = PRODUCT / "core/templates"
 SKILLS = PRODUCT / "core/skills"
+AGENTS = PRODUCT / "core/agents"
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 LABEL = re.compile(r"[a-z0-9]{1,16}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
@@ -145,6 +146,18 @@ def cmd_skills(args):
     return 0
 
 
+def cmd_agents(args):
+    available = sorted(path.stem for path in AGENTS.glob("*.md"))
+    lines = ["schema_version = 1", ""]
+    for label, folder in parse_targets(args.folder):
+        for name in available:
+            lines += ["[[item]]", f'id = "agent-{name}-{label}"', 'kind = "link"', f"target = {json.dumps(str(folder / (name + '.md')))}",
+                      f"source = {json.dumps(str(AGENTS / (name + '.md')))}", ""]
+    output = write_new(args.output, "\n".join(lines))
+    print(json.dumps({"spec": str(output), "agents": available, "next": "preview it with core/scripts/install.py plan; nothing has been linked"}, indent=2))
+    return 0
+
+
 def run_quiet(command, env):
     try:
         result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
@@ -222,7 +235,7 @@ def agent_facts(home, env):
     codex = Path(env["CODEX_HOME"]).expanduser() if env.get("CODEX_HOME") else home / ".codex"
     override = codex / "AGENTS.override.md"
     return {
-        "claude": exists_flags(home=claude, skills_folder=claude / "skills", instruction_file=claude / "CLAUDE.md",
+        "claude": exists_flags(home=claude, skills_folder=claude / "skills", agents_folder=claude / "agents", instruction_file=claude / "CLAUDE.md",
                                settings_file=claude / "settings.json"),
         "codex": {**exists_flags(home=codex, skills_folder=home / ".agents" / "skills", instruction_file=codex / "AGENTS.md"),
                   "override_file": {"path": str(override), "exists": override.is_file() and override.stat().st_size > 0}},
@@ -281,9 +294,12 @@ def main():
     skills.add_argument("--skill", action="append", default=[], help="skill name; default is all")
     skills.add_argument("--folder", action="append", default=[], help="label=absolute path of the agent's skills folder; repeatable")
     skills.add_argument("--output", required=True)
+    agents = commands.add_parser("agents", help="write an install spec that links Brain's agent definitions (Claude Code) into an agents folder")
+    agents.add_argument("--folder", action="append", default=[], help="label=absolute path of the agents folder, such as claude=~/.claude/agents")
+    agents.add_argument("--output", required=True)
     args = parser.parse_args()
     try:
-        return {"detect": cmd_detect, "init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
+        return {"detect": cmd_detect, "agents": cmd_agents, "init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
     except (OSError, ValueError, UnicodeDecodeError) as error:
         print(f"Cannot run setup command: {error}", file=sys.stderr)
         return 2
