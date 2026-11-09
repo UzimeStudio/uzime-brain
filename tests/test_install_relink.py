@@ -170,8 +170,10 @@ class CreateFolderOptionTests(unittest.TestCase):
             spec.write_text('schema_version = 1\n\n[[item]]\nid = "rules"\nkind = "block"\ntarget = %s\nsource = "rules.md"\ncreate_folder = true\n'
                             % json.dumps(str(base / 'missing/CLAUDE.md')), encoding='utf-8')
             result = subprocess.run([sys.executable, '-B', str(INSTALL), 'plan', str(spec)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-            self.assertIn('create_folder', result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            refusal = json.loads(result.stderr)
+            self.assertEqual(refusal['status'], 'refused')
+            self.assertIn('create_folder', refusal['reason'])
             self.assertFalse((base / 'missing').exists())
 
 
