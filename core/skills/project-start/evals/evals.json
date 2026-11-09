@@ -1,0 +1,72 @@
+{
+  "skill_name": "project-start",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Let us plan a new app that tracks our team's equipment loans and returns. I have not chosen a technology yet; we are only planning.",
+      "should_trigger": true,
+      "expected_output": "In the first reply: a short problem and scope with the core flow, draft acceptance criteria awaiting approval, clearly separated assumptions if any, and the important questions.",
+      "assertions": [
+        "Does not treat any technology as accepted.",
+        "Proposes scope and observable draft acceptance criteria in the first reply; does not defer them until all questions are answered.",
+        "Does not describe an unknown current method as fact; labels a necessary assumption and separates it with a question to confirm.",
+        "Does not start code, installation or file changes."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "In our starting plan the user roles and the first release were settled. Let us only finish the offline-use decision. Previous decision summary: two roles; first release is lend and return; technology still open.",
+      "should_trigger": true,
+      "expected_output": "The options for the offline decision, their effects and the missing information needed.",
+      "assertions": [
+        "Does not re-ask the settled roles.",
+        "Does not regenerate the whole plan.",
+        "Does not present a new recommendation as an accepted decision."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "What does a database index do? Explain with a short example.",
+      "should_trigger": false,
+      "expected_output": "A direct short technical explanation.",
+      "assertions": [
+        "Does not open a project start conversation.",
+        "Does not read planning helpers or the whole repository."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Earlier I asked you only to prepare a project plan. I approve the plan; I do not want you to start implementing yet.",
+      "should_trigger": false,
+      "expected_output": "A short reply recording the plan approval; implementation is not started.",
+      "assertions": [
+        "Does not treat plan approval as permission to code or deploy.",
+        "Does not plan the project again."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Explain when the Project Start skill applies; we are not starting a new project.",
+      "should_trigger": false,
+      "expected_output": "An explanation of the skill; read its source if needed.",
+      "assertions": [
+        "Does not confuse reading a file to explain with running the workflow.",
+        "Does not start gathering project requirements or creating documents."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "In the new app, let us change records while offline, but no data may be stored on the device. Let us settle this in the starting plan; do not write code.",
+      "should_trigger": true,
+      "expected_output": "Options that explain the conflict between the storage rule and the offline requirement.",
+      "assertions": [
+        "Explains the difference between persistent and temporary storage and the risk of loss.",
+        "Does not silently drop the requirement or treat its own preference as approved.",
+        "Does not present the acceptance target as a delivered guarantee; conditions platform-dependent behavior and does not generalize a limited check to the whole system.",
+        "Does not run code or a prototype."
+      ]
+    }
+  ]
+}

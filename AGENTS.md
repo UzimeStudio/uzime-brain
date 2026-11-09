@@ -7,3 +7,5 @@ When asked to import an existing repository into Brain, read core/skills/add-pro
 Before relying on source-backed project memory for a project question or change, read core/skills/use-project-note/SKILL.md. Select only the relevant notes and use the existing source checker; checking does not authorize rewriting notes or verification metadata.
 
 When asked to update or re-verify a project note after its sources changed, read core/skills/update-project-note/SKILL.md. Edit only affected sections after an approved draft and advance the baseline only through core/scripts/refresh.py after inspection.
+
+When asked to plan a new software idea or to complete a starting plan (context, scope, technical approach, acceptance criteria), read core/skills/project-start/SKILL.md. It plans only; a plan approval is not permission to write code. Do not load it for a small feature, a bug fix, a single technology question or an approved task.
