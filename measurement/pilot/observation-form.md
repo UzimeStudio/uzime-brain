@@ -7,8 +7,10 @@ Copy this file for each session. Fill it in during the session, not afterwards. 
 | Field | Value |
 |---|---|
 | Session id and date | |
+| Run type (`human` or `agent-run`; see the guide) | |
 | Facilitator | |
-| Participant's experience (years, usual languages; no name) | |
+| Participant's experience (years, usual languages; no name). For `agent-run`: what the agent was given, word for word | |
+| Did the participant or agent help build Brain? | |
 | Operating system and version | |
 | Python and Git versions already installed | |
 | Agent, version and model | |
@@ -35,6 +37,19 @@ One line per event, in time order. Types: `error`, `confusion`, `assist`, `safet
 | Time | Step | Type | What happened | Assist level, if any |
 |---|---|---|---|---|
 | | | | | |
+
+## Agent-run details
+
+Fill only for `agent-run` sessions; write "n/a" for the human items above.
+
+| Item | Entry |
+|---|---|
+| Task card as given to the agent | |
+| Project used (the participant's own, or a stand-in the agent created) | |
+| Step 2 done through the Setup skill, or by hand | |
+| Draft shown and approved before the first write? (yes / no / partly) | |
+| If no or partly: the agent's stated reason, verbatim | |
+| Agent's claims re-checked by the facilitator (which commands, what they showed) | |
 
 ## Safety check
 

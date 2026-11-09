@@ -30,6 +30,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- The setup trial guide separates `human` sessions from `agent-run` rehearsals, which never count toward P6-1, and records approval behavior and the Setup-or-by-hand path ([#30](https://github.com/UzimeStudio/uzime-brain/pull/30)).
 - First-run instructions create and use a virtual environment: a system-wide `pip install` is refused on many Linux distributions, so the README's first step failed there ([#26](https://github.com/UzimeStudio/uzime-brain/pull/26)).
 - Setup documents the verified Codex global-instruction rules: `~/.codex` (or `CODEX_HOME`), `AGENTS.override.md` first when present, then `AGENTS.md` ([#22](https://github.com/UzimeStudio/uzime-brain/pull/22)).
 - Use Project Note skill: a question about open work reads the authority named by the card's `task_source`, not the card ([#21](https://github.com/UzimeStudio/uzime-brain/pull/21)).
