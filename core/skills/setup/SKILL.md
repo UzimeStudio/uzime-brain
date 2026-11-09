@@ -45,7 +45,7 @@ Keep specs and the install state inside the ignored vault: specs in `<Brain>/vau
 2. Run `python core/scripts/install.py plan <spec>` and describe the result per item. Stop on any `refuse` and explain it.
 3. After approval run `install.py apply <spec> --state <state> --plan-hash <hash from the plan>`.
 
-Agent locations: Claude Code reads personal skills from `~/.claude/skills/<name>/SKILL.md` and its instructions from `~/.claude/CLAUDE.md`; Codex reads personal skills from `~/.agents/skills` and instructions from `~/.codex/AGENTS.md`. Confirm each folder exists; a missing folder means the agent is not set up, so skip that target and say so. Use `label=path` targets such as `claude=~/.claude/CLAUDE.md`.
+Agent locations: Claude Code reads personal skills from `~/.claude/skills/<name>/SKILL.md` and its instructions from `~/.claude/CLAUDE.md`; Codex reads personal skills from `~/.agents/skills` and global instructions from the Codex home, `~/.codex` unless `CODEX_HOME` is set. There it reads `AGENTS.override.md` if it exists and is not empty, otherwise `AGENTS.md`, and uses only that first non-empty file. Before offering a Codex instruction target, check for `AGENTS.override.md`: if it exists, a block written to `AGENTS.md` would be ignored, so tell the developer and let them choose the override file as the target. Confirm each folder exists; a missing folder means the agent is not set up, so skip that target and say so. Use `label=path` targets such as `claude=~/.claude/CLAUDE.md`.
 
 Afterwards tell the developer how to see and undo it: `install.py status --state <state>` and `install.py rollback --state <state>`, and that every changed file was backed up under the state folder.
 
