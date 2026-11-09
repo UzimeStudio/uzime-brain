@@ -26,6 +26,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- Use Project Note skill: a question about open work reads the authority named by the card's `task_source`, not the card.
 - macOS CI runs on the Intel runner after the previous ARM pool failed to assign runners ([#6](https://github.com/UzimeStudio/uzime-brain/pull/6)).
 
 ### Upgrade notes
