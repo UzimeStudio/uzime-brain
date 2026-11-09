@@ -23,6 +23,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - The install engine can set named keys in a JSON settings file (`kind = "json"`), used for the optional Claude Code attribution setting ([#18](https://github.com/UzimeStudio/uzime-brain/pull/18)).
 - Setup skill and `setup.py`: form-style first-time setup that writes local identity and configuration and, only where chosen, code rules, the Claude Code attribution setting and skill links, always through approved previews ([#20](https://github.com/UzimeStudio/uzime-brain/pull/20)).
 - Project picker (`pick.py`): lists local Git repositories under the project root and appends the chosen one to the configuration after a dry run ([#19](https://github.com/UzimeStudio/uzime-brain/pull/19)).
+- Measurement fixture: a fictional eight-file lending project with two cross-file flows and one setting outside every note's sources, a build script, and a deterministic runner that compares the source checker with 15 pre-written cases (no model calls) ([#23](https://github.com/UzimeStudio/uzime-brain/pull/23)).
 
 ### Changed
 

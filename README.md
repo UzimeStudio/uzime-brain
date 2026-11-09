@@ -57,6 +57,7 @@ See the [update guide](core/updating.md). In short: your notes, configuration an
 |---|---|---|
 | `core/` | Product | Rules, templates, tools and skills |
 | `examples/` | Product | Fictional, reproducible sample data |
+| `measurement/` | Product | Fictional fixture and deterministic checks for the [measurement design](measurement/README.md) |
 | `vault/` | You | Local identity, settings, projects and notes; ignored by Git |
 
 File ownership is described in [core/ownership.md](core/ownership.md).
