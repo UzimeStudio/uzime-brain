@@ -41,6 +41,14 @@ class SetupSkillContractTests(unittest.TestCase):
                        'only through [install.py]', 'plan-hash', 'invoked on request only', 'not permission to run model calls'):
             self.assertIn(phrase, SKILL)
 
+    def test_setup_ends_by_offering_add_project_or_project_start(self):
+        finish = SKILL[SKILL.index('## 6. Finish'):SKILL.index('## Manual acceptance cases')]
+        for phrase in ('one closing question', '[Add Project](../add-project/SKILL.md)', '[Project Start](../project-start/SKILL.md)',
+                       'do not run it from the Brain checkout', '`/project-start`', '`$project-start`', 'without asking again'):
+            self.assertIn(phrase, finish)
+        for target in re.findall(r'\]\((\.\./[^)]+)\)', finish):
+            self.assertTrue((FOLDER / target).resolve().is_file(), target)
+
     def test_documented_agent_locations_match_the_setup_tool_docs(self):
         tools = (ROOT / 'core/setup.md').read_text(encoding='utf-8')
         for path in ('~/.claude/skills', '~/.agents/skills'):
