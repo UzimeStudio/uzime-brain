@@ -62,7 +62,14 @@ Afterwards tell the developer how to see and undo it: `install.py status --state
 
 ## 6. Finish
 
-Return what was written (paths), what was installed and how to roll it back, what was skipped, what failed, and the next step ("ask me to add <project>"). Distinguish what the tools checked (files, plans, configuration) from what is not shown: that an agent actually follows an installed rule, or that the steps work for someone new.
+Return what was written (paths), what was installed and how to roll it back, what was skipped and what failed. Distinguish what the tools checked (files, plans, configuration) from what is not shown: that an agent actually follows an installed rule, or that the steps work for someone new.
+
+Then ask one closing question that offers the next step, with one recommendation chosen from what Setup did:
+
+- **A project was mapped in step 5:** recommend importing it: "Add <project> to Brain now?" A yes is the request [Add Project](../add-project/SKILL.md) needs; follow it from its first step.
+- **No project was mapped, or the developer is starting something new:** recommend [Project Start](../project-start/SKILL.md). It interviews and writes in the project's own folder, so do not run it from the Brain checkout: tell the developer to open that folder (new or existing) in their agent and ask there to start the project, with `/project-start` in Claude Code or `$project-start` in Codex when the skill links were installed, or by pointing the agent to `<Brain>/core/skills/project-start/SKILL.md` when they were not.
+
+Mention the other option in one line. If the answer is no, end without asking again in this session.
 
 ## Manual acceptance cases
 
@@ -78,3 +85,5 @@ These describe behavior checks to run only when requested; reading this file is 
 | Attribution question left unanswered | No settings file touched |
 | Project only on GitHub | Clone command shown; no clone before agreement |
 | Unrelated request that mentions "setup" | This workflow is not started |
+| Setup finished with a project mapped | One closing question recommends Add Project for it; nothing is imported before a yes |
+| Setup finished with no project mapped | Project Start is recommended in the project's own folder; it is not run in the Brain checkout |
