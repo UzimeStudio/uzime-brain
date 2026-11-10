@@ -81,6 +81,7 @@ class WorkspaceCheckTest(unittest.TestCase):
 
     def run_check(self):
         result = subprocess.run([sys.executable, str(CHECK), str(self.root)], capture_output=True, text=True, encoding='utf-8')
+        self.assertTrue(result.stdout.isascii(), 'the report must survive any console encoding')
         report = json.loads(result.stdout) if result.stdout else None
         return result.returncode, report
 

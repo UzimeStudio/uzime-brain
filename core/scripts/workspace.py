@@ -199,7 +199,7 @@ def main():
     except (OSError, ValueError) as error:
         print(f"Cannot check the workspace: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    print(json.dumps(report, indent=2))
     return 1 if report["findings"] else 0
 
 
