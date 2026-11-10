@@ -102,6 +102,7 @@ All tools are explicit about the paths they read, run without a network or model
 | `core/scripts/setup.py` | Writes `vault/vault.toml` and `vault/Me.local.md` from your answers, and install specs for attribution and skill links ([setup tools](core/setup.md)) |
 | `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault/vault.toml` ([project picker](core/project-picker.md)) |
 | `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
+| `core/scripts/workspace.py` | Checks a started project's files and the gate fields of its specs, plans and decisions ([workspace check](core/workspace-check.md)) |
 | `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
 
 [Project-note contract](core/project-notes.md) · [Working principles](core/working-principles.md) · [Releasing](core/releasing.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)

@@ -53,7 +53,8 @@ Each of these is its own decision message, asked in this order, only when it app
 
 ## After writing
 
-- No placeholder or answer-covered comment is left, and every link between the written files resolves.
+- Run Brain's workspace check, `python <Brain>/core/scripts/workspace.py <project>`, where `<Brain>` is the checkout this skill's folder links to. Fix every finding in a file this run wrote; a finding in a file that already existed goes into the report as a gap. If Brain is not available, check by hand that no placeholder is left.
+- No answer-covered comment is left, and every link between the written files resolves.
 - Run the verification command only if its steps exist; for an empty folder say that it is planned, not passed.
 - Context check: answer one project question only the files can answer (for example "what type holds money?") from the written files alone. If you cannot, the files are not teaching; fix them before the report.
 
