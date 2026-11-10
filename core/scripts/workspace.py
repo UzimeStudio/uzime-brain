@@ -43,7 +43,7 @@ def markdown_files(root):
     files = [root / "AGENTS.md", root / "CLAUDE.md"]
     for folder in ("docs", "specs"):
         files += sorted((root / folder).rglob("*.md")) if (root / folder).is_dir() else []
-    return [path for path in files if path.is_file()]
+    return [path for path in files if path.is_file() and path.resolve().is_relative_to(root)]
 
 
 def check_placeholders(root, add):
@@ -140,12 +140,25 @@ def check_spec(root, path, folder, areas, add):
         add(path, f"Sensitive area must be none or SA-n ids listed in docs/domain.md; found {touched!r}")
     if status not in ("In progress", "Shipped"):
         return
-    plan = root / (field(text, "Plan") or "")
-    if not plan.is_file() or field(read(plan), "Status") != "Approved":
+    reference = Path(field(text, "Plan") or "")
+    plans = root / "specs/plans"
+    plan = root / reference
+    if (reference.parent != Path("specs/plans") or reference.suffix != ".md" or reference.name == "TEMPLATE.md"
+            or plans.resolve() != plans or plan.is_symlink()):
+        add(path, "Plan must point to a local Markdown file directly in specs/plans/")
+        return
+    if not plan.is_file():
         add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
-    elif status == "Shipped" and any(len(row) == 5 and (not row[2] or row[2] == "real" and not row[3])
-                                     for row in triage_rows(read(plan))):
-        add(path, "a Shipped spec's plan has a finding without a verdict, or a real one without Fixed in")
+        return
+    plan_text = read(plan)
+    if field(plan_text, "Status") != "Approved":
+        add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
+    elif status == "Shipped":
+        rows = [row for row in triage_rows(plan_text) if len(row) == 5]
+        if any(not row[2] or row[2] == "real" and not row[3] for row in rows):
+            add(path, "a Shipped spec's plan has a finding without a verdict, or a real one without Fixed in")
+        if any(row[2] == "investigate" for row in rows):
+            add(path, "a Shipped spec cannot have a finding still marked investigate; record its final verdict")
 
 
 def check_decisions(root, add):
@@ -182,9 +195,11 @@ def check_workspace(root):
     check_placeholders(root, add)
     check_agents(root, add)
     areas = check_domain(root, add)
-    for path in sorted((root / "specs/plans").glob("*.md")) if (root / "specs/plans").is_dir() else []:
-        if path.name != "TEMPLATE.md":
-            check_plan(path, add)
+    plans = root / "specs/plans"
+    if plans.is_dir() and plans.resolve() == plans:
+        for path in sorted(plans.glob("*.md")):
+            if path.name != "TEMPLATE.md" and not path.is_symlink() and path.is_file():
+                check_plan(path, add)
     check_specs(root, areas, add)
     check_decisions(root, add)
     return {"findings": findings}

@@ -36,6 +36,8 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- The workspace check confines spec plans to local files under `specs/plans/` and flags investigations still open at ship.
+
 - A skill or agent link left by another Brain checkout (for example a test copy, even a deleted one) is no longer a dead end: the install plan shows it as `replace_link` with its current target, applies it only after approval, and rollback restores it. A link item with `create_folder = true` creates its one missing folder (a fresh `~/.claude/agents`) and removes it again on rollback ([#35](https://github.com/UzimeStudio/uzime-brain/pull/35)).
 - Fixed the install engine overwriting its own work: several blocks aimed at one new file were all planned as `create_file`, so each replaced the one before and only the last survived. Items are now planned in order against the result of the earlier ones, `create_file` refuses to replace a file that exists at apply time, and Setup verifies with `status` before it reports ([#32](https://github.com/UzimeStudio/uzime-brain/pull/32)).
 - The setup trial guide separates `human` sessions from `agent-run` rehearsals, which never count toward P6-1, and records approval behavior and the Setup-or-by-hand path ([#30](https://github.com/UzimeStudio/uzime-brain/pull/30)).

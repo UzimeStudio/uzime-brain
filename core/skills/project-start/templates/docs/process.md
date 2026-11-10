@@ -75,7 +75,7 @@ These names and values stay in English in every language, because agents and che
 - Review is independent: in Claude Code the `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
 - The review report goes into the plan's Triage table under a new `Review round <n>` heading, one row per finding with its severity. The person's verdict is written in the same row before any fix; a session that finds a round without verdicts asks for them first.
 - Findings are ordered by severity and quoted as they are; "clean" is a valid verdict.
-- The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first).
+- The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first, then the person records a final verdict before ship).
 - After a fix round that dealt with a finding rated Medium or above, review again; a round with only Low or Info findings, or that changes documentation only, goes on to VERIFY.
 - After three fix rounds, stop changing code and decide with the person whether the code, the plan or the spec is wrong.
 - In lite mode, outside sensitive areas, the independent review may also verify on a clean verdict: it adds the criterion ↔ proof table to its report instead of writing it. After the person confirms the verdict at triage, the session running `/new-feature` copies the table into the plan; copying is not verifying. It never saves a gate.
