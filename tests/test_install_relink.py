@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'core/scripts/install.py'
@@ -32,6 +33,9 @@ class RelinkTests(unittest.TestCase):
         self.old_checkout = self.base / 'testt/uzime-brain'
         (self.old_checkout / 'core/skills/setup').mkdir(parents=True)
         (self.old_checkout / 'core/skills/setup/SKILL.md').write_text('old copy\n', encoding='utf-8')
+        subprocess.run(['git', 'init', '-q', str(self.old_checkout)], check=True)
+        subprocess.run(['git', '-C', str(self.old_checkout), 'remote', 'add', 'origin',
+                        'git@github.com:UzimeStudio/uzime-brain.git'], check=True)
         self.source = ROOT / 'core/skills/setup'
         self.target = self.skills / 'setup'
         self.state = self.base / 'state'
@@ -69,15 +73,49 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(rolled.returncode, 0, rolled.stdout)
         self.assertEqual(os.readlink(self.target), str(old))
 
-    def test_a_dangling_link_from_a_deleted_checkout_is_replaced(self):
+    def test_a_dangling_link_from_a_deleted_checkout_is_refused(self):
         old = self.old_checkout / 'core/skills/setup'
         self.target.symlink_to(old, target_is_directory=True)
         shutil.rmtree(self.base / 'testt')
+        result, plan = self.plan(self.spec())
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+        self.assertEqual(os.readlink(self.target), str(old))
+
+    def test_matching_path_in_an_unrelated_checkout_is_refused(self):
+        subprocess.run(['git', '-C', str(self.old_checkout), 'remote', 'set-url', 'origin',
+                        'https://github.com/example/another-project.git'], check=True)
+        old = self.old_checkout / 'core/skills/setup'
+        self.target.symlink_to(old, target_is_directory=True)
+        result, plan = self.plan(self.spec())
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+        self.assertEqual(os.readlink(self.target), str(old))
+
+    def test_relink_and_rollback_preserve_an_existing_temp_named_file(self):
+        old = self.old_checkout / 'core/skills/setup'
+        self.target.symlink_to(old, target_is_directory=True)
+        sibling = self.target.with_name(self.target.name + '.uzime-tmp')
+        sibling.write_bytes(b'user content')
         spec = self.spec()
         _, plan = self.plan(spec)
-        self.assertEqual(plan['steps'][0]['action'], 'replace_link')
-        self.assertEqual(self.run_install('apply', spec, '--state', self.state, '--plan-hash', plan['plan_hash']).returncode, 0)
-        self.assertEqual(self.target.resolve(), self.source.resolve())
+        self.assertEqual(self.run_install('apply', spec, '--state', self.state,
+                                          '--plan-hash', plan['plan_hash']).returncode, 0)
+        self.assertEqual(sibling.read_bytes(), b'user content')
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(sibling.read_bytes(), b'user content')
+        self.assertEqual(os.readlink(self.target), str(old))
+
+    def test_failed_symlink_does_not_leave_a_new_agents_folder(self):
+        install = load_install()
+        target = self.base / 'agents/brain-reviewer.md'
+        item = dict(id='reviewer', kind='link', target=target,
+                    source=ROOT / 'core/agents/brain-reviewer.md', create_folder=True)
+        step = install.plan_item(item)
+        with patch.object(Path, 'symlink_to', side_effect=PermissionError('symlinks unavailable')):
+            with self.assertRaises(PermissionError):
+                install.apply_step(item, step, self.base / 'backups')
+        self.assertFalse(target.parent.exists())
 
     def test_links_to_anything_else_are_still_refused(self):
         other_skill = self.old_checkout / 'core/skills/other'
@@ -126,9 +164,7 @@ class RelinkTests(unittest.TestCase):
         old.write_text('old\n', encoding='utf-8')
         target = agents / 'brain-reviewer.md'
         target.symlink_to(old)
-        source = self.base / 'new/uzime-brain/core/agents/brain-reviewer.md'
-        source.parent.mkdir(parents=True)
-        source.write_text('new\n', encoding='utf-8')
+        source = ROOT / 'core/agents/brain-reviewer.md'
         _, plan = self.plan(self.spec(target, source))
         self.assertEqual(plan['steps'][0]['action'], 'replace_link')
 
