@@ -49,12 +49,15 @@ target = "~/.claude/settings.json"
 | `create_file` | The target does not exist and will be created with only the managed block |
 | `append_block` | The file exists; the block is added at the end and everything else stays byte for byte |
 | `replace_block` | Brain's earlier block is replaced with new content; nothing outside it changes |
-| `create_link` | The link does not exist and its folder does |
+| `create_link` | The link does not exist and its folder does. If the item sets `create_folder = true`, only the folder is missing and its parent exists (a fresh `~/.claude/agents`), the plan says `create_folder`; the folder is created with the link and removed again on rollback if it is empty |
+| `replace_link` | The target is a link to the same skill or agent in another Brain checkout (`…/core/skills/<name>` or `…/core/agents/<name>.md`), which may since have been deleted; the plan shows where it points now, and the link is pointed at this checkout |
 | `set_json` | Named keys in a JSON file are added or changed; the plan lists each key with its old and new value |
 | `unchanged` | Already installed exactly as specified |
 | `refuse` | With a reason. The whole plan is blocked |
 
 **Several items on one target.** Items are planned in the order of the spec, each against the file as the earlier items will have left it. Three blocks aimed at a file that does not exist yet therefore show `create_file` once and `append_block` for the other two, and all three end up in the file. A link target already planned by an earlier item is `unchanged` if the source is the same and refused if it differs. A `create_file` step also checks at apply time that the target still does not exist and refuses, with the run rolled back, rather than replace a file that appeared after the preview.
+
+**Links from another checkout.** A link that points to the same skill in another Brain checkout, for example a copy cloned for a test, is Brain's own and not the user's. It is shown as `replace_link` with its current target and replaced only after that plan is approved. Rollback points it back to where it pointed before. Every other existing target, including a link to anything else and a real folder, is still refused.
 
 **Apply.** `apply` needs the hash from the preview. If a file changed after the preview, or the plan was never previewed, it refuses and nothing is written. One refused item blocks every item. Each modified file is first copied to `STATE/backups/<run>/<id>.bak`; writes go through a temporary file and an atomic replace. If anything fails midway, items already done in the run are undone and the command fails. Running apply again on an installed spec does nothing.
 
