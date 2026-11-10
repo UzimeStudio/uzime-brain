@@ -5,8 +5,11 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 PRODUCT = Path(__file__).resolve().parents[2]
@@ -187,17 +190,35 @@ def link_text(path):
 
 
 def same_brain_item(target, source):
-    """An existing link that points to the same skill or agent in another Brain checkout, present or deleted."""
-    current = link_text(target)
-    tail = source.parts[-3:]
-    return len(tail) == 3 and tail[:2] in (("core", "skills"), ("core", "agents")) and current.parts[-3:] == tail and current != source
+    current = link_text(target).resolve()
+    if not source.is_relative_to(PRODUCT):
+        return False
+    relative = source.relative_to(PRODUCT).parts
+    if len(relative) != 3 or relative[:2] not in (("core", "skills"), ("core", "agents")):
+        return False
+    if current.parts[-3:] != relative or current == source or not current.exists():
+        return False
+    checkout = current.parents[2]
+    if not (checkout / ".git").exists():
+        return False
+    try:
+        result = subprocess.run(["git", "-C", str(checkout), "config", "--local", "--no-includes",
+                                 "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5,
+                                env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip().lower().removesuffix(".git") in (
+        "https://github.com/uzimestudio/uzime-brain",
+        "git@github.com:uzimestudio/uzime-brain",
+        "ssh://git@github.com/uzimestudio/uzime-brain",
+    )
 
 
 def replace_link_with(target, source, is_directory):
-    temporary = target.with_name(target.name + ".uzime-tmp")
-    temporary.unlink(missing_ok=True)
-    temporary.symlink_to(source, target_is_directory=is_directory)
-    os.replace(temporary, target)
+    with tempfile.TemporaryDirectory(prefix=".uzime-link-", dir=target.parent) as folder:
+        temporary = Path(folder) / "link"
+        temporary.symlink_to(source, target_is_directory=is_directory)
+        os.replace(temporary, target)
 
 
 def write_new(path, text):
@@ -385,7 +406,13 @@ def apply_step(item, step, backups):
         if step.get("create_folder") and not target.parent.is_dir():
             target.parent.mkdir()
             record["folder_created"] = str(target.parent)
-        target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
+        try:
+            target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
+        except OSError:
+            if "folder_created" in record:
+                with suppress(OSError):
+                    target.parent.rmdir()
+            raise
         return record
     if step["action"] == "create_file":
         write_new(target, block_after(item, "create_file", None)[0])

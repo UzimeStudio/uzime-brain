@@ -46,6 +46,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - The README, the vault README and the pending-review guide say to open `vault/`, not the checkout, as the Obsidian vault, so Brain's own documents and fixtures stay out of the graph ([#28](https://github.com/UzimeStudio/uzime-brain/pull/28)).
 - The README says to open the `uzime-brain` folder itself in the agent, because instruction files load only from the working folder and above; the trial form records the folder ([#33](https://github.com/UzimeStudio/uzime-brain/pull/33)).
 - Setup pre-selects the skill links (previewed and approved like every write, and removable with `install.py rollback`), because unlinked skills cannot be found from any project other than the Brain checkout ([#34](https://github.com/UzimeStudio/uzime-brain/pull/34)).
+- Skill and agent relinking preserves neighboring files and requires an existing checkout whose local Git origin matches Brain. Dangling links require manual cleanup before installation.
 
 ### Upgrade notes
 
