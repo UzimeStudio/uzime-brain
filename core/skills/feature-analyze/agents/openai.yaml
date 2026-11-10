@@ -1,0 +1,5 @@
+interface:
+  display_name: "Feature: analyze"
+  short_description: "Turn a request into an approved spec"
+policy:
+  allow_implicit_invocation: true

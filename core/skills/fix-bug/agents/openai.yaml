@@ -1,0 +1,5 @@
+interface:
+  display_name: "Fix bug"
+  short_description: "Reproduce with a failing test, then fix"
+policy:
+  allow_implicit_invocation: true

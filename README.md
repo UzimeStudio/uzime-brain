@@ -44,7 +44,20 @@ After that, the everyday loop is:
 | Answer a question from your notes | Check the sources first | [Use Project Note](core/skills/use-project-note/SKILL.md) |
 | See which notes may be out of date | Generate the pending-review list | [Pending-review report](core/pending-review.md) |
 | Bring a changed note back in line | Update it from an approved draft | [Update Project Note](core/skills/update-project-note/SKILL.md), [controlled updates](core/note-updates.md) |
-| Plan a new project from an idea | Start a project plan (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
+| Start a new project | Run the project interview: language, product, rules, stack, architecture, testing, security, working mode; then the documents and a report (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
+
+### Building in a started project
+
+A project set up by Project Start carries its own process in `docs/process.md`. These commands run it. You can type them, and your agent can also start the one that fits a request, as with Brain's other skills; each stage still stops at its gate:
+
+| Command | Does |
+|---|---|
+| `/new-feature "<feature>"` | Lite mode: runs the stages below in order and stops at spec approval, plan approval, triage and ship |
+| `/feature-analyze`, `/feature-plan`, `/feature-build`, `/feature-review`, `/feature-verify` | One stage each; strict mode runs them one role per session |
+| `/change-request "<request>"` | Sorts a change into a defect, a specified change or a small change |
+| `/fix-bug "<report>"` | A failing test first, then the smallest fix and an independent review |
+
+In Codex the same skills start with `$`. In Claude Code the review runs in `brain-reviewer`, an agent with no editing tools, which Setup links into `~/.claude/agents`.
 
 A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
 

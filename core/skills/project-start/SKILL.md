@@ -1,73 +1,72 @@
 ---
 name: project-start
-description: Use when planning a new software idea's context, scope and technical approach, or when completing an existing starting plan. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
+description: Start a software project through a step-by-step interview (language, product, domain rules, sensitive areas, stack, versions, architecture, conventions, testing, known traps, security, git, working mode), then write its project documents and a report after approval. Use when starting a new project or adopting an existing repository into this way of working. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
 ---
 
 # Project Start
 
-Turn an idea into a project plan with settled context, scope, architecture and verification criteria. Do not impose technology: think with the developer and give reasoned recommendations. This skill is not tied to any agent or technology and does not require Brain.
+Turn an idea, or an existing repository, into a project with written context, rules and a working
+process. Interview the developer one decision at a time, recommend every answer, write nothing until
+the full picture is approved, and finish with a report and the first command to run. The interview
+needs no particular agent or stack. The process commands the written project points to come with
+Brain; where they are not installed, the project's `docs/process.md` is followed by hand.
 
-## When to use and what to bring
+## When to use
 
-- Use it when someone wants to turn a new software idea into a project, settle context, scope or technical approach, or complete a starting plan. The user does not have to name the skill. For a large new product area in an existing project, handle only the starting decisions that area needs.
-- Do not open the start process for a single technology question, a small feature, a bug fix, a file edit, a document summary, or the implementation of a task that is already clear and approved. Talking about this skill is not a request to run it.
-- Inputs: goal, existing context and decisions, constraints, expected result and the authority given. Read the relevant existing sources first and ask only for the gaps that affect the next decision. When an assumption barely changes the result, state it and its effect instead of asking.
+- Starting a new software project, or bringing an existing repository into this process.
+- Not for a single technology question, a small feature, a bug fix, a document summary, or work that is already specified and approved. Talking about this skill is not a request to run it.
+- If the developer only wants one part (for example the architecture of an existing plan), run that step alone and say which steps were not run.
 
-## Work with little context
+## How the interview works
 
-- This file is usually enough. Open [decision and document patterns](references/decision-and-document-patterns.md) when a decision or document draft is needed, and the [completion check](references/completion-check.md) once the plan, or the phase being planned, has acceptance criteria. Do not read the helpers or the repository wholesale.
-- Open the [worked example](references/worked-example.md) when a concrete output shape or a hand-over to another session is needed; it shows the format, so do not carry its choices into a real project.
-- If current knowledge is enough to resolve a conceptual planning question or a requirement conflict, do not scan files. Settling one decision does not mean the plan is finished.
-- Do not re-ask what you already know; ask the few questions that unblock progress together. In a small project merge stages and skip what is not needed, with a reason. Do not produce empty sections or structure that might be needed later.
-- Keep the state short: **Settled / Changed / Open questions and assumptions / Next step**. Never write a recommendation as an accepted decision. Do not reread sources needlessly within one piece of work, and show only what changed.
-
-## First reply
-
-- If the problem or the core flow is understandable, offer a few **draft acceptance criteria** in the first reply: in which situation what must be observed or prevented. Present them as proposals awaiting approval and do not defer them until every question is answered. If the flow is not yet clear, clarify it first and do not invent criteria.
-- Keep apart what the user gave, what you recommend and what you assume. Do not tell stories about an unknown current state; state a necessary inference as **Assumption: ... / Question to confirm: ...**. Saying "probably" does not replace this. If there is no assumption, do not produce an artificial assumptions section.
-- **Separate a goal from a verified guarantee.** A draft acceptance criterion does not prove the behavior is delivered. State a guarantee only with its basis, scope and conditions of validity; otherwise present it as a goal or a conditional expectation. Name engine, platform or setting dependencies next to the claim they affect, and do not generalize the result of a limited check to the whole system.
-
-## Evaluate every request
-
-For each feature, method and rule, run a short check: **what is the purpose, is there an existing solution, does it fit the structure, is there a simpler or better way?** Recommend when there is a concrete benefit; otherwise proceed without an evaluation report. You do not have to find an alternative.
-
-- Separate the wanted result from the proposed method. Before a new tool or layer, assess existing capabilities, and choose reuse without forcing it.
-- Dig into sources only for real uncertainty, architectural impact, cost or hard reversal. Verify current versions, prices and service limits at decision time; do not research continuously or on unrelated points.
-- Recommendation format: **request, recommendation and reason, gain and cost, affected decisions if any**. Simplifying, merging, deferring and dropping from scope are recommendations too; do not change scope on your own.
-- If evidence is not enough, propose the smallest verification experiment; without permission to code, only plan the experiment. State the assumption and what follows if it is wrong.
-- For a new request, do not rewrite the whole plan: update only the affected decisions and tasks. Reopen an accepted decision only for new information or a changed need.
+- **One decision per message.** Each message is one step: a short reason, your recommendation first, one or two real alternatives, each with its consequence in one line. Use the agent's question form when there is one, otherwise a numbered list, and then wait.
+- **Always recommend.** Every option list carries one recommendation and why. The developer decides.
+- **Do not ask what is known.** Fill in what the request, the folder or earlier answers already say, mark where it came from, and ask only for confirmation.
+- **Never interpret an unclear answer.** If an answer could mean two options, ask again.
+- **Offer a shortcut from step 3 on:** "accept this and every remaining recommendation". When chosen, show all remaining recommendations in one message and ask for that single decision. Nothing is skipped silently.
+- **Keep a running summary.** After step 7, and whenever the session may pause, show what is decided so far and that nothing has been written. A new session continues from it.
+- **Separate a goal from a guarantee.** A rule or a criterion written now states a target; it does not prove the system meets it. Name what an assumption depends on.
 
 ## Steps
 
-Order and depth adapt to the need; raise an important topic that is not listed.
+Run [step 0 and steps 1–13](references/interview.md) in order, numbering messages "Step n of 13"
+(step 0 asks nothing unless it finds something): language · product and goal · domain terms and
+business rules · sensitive areas · stack · versions and environment · architecture and boundaries ·
+conventions · testing · known traps · security · git and small changes · working mode.
 
-| Stage | Settle |
-|---|---|
-| Context | Problem, target user, existing solution, benefit, owner or team, platform, budget, time and constraints |
-| Scope and success | Core scenarios, first release, out of scope, priorities; measurable acceptance criteria per feature and release |
-| Technical choice | **Frontend / Backend / Database** as separate decision areas, each chosen or not applicable, with the need and a reason. Communication style, external services, licenses and maintenance or migration cost |
-| Modules and data | Responsibilities and dependency boundaries; then the usual folder structure of the chosen technology. Data model, integrity, permissions, core flows, retention and deletion |
-| Experience and quality | Multiple languages; loading, empty, error and success states, responsive behavior and accessibility; input validation, error handling, tests, static analysis and quality commands |
-| Operations | Development, test and production; secrets, deployment and migrations, rollback, logs and monitoring, backup and restore; realistic data and user load, service outages, limits and cost |
-| Documents and roadmap | Document drafts consistent with the [patterns](references/decision-and-document-patterns.md); dependency order and the first small end-to-end flow |
-| Final review | The [completion check](references/completion-check.md): gaps, assumptions, complexity and the first implementation step, presented to the developer |
+## Before the write gate
 
-## Shared principles
+Each of these is its own decision message, asked in this order, only when it applies:
 
-- Multiple languages is a starting requirement: choose the languages together and cover the interface, validation, notifications or e-mail, and date, time, money and number formats.
-- Explain "best practice" through concrete acceptance criteria and checks. With OOP, SOLID and KISS, avoid overkill and overengineering: clear responsibilities, abstraction only for a real need, do not turn everything into a class, follow the chosen technology.
-- For comments and commit conventions, and for the working method, follow the developer's own rules; Brain's optional [code rules](../../code-rules.md) and [working principles](../../working-principles.md) are an example. Do not copy them here. State a project-specific conflict and recommend with a reason.
-- Brand, logo, color palette and font are **decided later**. For now plan shared design variables and accessible component behavior, and do not treat a temporary choice as a brand decision.
+1. **Gaps.** Run the [completion check](references/completion-check.md) and ask about each gap that needs a decision.
+2. **This machine.** For each need in the architecture answers, run its check command. Each missing need is a decision with options and a recommendation: fix the machine, run that part only in CI, or change the step.
+3. **Remote and CI.** Ask whether a remote repository and CI exist; without them, where the full green run will come from and how the `chore/project-start` branch gets merged.
+4. **Deferred items.** Anything the developer chose to decide later becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`; list them, they are written at the write gate.
 
-## Output and authority
+## Write gate
 
-| Situation | Output |
-|---|---|
-| The idea is unclear | A short problem and scope summary, draft acceptance criteria for the understandable flow, clearly separated assumptions if any, and the priority questions |
-| A choice is needed | A reasoned recommendation, a meaningful alternative and gain and cost; producing an alternative is not mandatory |
-| The plan has matured | Scope and acceptance criteria, technical and structural decisions, dependency-ordered stages, risks and open items |
-| Ready to implement | Only the document drafts needed and the first verifiable end-to-end task |
+1. List every file you will write from [the templates](templates/AGENTS.md) (`AGENTS.md`, `CLAUDE.md`, `docs/`, `specs/`, the decision records and the backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written after the report gate.
+2. Never overwrite an existing file. For a file that exists, show the difference you propose and let the developer decide per file.
+3. Work on a `chore/project-start` branch when the folder is a Git repository; create a repository only if the developer asks. After writing, commit the written files by name, not the whole tree.
+4. Replace every placeholder (`PROJECT_NAME`, `PROJECT_SUMMARY`, `MODE`, `CHAT_LANGUAGE`, `DOCS_LANGUAGE`, `VERIFY_COMMAND`, `COMMIT_RULE`, `TRIVIAL_POLICY`) and every comment that an answer covers. The interview's answers are written in the document language. The fixed text stays as written, in English: the "Rules that always hold" block of `AGENTS.md`, `docs/process.md`, headings, field names and Status values. `AGENTS.md` stays a short signpost of about forty lines that points to the documents and never copies them.
+5. Use the [patterns](references/decision-and-document-patterns.md) for decision records and rules.
 
-Combine into a full plan when asked or when an important stage closes; do not regenerate it every turn. When the plan is complete, present the result and do not move on to implementation on your own. Use an orchestration skill only when independent research or review would help and one is available; the two skills do not keep calling each other.
+## After writing
 
-**Plan approval is not permission to code.** Do not start code, a prototype, an installation or a deployment until an explicit implementation instruction arrives. Do not ask again for routine details inside authority already given. The current session's project instructions and permissions apply, including any limit on writing to repositories. The source of truth for a project's plan, decisions and tasks is the project's own documents, with a short summary and the source path elsewhere; keep one task list. If the project has a Brain card, its `task_source` names that list (see [task authority](../../project-notes.md#task-authority)).
+- No placeholder or answer-covered comment is left, and every link between the written files resolves.
+- Run the verification command only if its steps exist; for an empty folder say that it is planned, not passed.
+- Context check: answer one project question only the files can answer (for example "what type holds money?") from the written files alone. If you cannot, the files are not teaching; fix them before the report.
+
+## Report
+
+Show the [report](references/report.md) as one page. It records the answers given above; it asks
+nothing new except the single decision to accept the workspace. After acceptance, write it to
+`docs/project-start-report.md` with `NEXT_COMMAND` replaced by the command for the chosen mode (the
+template already says `Next:`), and commit it. Then offer to add the project to Brain if Brain is available.
+
+## Boundaries
+
+- Accepting the workspace is not permission to write application code. The first code comes through the process the project now has (`docs/process.md`), starting with the command in the report.
+- Do not install tools, create remotes, push or open pull requests unless the developer asks.
+- Verify current versions, prices and service limits at decision time and say where you checked; do not rely on memory for them.
+- The [worked example](references/worked-example.md) shows the shape of a step message and a hand-over; do not carry its choices into a real project.

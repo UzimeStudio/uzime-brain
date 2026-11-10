@@ -165,6 +165,42 @@ class SpecTests(SetupBase):
         self.assertEqual(self.run_install('rollback', '--state', state).returncode, 0)
         self.assertEqual(list((self.home / '.claude/skills').iterdir()), [])
 
+    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    def test_agents_spec_links_the_reviewer_file_then_rolls_back(self):
+        agents = self.home / '.claude/agents'
+        agents.mkdir(parents=True)
+        result = self.run_setup('agents', '--folder', f'claude={agents}', '--output', self.spec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['agents'], ['brain-reviewer'])
+        plan = json.loads(self.run_install('plan', self.spec).stdout)
+        self.assertEqual([(step['id'], step['action']) for step in plan['steps']], [('agent-brain-reviewer-claude', 'create_link')])
+        state = self.base / 'state'
+        self.assertEqual(self.run_install('apply', self.spec, '--state', state, '--plan-hash', plan['plan_hash']).returncode, 0)
+        self.assertEqual((agents / 'brain-reviewer.md').resolve(), (ROOT / 'core/agents/brain-reviewer.md').resolve())
+        self.assertEqual(self.run_install('rollback', '--state', state).returncode, 0)
+        self.assertEqual(list(agents.iterdir()), [])
+
+    def test_agents_spec_asks_for_the_missing_agents_folder_to_be_created(self):
+        result = self.run_setup('agents', '--folder', f'claude={self.home / ".claude/agents"}', '--output', self.spec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('create_folder = true', self.spec.read_text(encoding='utf-8'))
+
+    def test_process_skills_are_linked_together_or_not_at_all(self):
+        folder = f'claude={self.home / ".claude/skills"}'
+        partial = self.run_setup('skills', '--skill', 'new-feature', '--folder', folder, '--output', self.base / 'partial.toml')
+        self.assertEqual(partial.returncode, 2)
+        self.assertIn('process skills', partial.stderr)
+        family = ['new-feature', 'feature-analyze', 'feature-plan', 'feature-build', 'feature-review', 'feature-verify', 'change-request', 'fix-bug']
+        args = [arg for name in family for arg in ('--skill', name)]
+        self.assertEqual(self.run_setup('skills', *args, '--folder', folder, '--output', self.base / 'all.toml').returncode, 0)
+
+    def test_agents_spec_refuses_a_relative_folder_and_an_existing_output(self):
+        self.spec.write_text('taken', encoding='utf-8')
+        for args in (['agents', '--folder', 'claude=agents', '--output', self.base / 'new.toml'],
+                     ['agents', '--folder', f'claude={self.home}', '--output', self.spec]):
+            self.assertEqual(self.run_setup(*args).returncode, 2, args)
+        self.assertEqual(self.spec.read_text(encoding='utf-8'), 'taken')
+
     def test_skill_choice_and_refusals(self):
         folder = f'claude={self.home / ".claude/skills"}'
         self.assertEqual(self.run_setup('skills', '--skill', 'add-project', '--folder', folder, '--output', self.spec).returncode, 0)
