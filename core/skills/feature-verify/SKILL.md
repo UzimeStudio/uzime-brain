@@ -22,7 +22,7 @@ Read `AGENTS.md`, `docs/process.md`, `docs/testing.md`, the spec and its plan. I
 
 The last required review round is triaged and no real finding is open: every finding in the plan's
 Triage table is real with a Fixed in commit, noise (with a written reason), defer (an entry in
-`specs/backlog.md`) or investigate (resolved). If not, say which and ask whether to continue.
+`specs/backlog.md`). If the verdict is investigate, record the outcome and get the person’s final verdict before proceeding to the ship gate.
 
 ## Work
 

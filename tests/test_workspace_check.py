@@ -205,6 +205,43 @@ class WorkspaceCheckTest(unittest.TestCase):
                 self.spec(folder='done', status='Shipped')
                 self.assert_finding("a Shipped spec's plan has a finding without a verdict")
 
+    def test_shipped_spec_cannot_use_an_external_plan(self):
+        self.spec(folder='done', status='Shipped')
+        with tempfile.TemporaryDirectory() as outside:
+            plan = Path(outside) / '0001-plan.md'
+            plan.write_text(PLAN.format(status='Approved', approver='Ayşe, 2026-11-09', rows=''), encoding='utf-8')
+            self.replace('specs/done/0001-request-leave.md', 'specs/plans/0001-plan.md', plan.as_posix())
+            self.assert_finding('Plan must point to a local Markdown file directly in specs/plans/')
+
+    def test_spec_cannot_use_a_plan_from_another_project_folder(self):
+        self.spec()
+        self.write('docs/0001-plan.md', PLAN.format(status='Approved', approver='Ayşe, 2026-11-09', rows=''))
+        self.replace('specs/active/0001-request-leave.md', 'specs/plans/0001-plan.md', 'docs/0001-plan.md')
+        self.assert_finding('Plan must point to a local Markdown file directly in specs/plans/')
+
+    def test_spec_cannot_use_a_plan_symlink(self):
+        self.spec()
+        with tempfile.TemporaryDirectory() as outside:
+            plan = Path(outside) / '0001-plan.md'
+            plan.write_text(PLAN.format(status='Approved', approver='Ayşe, 2026-11-09', rows=''), encoding='utf-8')
+            try:
+                (self.root / 'specs/plans/0001-plan.md').symlink_to(plan)
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+            self.assert_finding('Plan must point to a local Markdown file directly in specs/plans/')
+
+    def test_a_shipped_spec_requires_its_local_plan_approval(self):
+        self.spec(folder='done', status='Shipped')
+        self.plan(approver='—')
+        self.assert_finding('an Approved plan needs `Approved by / on: <name>, <YYYY-MM-DD>`')
+
+    def test_shipped_spec_cannot_leave_an_investigation_open(self):
+        self.spec(folder='done', status='Shipped')
+        self.plan(rows='| Rounding is wrong | High | investigate | | reproduce it |')
+        self.assert_finding('a Shipped spec cannot have a finding still marked investigate')
+        self.replace('specs/plans/0001-plan.md', '| investigate | | reproduce it |', '| real | abc1234 | reproduced and fixed |')
+        self.assertEqual(self.run_check(), (0, {'findings': []}))
+
     def test_spec_numbers_are_not_reused(self):
         self.plan()
         self.spec(folder='done', status='Shipped')

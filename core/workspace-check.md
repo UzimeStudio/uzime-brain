@@ -14,7 +14,7 @@ It checks:
 - **AGENTS.md:** a `Mode:` line with `lite` or `strict`, a `Language: chat=… · docs=…` line and a `Verification command:` line.
 - **docs/domain.md:** `BR-n`, `INV-n` and `SA-n` ids run 1, 2, 3 … without gaps or repeats; Sensitive areas lists `SA-n` lines or is exactly `- none`.
 - **Specs** in `specs/active/` and `specs/done/`: named `NNNN-short-name.md` with numbers used once; `Status`, `Mode`, `Self-check` and `Sensitive area` take only the values in `docs/process.md` (Fields); a spec past Draft has `Self-check: done`; a spec is `Shipped` exactly when it is in `specs/done/`.
-- **Gates:** a spec that is `In progress` or `Shipped` has its `Plan:` file with `Status: Approved`; an approved plan names who approved it and when; a plan awaiting approval keeps `Approved by / on: —`; a shipped spec's plan has a verdict for every finding and a fixing commit for every real one.
+- **Gates:** a spec that is `In progress` or `Shipped` references a regular Markdown file directly in the project’s `specs/plans/` with `Status: Approved`; an approved plan names who approved it and when; a plan awaiting approval keeps `Approved by / on: —`; a shipped spec's plan has a verdict for every finding and a fixing commit for every real one. Replace any `investigate` verdict with the final decision before shipping.
 - **Triage tables:** each row has a known severity and an empty or known verdict.
 - **Decision records:** named `NNNN-short-name.md`, with a known `Status`, a row in `docs/decisions/README.md`, and a `Superseded by NNNN` that points to a record that exists.
 
