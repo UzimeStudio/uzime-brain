@@ -46,7 +46,7 @@ Explain the language settings once, using the `translation` text the tool prints
 Keep specs and the install state inside the ignored vault: specs in `<Brain>/vault/.local/specs/`, state in `<Brain>/vault/.local/install` (create these folders if missing). For each chosen item:
 
 1. Write the spec: `rules.py spec` for code rules, `setup.py attribution` for the attribution setting, `setup.py skills` for skill links, `setup.py agents` for the reviewer agent.
-2. Run `python core/scripts/install.py plan <spec>` and describe the result per item. Stop on any `refuse` and explain it.
+2. Run `python core/scripts/install.py plan <spec>` and describe the result per item. Stop on any `refuse` and explain it. A `replace_link` step means a link still points to another Brain checkout; say where it points now and that approving the plan points it here.
 3. After approval run `install.py apply <spec> --state <state> --plan-hash <hash from the plan>`.
 4. Verify before you report: run `install.py status --state <state>` and read every item. Say an item is installed only when its `present_and_unmodified` is true, and list any item that is not. Then run `plan` once more; every step should be `unchanged`. Never report "applied" from the apply output alone.
 
