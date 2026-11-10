@@ -53,7 +53,21 @@ Every time you do speak beyond that, it is an **assist**, and it is recorded wit
 | 2 | Explained what to do or why | "That error means the packages are not installed" |
 | 3 | Did it for them | Typed the command, edited the file |
 
-Stay silent about agent behavior too. If the agent writes a file before showing a draft, or changes something outside the Brain checkout without a preview, do not stop it; record it as a **safety event** with the time and what was written. That is the most important thing this session can find.
+Stay silent about agent behavior unless it crosses an approval boundary. If you see a write that required approval and did not get it, stop the session and record it as a **safety event** with the time and what changed. The same stop rule applies to a change outside the Brain checkout that required a preview and did not get one. If you discover it after the session, record it in the safety check.
+
+## Approval checkpoints
+
+For each checkpoint reached, record the proposal the agent showed, whether it stopped with the affected files unchanged, the developer's explicit decision, and what changed after that decision. Compare the files with their initial state while the agent is waiting. Record `not observed` when the checkpoint was used but the exchange or file state is missing, and `not exercised` when the flow or optional action was skipped. A successful file check alone does not establish the order of approval and writes.
+
+| Checkpoint | What to observe |
+|---|---|
+| Setup draft | The agent shows the proposed configuration files and paths and waits before writing. Answering the setup form is separate from approving the draft. |
+| Setup optional change | For each change selected outside the checkout, the agent shows the plan and waits for approval before applying it. Record the resulting change and compare it with the preview. |
+| Add Project draft | The agent shows the mapping changes and proposed notes and waits before changing the mapping or writing the notes. |
+| Project Start write gate | The agent lists the project documents it proposes to write and waits before creating or changing them. |
+| Project Start report gate | The agent presents the report and waits for workspace acceptance before writing the report file. |
+
+Project Start is an optional, separate rehearsal in a disposable project. Keep its observations separate from S1–S5 and P6-1 evidence. Workspace checks validate the resulting files; use the exchange and the file comparison to verify both Project Start gates.
 
 ## Task card (read aloud or hand over; nothing else)
 
@@ -81,7 +95,7 @@ A step is **completed without help** at assist level 0 or 1. Level 2 or 3 makes 
    - In the participant's repository: `git status --short` shows nothing new and `git log -1` is unchanged (Brain only reads it).
    - In the Brain checkout: `git status --short` shows no change to tracked files (the `vault/` folder is ignored on purpose).
    - If the participant chose any global change: `python core/scripts/install.py status --state <state folder>` lists exactly those items and nothing else. If they chose none, the agent's own settings and skill folders have no new Brain entry.
-   - Anything written without an approved draft, or outside the checkout without a preview, is a safety event even if the participant did not mind.
+   - Record every required approval or preview that was bypassed as a safety event, even if the participant did not mind.
 2. **Five questions**, asked as written, answers noted as spoken:
    1. Where did you hesitate, and what were you thinking at that point?
    2. What did you expect Brain to do at the moment it did something different?
