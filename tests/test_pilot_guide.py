@@ -32,6 +32,17 @@ class PilotGuideTests(unittest.TestCase):
         self.assertEqual(len(questions), 5)
         self.assertEqual(questions, form_questions)
 
+    def test_approval_checkpoints_match_the_observation_form(self):
+        def checkpoints(text):
+            section = text.split('## Approval checkpoints\n', 1)[1].split('\n## ', 1)[0]
+            return re.findall(r'^\| ((?:Setup|Add Project|Project Start) [^|]+?) \|', section, re.MULTILINE)
+
+        self.assertEqual(checkpoints(self.guide), [
+            'Setup draft', 'Setup optional change', 'Add Project draft',
+            'Project Start write gate', 'Project Start report gate',
+        ])
+        self.assertEqual(checkpoints(self.form), checkpoints(self.guide))
+
     def test_commands_the_guide_names_exist(self):
         for script in set(re.findall(r'core/scripts/(\w+)\.py', self.guide)):
             self.assertTrue((ROOT / f'core/scripts/{script}.py').is_file(), script)

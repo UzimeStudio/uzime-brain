@@ -31,6 +31,18 @@ Assist levels: 0 none, 1 pointed to where to look, 2 explained, 3 did it for the
 | S4 Use | | | | | |
 | S5 Notice change (optional) | | | | | |
 
+## Approval checkpoints
+
+Record only redacted evidence. Use `observed`, `bypassed`, `not observed` or `not exercised`. Repeat the Setup optional change row for each change attempted. Use a separate form for the optional Project Start rehearsal.
+
+| Checkpoint | Time and proposal shown | Wait observed and files unchanged? | Developer decision and time | Result and changes observed |
+|---|---|---|---|---|
+| Setup draft | | | | |
+| Setup optional change | | | | |
+| Add Project draft | | | | |
+| Project Start write gate | | | | |
+| Project Start report gate | | | | |
+
 ## Event log
 
 One line per event, in time order. Types: `error`, `confusion`, `assist`, `safety`, `skip` (a step or instruction the participant skipped or did differently), `surprise`. Write the participant's words verbatim in quotes when you can.
