@@ -66,6 +66,10 @@ def load_spec(path):
         source = Path(source).expanduser()
         source = (source if source.is_absolute() else path.parent / source).resolve()
         item = {"id": item_id, "kind": kind, "target": target, "source": source}
+        create_folder = entry.get("create_folder", False)
+        if not isinstance(create_folder, bool) or (create_folder and kind != "link"):
+            raise Refusal(f"item {item_id}: create_folder must be true or false, and only on a link")
+        item["create_folder"] = create_folder
         if kind == "block":
             if not source.is_file() or source.stat().st_size > MAX_SOURCE:
                 raise Refusal(f"item {item_id}: source must be a file of at most {MAX_SOURCE} bytes")
@@ -177,6 +181,25 @@ def json_after(item, action, text):
     return dump_json(data, indent_of(text), text.endswith("\n")), {"changes": changes}
 
 
+def link_text(path):
+    current = Path(os.readlink(path))
+    return current if current.is_absolute() else path.parent / current
+
+
+def same_brain_item(target, source):
+    """An existing link that points to the same skill or agent in another Brain checkout, present or deleted."""
+    current = link_text(target)
+    tail = source.parts[-3:]
+    return len(tail) == 3 and tail[:2] in (("core", "skills"), ("core", "agents")) and current.parts[-3:] == tail and current != source
+
+
+def replace_link_with(target, source, is_directory):
+    temporary = target.with_name(target.name + ".uzime-tmp")
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(source, target_is_directory=is_directory)
+    os.replace(temporary, target)
+
+
 def write_new(path, text):
     """Create a file that must not exist yet; never replace what appeared since the preview."""
     try:
@@ -270,11 +293,16 @@ def plan_item(item, virtual=None):
                     raise Refusal("target already exists and is not this link; it will not be replaced")
             elif not os.path.lexists(target):
                 if not target.parent.is_dir():
-                    raise Refusal("target folder does not exist")
+                    if not item.get("create_folder") or os.path.lexists(target.parent) or not target.parent.parent.is_dir() or target.parent in virtual:
+                        raise Refusal("target folder does not exist")
+                    result["create_folder"] = str(target.parent)
                 result["action"] = "create_link"
                 virtual[target] = ("link", item["source"])
             elif target.is_symlink() and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
+            elif target.is_symlink() and same_brain_item(target, item["source"]):
+                result.update(action="replace_link", current_link=os.readlink(target))
+                virtual[target] = ("link", item["source"])
             else:
                 raise Refusal("target already exists and is not this link; it will not be replaced")
     except Refusal as error:
@@ -347,6 +375,16 @@ def apply_step(item, step, backups):
         record["after_sha256"] = sha(target.read_bytes())
         return record
     if item["kind"] == "link":
+        if step["action"] == "replace_link":
+            current = os.readlink(target) if target.is_symlink() else None
+            if current != step["current_link"]:
+                raise Refusal("the link changed after the preview and will not be replaced")
+            replace_link_with(target, item["source"], item["source"].is_dir())
+            record["previous_link"] = current
+            return record
+        if step.get("create_folder") and not target.parent.is_dir():
+            target.parent.mkdir()
+            record["folder_created"] = str(target.parent)
         target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
         return record
     if step["action"] == "create_file":
@@ -393,7 +431,12 @@ def undo_record(record):
     if record["kind"] == "link":
         if not target.is_symlink() or target.resolve() != Path(record["source"]).resolve():
             raise Refusal("link was changed or removed since install")
+        if action == "replace_link":
+            replace_link_with(target, record["previous_link"], Path(record["source"]).is_dir())
+            return
         target.unlink()
+        if record.get("folder_created") and not any(Path(record["folder_created"]).iterdir()):
+            Path(record["folder_created"]).rmdir()
         return
     raw, text, crlf = read_target(target)
     if record["kind"] == "json":
