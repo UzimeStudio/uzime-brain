@@ -21,6 +21,10 @@
 
 **Uzime Brain** gives your coding agent a memory it can check. It keeps short notes about your projects (what a module does, how a flow works, what was decided), records which source files each note rests on, and tells you and your agent when those files changed, so a note is never trusted blindly.
 
+<p align="center"><b>▶ Watch the 68-second intro</b> · in Turkish, with sound · Setup and Project Start are shown as animations, not screen recordings</p>
+
+https://github.com/user-attachments/assets/00c865ca-ee58-4d77-890c-fa9778735cc3
+
 > [!NOTE]
 > Brain is work in progress and has no tagged release yet. Its benefits are hypotheses until they are measured on a fixed task set (roadmap phase P5); nothing here claims saved tokens or better answers. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
 
