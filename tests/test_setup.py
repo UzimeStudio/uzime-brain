@@ -322,9 +322,10 @@ class DetectTests(SetupBase):
     def test_detect_writes_nothing(self):
         (self.home / '.claude').mkdir()
         before = sorted(str(path.relative_to(self.base)) for path in self.base.rglob('*'))
+        vault = {path: path.read_bytes() for path in (ROOT / 'vault').rglob('*') if path.is_file()}
         self.detect()
         self.assertEqual(sorted(str(path.relative_to(self.base)) for path in self.base.rglob('*')), before)
-        self.assertFalse((ROOT / 'vault/vault.toml').exists())
+        self.assertEqual({path: path.read_bytes() for path in (ROOT / 'vault').rglob('*') if path.is_file()}, vault)
 
     def test_language_and_time_zone_helpers(self):
         import setup
