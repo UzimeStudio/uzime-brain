@@ -17,7 +17,7 @@ Read-only. Prints JSON with what Setup can propose from this machine so the agen
 
 ## init
 
-Fills the two [templates](../core/templates/vault.toml) with your answers and writes `vault/vault.toml` and `vault/Me.local.md`. Without `--apply` it only prints both drafts. It checks each answer (one line, language identifiers like `en`), renders values through TOML-safe quoting, loads the result with the [configuration checker](configuration.md) before writing anything, and removes the files again if the final check fails. It refuses if either file already exists: edit an existing file by hand. Both files are local and excluded from Git. It prints a short explanation of how translation works: shared files stay English, replies use your reply language, and a translation is produced on request and not kept as a second copy.
+Fills the two [templates](../core/templates/vault.toml) with your answers and writes `vault/vault.toml` and `vault/Me.local.md`. Without `--apply` it only prints both drafts. It checks each answer (one line, language identifiers like `en`), renders values through TOML-safe quoting, loads the result with the [configuration checker](configuration.md) before writing anything, and removes the files again if the final check fails. It refuses if either file already exists: edit an existing file by hand. Both files are local and excluded from Git. It prints a short explanation of how translation works: shared files stay English, replies use your reply language, and a translation is produced on request and not kept as a second copy unless a file is asked for.
 
 ## attribution, skills and agents
 

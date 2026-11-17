@@ -21,7 +21,7 @@ TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
 PROJECT_FOLDERS = ("Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
                    "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub")
 TRANSLATION = ("Shared Brain files stay in English. Replies come in your reply language. To read something in another language, "
-               "ask for a translation of that note or section; it is produced for that request only and no translated copy is kept.")
+               "ask for a translation of that note or section; it is produced for that request only and no translated copy is kept unless you ask for a file.")
 
 
 def single_line(name, value, limit=200):
