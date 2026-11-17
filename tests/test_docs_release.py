@@ -43,6 +43,14 @@ class ReleaseDocsTests(unittest.TestCase):
             self.assertIn(f'add_parser("{command}"', installer)
         for flag in sorted(set(re.findall(r'(--state|--plan-hash)', guide))):
             self.assertIn(f'"{flag}"', installer)
+        setup = (ROOT / 'core/scripts/setup.py').read_text(encoding='utf-8')
+        commands = set(re.findall(r'setup\.py ([a-z]+)', guide))
+        self.assertIn('skills', commands)
+        for command in sorted(commands):
+            self.assertIn(f'add_parser("{command}"', setup)
+        for flag in sorted(set(re.findall(r'setup\.py skills( --[a-z-]+)', guide)) | {' --folder', ' --output'}):
+            self.assertIn(f'"{flag.strip()}"', setup)
+        self.assertIn('new skills as `create_link`', guide)
 
 
 class FirstRunTests(unittest.TestCase):

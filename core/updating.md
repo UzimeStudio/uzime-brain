@@ -47,6 +47,15 @@ python core/scripts/install.py apply /path/to/your-install.toml --state /path/to
 
 The hash ties the apply to the preview; if a file changed in between, the apply refuses and you preview again. Every file it modifies is first copied under the state folder.
 
+A release can also add skills. A skill-link spec lists only the skills that existed when it was written, so after an update its preview shows every link as `unchanged` and says nothing about new ones; the [changelog](../CHANGELOG.md) does. Write a fresh spec for the same folders under a new name and preview it. Existing links show as `unchanged`, new skills as `create_link`; apply it the same way.
+
+```bash
+python core/scripts/setup.py skills --folder claude=~/.claude/skills --folder codex=~/.agents/skills --output /path/to/new-skills.toml
+python core/scripts/install.py plan /path/to/new-skills.toml
+```
+
+Name only the folders you linked before (Setup's spec shows them as `target` lines). The tool never overwrites an existing spec.
+
 ## 3. Roll back
 
 ```bash
