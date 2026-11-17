@@ -4,6 +4,7 @@
 |---|---|---|
 | `core/**`, root agent entry, README, tests and CI | Product | Reviewed product changes through PRs |
 | `examples/**` | Product | Fictional fixtures only; no user's projects |
+| `assets/**` | Product | Images used by the README; generated from fictional examples only |
 | `vault/README.md` | Product | Explains the local-data boundary |
 | Other `vault/**` | User | Excluded from product Git tracking by default |
 
