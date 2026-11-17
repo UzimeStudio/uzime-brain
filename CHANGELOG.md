@@ -37,6 +37,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- README redesigned: banner, badges, how-it-works and gated-process diagrams, real check output and an example Obsidian graph; the status section now separates what is shown from what is not ([#45](https://github.com/UzimeStudio/uzime-brain/pull/45)).
 - The workspace check confines spec plans to local files under `specs/plans/` and flags investigations still open at ship.
 
 - A skill or agent link left by another Brain checkout (for example a test copy, even a deleted one) is no longer a dead end: the install plan shows it as `replace_link` with its current target, applies it only after approval, and rollback restores it. A link item with `create_folder = true` creates its one missing folder (a fresh `~/.claude/agents`) and removes it again on rollback ([#35](https://github.com/UzimeStudio/uzime-brain/pull/35)).
