@@ -37,6 +37,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- README shows the 68-second intro video (Turkish, with sound) under the introduction ([#46](https://github.com/UzimeStudio/uzime-brain/pull/46)).
 - README redesigned: banner, badges, how-it-works and gated-process diagrams, real check output and an example Obsidian graph; the status section now separates what is shown from what is not ([#45](https://github.com/UzimeStudio/uzime-brain/pull/45)).
 - The workspace check confines spec plans to local files under `specs/plans/` and flags investigations still open at ship.
 
