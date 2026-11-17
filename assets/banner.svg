@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="title desc">
+  <title id="title">Uzime Brain</title>
+  <desc id="desc">Source-backed project memory for Claude Code and Codex</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0e162b"/>
+      <stop offset="1" stop-color="#1c2c52"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.45" r="0.45">
+      <stop offset="0" stop-color="#ff5a36" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ff5a36" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#sky)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#glow)"/>
+  <g stroke="#5a6a96" stroke-width="2.5" opacity="0.9">
+    <line x1="1040" y1="160" x2="950" y2="85"/>
+    <line x1="1040" y1="160" x2="1135" y2="80"/>
+    <line x1="1040" y1="160" x2="1170" y2="190"/>
+    <line x1="1040" y1="160" x2="985" y2="250"/>
+    <line x1="1040" y1="160" x2="1100" y2="265"/>
+    <line x1="950" y1="85" x2="1135" y2="80"/>
+    <line x1="1100" y1="265" x2="1170" y2="190"/>
+    <line x1="1135" y1="80" x2="1215" y2="45"/>
+  </g>
+  <circle cx="1040" cy="160" r="30" fill="#ff5a36"/>
+  <circle cx="950" cy="85" r="16" fill="#7aa2ff"/>
+  <circle cx="1135" cy="80" r="18" fill="#7aa2ff"/>
+  <circle cx="1170" cy="190" r="15" fill="#7aa2ff"/>
+  <circle cx="985" cy="250" r="13" fill="#7cd68c"/>
+  <circle cx="1100" cy="265" r="16" fill="#7aa2ff"/>
+  <circle cx="1215" cy="45" r="11" fill="#f6c448"/>
+  <text x="72" y="148" fill="#f0ece0" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="72" font-weight="700">Uzime Brain</text>
+  <text x="74" y="200" fill="#c9d2ea" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="27">Source-backed project memory for Claude Code and Codex</text>
+  <text x="74" y="246" fill="#8f9bbd" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="21">Notes that know their sources  ·  previews before every write  ·  a gated build process</text>
+</svg>
