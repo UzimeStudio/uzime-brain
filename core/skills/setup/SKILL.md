@@ -39,7 +39,7 @@ Present the form once, using the agent's question form if there is one, otherwis
 
 Run `python core/scripts/setup.py init --vault <Brain>/vault` with the answers, without `--apply`, and show the draft files and their paths. After approval run it with `--apply`, then `python core/scripts/config.py <Brain>/vault/vault.toml`. The tool refuses to overwrite `vault/vault.toml` or `vault/Me.local.md`; if either exists, show what would differ and let the developer edit it. See [Setup](../../setup.md).
 
-Explain the language settings once, using the `translation` text the tool prints: shared Brain files stay English, replies come in the reply language, and a translation of a note or section is produced when requested and not kept as a second copy.
+Explain the language settings once, using the `translation` text the tool prints: shared Brain files stay English, replies come in the reply language, and a translation of a note or section is produced when requested and not kept as a second copy unless a file is asked for (the [Translate](../translate/SKILL.md) skill).
 
 ## 4. Optional installs, each previewed on its own
 

@@ -33,6 +33,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 - The gated build process for started projects: `/new-feature` (lite chain), the stage skills `/feature-analyze`, `/feature-plan`, `/feature-build`, `/feature-review`, `/feature-verify`, plus `/change-request` and `/fix-bug`, which the agent may also start when a request fits, each stage still stopping at its gate; the read-only `brain-reviewer` agent for Claude Code, linked by `setup.py agents` ([#36](https://github.com/UzimeStudio/uzime-brain/pull/36)).
 - `workspace.py`: a read-only check of a started project's files, placeholders, `AGENTS.md` mode and language lines, domain ids, sensitive areas and the gate fields of specs, plans and decision records, run by Project Start after writing and before the ship gate ([#37](https://github.com/UzimeStudio/uzime-brain/pull/37)).
 - Setup ends with one closing question that recommends the next step: Add Project for a project mapped during Setup, otherwise Project Start, run in the project's own folder rather than the Brain checkout ([#38](https://github.com/UzimeStudio/uzime-brain/pull/38)).
+- Translate skill: translates a requested document, note or section into the requested language in the reply; keeps code, paths, link targets, frontmatter, identifiers and Status values; writes a file only on request, as a written note in the project's `notes/` folder inside the vault; never edits the original or changes verification fields ([#42](https://github.com/UzimeStudio/uzime-brain/pull/42)).
 
 ### Changed
 
