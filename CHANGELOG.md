@@ -6,6 +6,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Added
 
+- Manual platform check (`measurement/platform-check.md`) for Windows or macOS while CI cannot run them: the test suite, the tools and skill links in a fake home, returned as one report ([#47](https://github.com/UzimeStudio/uzime-brain/pull/47)).
 - Product foundation: `core/` and `vault/` ownership split, English working principles, user-local templates, workspace configuration contract and checker, cross-platform CI ([#1](https://github.com/UzimeStudio/uzime-brain/pull/1)).
 - Project-note contract: project card, compiled notes with source scope and baseline, and developer-written notes ([#2](https://github.com/UzimeStudio/uzime-brain/pull/2)).
 - Repo-map lint that resolves a note's repository id through the explicit configuration ([#3](https://github.com/UzimeStudio/uzime-brain/pull/3)).
