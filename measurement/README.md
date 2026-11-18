@@ -13,6 +13,7 @@ A fictional project, **Shelf**, and the deterministic half (Part A) of the measu
 | `fixture.py` | Builds an isolated sandbox and applies one case's scripted change |
 | `detect.py` | Runs the source checker over every case and compares it with the labels |
 | `pilot/` | [Setup trial guide](pilot/README.md) and observation form for watching a first-time user, without a model run |
+| `platform-check.md` | [Manual platform check](platform-check.md) for Windows or macOS while CI cannot run them: test suite, tools and skill links in a fake home, one report |
 
 The fixture has two flows that cross files: **checkout** (`cli` → `loans` → `members`, `catalog`, `models`) and **return and fee** (`cli` → `returns` → `loans`, `fees`, `catalog`). The lending rules (loan length, loan limit, fee rate and cap) live in `settings.py`, which **no note lists** as a source. That is the hidden dependency the design calls for: a rule can change while every note still reports no tracked source change.
 
