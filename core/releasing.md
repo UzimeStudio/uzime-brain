@@ -21,7 +21,7 @@ Data formats carry their own `schema_version`; the product version does not stan
 
 A release is a publication, so it needs the owner's explicit go-ahead.
 
-1. `main` is green on all CI platforms and the working tree is clean.
+1. `main` is green on all CI platforms and the working tree is clean. Windows and macOS run after Linux passes on a push to `main`, on a version tag, weekly and on demand (`workflow_dispatch`), not on pull requests; check the latest run on `main` or start one.
 2. Roadmap phase P6 exit criteria hold for this release: README steps tried by someone who did not write them, the update guide followed once end to end, and the changelog current.
 3. Move `Unreleased` entries under a new `## [x.y.z] - date` heading and leave an empty `Unreleased`.
 4. Merge that change, then tag the merge commit: `git tag -a vX.Y.Z -m "Brain X.Y.Z"` and push the tag.

@@ -37,6 +37,8 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
+- CI runs Linux only on pull requests. Windows and macOS run after Linux passes, on a push to `main`, a version tag, a weekly schedule and manual runs; pushes that change only Markdown or `docs/` skip the workflow. Of 400 jobs between 4 and 18 November, macOS used 78% of the cost (10 times the Linux rate on a private repository) and exhausted the monthly allowance ([#48](https://github.com/UzimeStudio/uzime-brain/pull/48)).
+
 - README shows the 68-second intro video (Turkish, with sound) under the introduction ([#46](https://github.com/UzimeStudio/uzime-brain/pull/46)).
 - README redesigned: banner, badges, how-it-works and gated-process diagrams, real check output and an example Obsidian graph; the status section now separates what is shown from what is not ([#45](https://github.com/UzimeStudio/uzime-brain/pull/45)).
 - The workspace check confines spec plans to local files under `specs/plans/` and flags investigations still open at ship.
