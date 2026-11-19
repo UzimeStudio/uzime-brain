@@ -1,8 +1,18 @@
 name: Foundation checks
+# Pull requests run on Linux only. Windows and macOS run after Linux passes
+# on a push to main, on a version tag, weekly, and on demand: macOS minutes
+# cost ten times Linux minutes on a private repository.
 on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'measurement/**/*.md'
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,8 +20,9 @@ concurrency:
   group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  foundation:
+  linux:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     strategy:
@@ -22,6 +33,35 @@ jobs:
             python: '3.12'
           - os: ubuntu-latest
             python: '3.14'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install lint dependency
+        run: python -m pip install -r requirements.txt
+      - name: Check example configuration
+        run: python core/scripts/config.py examples/vault.toml
+      - name: Check product Markdown links
+        run: python core/scripts/links.py .
+      - name: Run isolated fictional example
+        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
+      - name: Run deterministic tests
+        run: python -m unittest discover -s tests -v
+  platforms:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: linux
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - os: windows-latest
             python: '3.12'
           - os: macos-15-intel
