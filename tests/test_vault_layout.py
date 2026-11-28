@@ -102,6 +102,26 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual((self.vault / 'Log.md').read_text(encoding='utf-8'), 'mine\n')
         self.assertEqual(sorted(path.name for path in self.vault.iterdir()), ['Log.md', 'vault.toml'])
 
+    def test_a_file_that_appears_inside_a_new_folder_is_kept_and_the_rest_is_undone(self):
+        spec = importlib.util.spec_from_file_location('setup_scaffold_race', SETUP)
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'core/scripts'), *sys.path]):
+            spec.loader.exec_module(module)
+        raced = self.vault / 'templates/Source note.md'
+
+        def racing_open(path, *args, **kwargs):
+            if Path(path) == raced and not raced.exists():
+                raced.write_text('mine\n', encoding='utf-8')
+            return open(path, *args, **kwargs)
+
+        module.open = racing_open
+        args = argparse.Namespace(vault=self.vault, example=False, apply=True)
+        with redirect_stdout(io.StringIO()), self.assertRaises(FileExistsError):
+            module.cmd_scaffold(args)
+        self.assertEqual(raced.read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual(sorted(path.relative_to(self.vault).as_posix() for path in self.vault.rglob('*')),
+                         ['templates', 'templates/Source note.md', 'vault.toml'])
+
     def test_it_needs_a_configured_vault(self):
         (self.vault / 'vault.toml').unlink()
         result = run(SETUP, 'scaffold', '--vault', self.vault)

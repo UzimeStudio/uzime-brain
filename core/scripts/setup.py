@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 from config import load_config
@@ -130,7 +131,8 @@ def cmd_scaffold(args):
                 made.append(vault / name)
         except OSError:
             for path in reversed(made):
-                path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)
+                with suppress(OSError):
+                    path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)
             raise
     print(json.dumps(report, indent=2))
     return 0
