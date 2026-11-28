@@ -1,10 +1,13 @@
+import builtins
 import hashlib
+import importlib.util
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
@@ -148,6 +151,26 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn('nothing is merged', result.stderr)
         self.assertEqual([path.name for path in self.target.iterdir()], ['mine.md'])
+
+    def test_a_file_that_appears_during_the_write_is_kept_and_the_rest_is_undone(self):
+        spec = importlib.util.spec_from_file_location('migrate_under_test', MIGRATE)
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'core/scripts'), *sys.path]):
+            spec.loader.exec_module(module)
+            config = module.load_config(self.config)
+        destination, items = module.plan(config, self.old, 'demo', self.projects, None)
+        raced = Path(items[-1]['target'])
+
+        def racing_open(path, *args, **kwargs):
+            if Path(path) == raced and not raced.exists():
+                raced.write_text('mine\n', encoding='utf-8')
+            return builtins.open(path, *args, **kwargs)
+
+        module.open = racing_open
+        with self.assertRaises(FileExistsError):
+            module.apply(destination, items)
+        self.assertEqual(raced.read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual([path for path in destination.rglob('*.md')], [raced])
 
     def test_the_card_must_be_clear_or_named(self):
         (self.old / 'Demo.md').rename(self.old / 'Overview.md')
