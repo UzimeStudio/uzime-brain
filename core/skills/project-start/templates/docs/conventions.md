@@ -20,6 +20,12 @@ a tool (preferred) or checked in review. -->
 
 <!-- e.g. money as integers of the smallest unit, timestamps in UTC, identifiers as UUIDs. -->
 
+## User interface
+
+<!-- How every screen shows loading, empty, error and success; the supported screen sizes; the
+accessibility standard and level; when the visual identity is decided and the design tokens used
+until then. "none — no user interface" if that is true. -->
+
 ## Enforced by tooling
 
 <!-- What the compiler, formatter, linter and type checker already enforce, so review does not

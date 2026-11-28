@@ -14,6 +14,12 @@
 
 <!-- The smallest set of scenarios that delivers the goal. -->
 
+## Languages
+
+<!-- The languages and locales users see in the first release: interface, validation messages,
+notifications and e-mail, and date, time, money and number formats. "none — no user-facing text"
+if that is true. -->
+
 ## Out of scope
 
 <!-- Conscious exclusions for the first release, each with a short reason. -->

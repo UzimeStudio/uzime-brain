@@ -1,6 +1,6 @@
 # Git
 
-<!-- Filled by Project Start, step 12. Safe defaults; loosen them consciously. -->
+<!-- Filled by Project Start, step 13. Safe defaults; loosen them consciously. -->
 
 ## Branches
 

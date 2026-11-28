@@ -10,7 +10,9 @@ Show only the gaps and the points that need a decision; skip what does not apply
 - Does every module have one responsibility and an owner for its data? Are the forbidden dependencies checkable?
 - Is there one verification command, with its steps and a fast subset? Is each business rule and invariant something a test can prove?
 - Do security rules cover identity, authorization, input, dependencies and the data from the sensitive areas?
+- If users see text, are the product's languages and locales decided? If there is a user interface, are its screen states, screen sizes, accessibility target and the timing of the visual identity written?
+- Are environments, secrets per environment, deploy and migration with their way back, logging and monitoring, backup and restore, data retention and deletion, load targets and outside services' limits and cost covered as far as the first release needs?
 - Are the commit rule and the small-change policy written?
 - Does every need of the build and tests have a check command?
 - Are recommendation, assumption and decided fact kept apart in every file?
-- Is the first work clear enough to name in the report?
+- Is the first work clear enough to name in the report, and do the phases after it follow their dependencies?

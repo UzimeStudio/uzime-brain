@@ -1,6 +1,6 @@
 # Architecture
 
-<!-- Filled by Project Start, steps 5, 6 and 7. Describe what was decided, not an aspiration;
+<!-- Filled by Project Start, steps 5, 6, 7 and 12. Describe what was decided, not an aspiration;
 agents plan from this file. -->
 
 ## Stack and versions
@@ -31,6 +31,13 @@ Write "none beyond the stack" if that is true. -->
 ## Forbidden dependencies
 
 <!-- Concrete prohibitions a test or a linter can assert: "- FD-1 — <module> never imports <module>". -->
+
+## Operations
+
+<!-- Environments; how secrets reach each one; deploy and data migration, each with its way back;
+what is logged and monitored; backup, restore, retention and deletion; expected load and
+performance targets; limits and cost of outside services, with where they were checked.
+"Runs only on the developer's machine" is valid, with what it leaves out. -->
 
 ## Out of scope
 
