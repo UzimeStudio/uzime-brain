@@ -206,7 +206,7 @@ File ownership is described in [core/ownership.md](core/ownership.md).
 
 ## Tools
 
-All tools are explicit about the paths they read, run without a network or model call, and are covered by `python -m unittest discover -s tests`.
+All tools are explicit about the paths they read, run without a network or model call, and are covered by `python -m unittest discover -s tests`. `python tests/run_parallel.py` runs the same tests with one process per module and finishes about three times faster on Windows.
 
 | Tool | What it does |
 |---|---|
