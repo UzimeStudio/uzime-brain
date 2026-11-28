@@ -38,7 +38,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Changed
 
-- On Windows without Developer Mode or an administrator terminal, a refused skill or agent link now says how to allow links instead of only the system error; nothing is left behind, as before. Found by the manual platform check on Windows 11 ([#50](https://github.com/UzimeStudio/uzime-brain/pull/50)).
+- On Windows without Developer Mode or an administrator terminal, skill links are made as directory junctions, which need no privilege; preview, status and rollback recognize them, and the run records `link_type`. The agent link, a file, still needs one of them, and its refusal now says so instead of only the system error; nothing is left behind, as before. Found by the manual platform check on Windows 11 ([#50](https://github.com/UzimeStudio/uzime-brain/pull/50)).
 - CI runs Linux only on pull requests. Windows and macOS run after Linux passes, on a push to `main`, a version tag, a weekly schedule and manual runs; pushes that change only Markdown or `docs/` skip the workflow. Of 400 jobs between 4 and 18 November, macOS used 78% of the cost (10 times the Linux rate on a private repository) and exhausted the monthly allowance ([#48](https://github.com/UzimeStudio/uzime-brain/pull/48)).
 
 - README shows the 68-second intro video (Turkish, with sound) under the introduction ([#46](https://github.com/UzimeStudio/uzime-brain/pull/46)).
