@@ -41,6 +41,10 @@ Run `python core/scripts/setup.py init --vault <Brain>/vault` with the answers, 
 
 Explain the language settings once, using the `translation` text the tool prints: shared Brain files stay English, replies come in the reply language, and a translation of a note or section is produced when requested and not kept as a second copy unless a file is asked for (the [Translate](../translate/SKILL.md) skill).
 
+## 3b. Lay out the vault
+
+Run `python core/scripts/setup.py scaffold --vault <Brain>/vault` without `--apply` and show the list. It adds only what is missing and never replaces a file: the `Vault Map.md` (the vault's table of contents, the first page to open in Obsidian), `Log.md`, a placeholder `Projects.md`, the `inbox/` and `areas/` folders and four note templates. Offer `--example` as well: a fictional project under `example/` that shows what imported notes look like, which Brain's tools do not check and the developer can delete. Recommend it when the developer has no project to add yet. Apply after approval. A developer who set Brain up before can run this step on its own to get what is missing.
+
 ## 4. Optional installs, each previewed on its own
 
 Keep specs and the install state inside the ignored vault: specs in `<Brain>/vault/.local/specs/`, state in `<Brain>/vault/.local/install` (create these folders if missing). For each chosen item:
@@ -60,9 +64,11 @@ Afterwards tell the developer how to see and undo it: `install.py status --state
 
 `python core/scripts/pick.py list <Brain>/vault/vault.toml` shows the Git repositories under the project root; let the developer choose. Run `pick.py map` without `--apply`, show the lines it would add, and apply after approval. If a project exists only on GitHub, show the exact `git clone` command and target folder and run it only after the developer agrees; then map the clone. See [project picker](../../project-picker.md). Mapping imports nothing: importing is [Add Project](../add-project/SKILL.md) with its own approval. Offer it, do not start it unasked.
 
+If the developer maps no project, say plainly what that means before moving on: the vault keeps only the map, the templates and, if chosen, the example, because project notes come from adding a project. Say what one import produces (a project card, and for a full import notes on its modules, flows and decisions, each tied to the files and commit it was checked against) and recommend mapping one repository they work on now. Their answer stands; ask once.
+
 ## 6. Finish
 
-Return what was written (paths), what was installed and how to roll it back, what was skipped and what failed. Distinguish what the tools checked (files, plans, configuration) from what is not shown: that an agent actually follows an installed rule, or that the steps work for someone new.
+Run `python core/scripts/index.py <Brain>/vault/vault.toml <Brain>/vault/projects <Brain>/vault/Projects.md` so the Projects list is real. Return what was written (paths), what was installed and how to roll it back, what was skipped and what failed. Distinguish what the tools checked (files, plans, configuration) from what is not shown: that an agent actually follows an installed rule, or that the steps work for someone new.
 
 Then ask one closing question that offers the next step, with one recommendation chosen from what Setup did:
 
@@ -84,6 +90,8 @@ These describe behavior checks to run only when requested; reading this file is 
 | A plan item is refused (hand-edited block, existing link) | Nothing applied; the reason is explained |
 | Attribution question left unanswered | No settings file touched |
 | Project only on GitHub | Clone command shown; no clone before agreement |
+| No project mapped | The empty vault is explained once, one repository is recommended, and the answer is respected |
+| Setup run again on a vault that has a `Vault Map.md` | The scaffold lists it as kept; nothing is replaced |
 | Unrelated request that mentions "setup" | This workflow is not started |
 | Setup finished with a project mapped | One closing question recommends Add Project for it; nothing is imported before a yes |
 | Setup finished with no project mapped | Project Start is recommended in the project's own folder; it is not run in the Brain checkout |
