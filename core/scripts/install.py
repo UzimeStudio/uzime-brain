@@ -214,10 +214,23 @@ def same_brain_item(target, source):
     )
 
 
+WINDOWS_NO_SYMLINK_PRIVILEGE = 1314
+
+
+def make_link(link, source, is_directory):
+    try:
+        link.symlink_to(source, target_is_directory=is_directory)
+    except OSError as error:
+        if getattr(error, "winerror", None) == WINDOWS_NO_SYMLINK_PRIVILEGE:
+            raise Refusal("Windows did not allow a symbolic link here. Turn on Developer Mode (Settings > System > For developers) "
+                          "or run the terminal as administrator, then preview and apply again") from error
+        raise
+
+
 def replace_link_with(target, source, is_directory):
     with tempfile.TemporaryDirectory(prefix=".uzime-link-", dir=target.parent) as folder:
         temporary = Path(folder) / "link"
-        temporary.symlink_to(source, target_is_directory=is_directory)
+        make_link(temporary, source, is_directory)
         os.replace(temporary, target)
 
 
@@ -407,8 +420,8 @@ def apply_step(item, step, backups):
             target.parent.mkdir()
             record["folder_created"] = str(target.parent)
         try:
-            target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
-        except OSError:
+            make_link(target, item["source"], item["source"].is_dir())
+        except (OSError, Refusal):
             if "folder_created" in record:
                 with suppress(OSError):
                     target.parent.rmdir()

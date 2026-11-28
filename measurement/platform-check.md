@@ -38,10 +38,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v *> "$T\tests.txt"
 Get-Content "$T\tests.txt" -Tail 5
-Select-String -Path "$T\tests.txt" -Pattern "skipped" | Measure-Object | Select-Object -ExpandProperty Count
+Select-String -Path "$T\tests.txt" -Pattern "^(OK|FAILED)"
 ```
 
-Record the number of tests run, failures, errors and skips. For each failure or error, keep the test name and its traceback.
+Record the number of tests run, failures, errors and skips; the last line gives them, for example `OK (skipped=26)`. On Windows every skip should be a symbolic-link test. For each failure or error, keep the test name and its traceback.
 
 ## 3. Tools on a fictional project
 
