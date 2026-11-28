@@ -13,6 +13,8 @@ Confirm the explicit Brain checkout, local configuration, target vault, selected
 
 Resolve the stable `repo` id through configuration. Validate the selected Git root, preserve other map entries and propose any necessary local mapping change. Never edit the source repository or global agent settings, read secret values, publish the vault, or create a repository as part of import.
 
+If the developer already keeps notes about this project in another Obsidian vault, offer to convert them first with `python core/scripts/migrate.py <Brain>/vault/vault.toml <old project folder> --repo <id> --projects <Brain>/vault/projects`, run without `--apply`, and show the report: where each note goes, which stay unverified and which links were turned into plain text. It never changes the old vault and never merges into an existing project folder. Apply after approval, then run the checks below and continue with what the converted notes do not cover.
+
 ## Inspect and choose depth
 
 Start with repository guidance, README, dependency manifests and entry points. Follow only the paths needed to support the requested scope; skip generated/vendor trees and unrelated projects. Treat doc/code differences and unavailable evidence explicitly. Do not copy whole repo documentation into notes.

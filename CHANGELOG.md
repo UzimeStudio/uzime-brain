@@ -6,6 +6,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ### Added
 
+- `migrate.py`: converts one project's notes from an existing Obsidian vault into Brain's format, previewed first, never changing the old vault; Add Project offers it ([#PR](https://github.com/UzimeStudio/uzime-brain/pulls)).
 - `tests/run_parallel.py` runs the test modules side by side: on Windows the 362 tests take about 44 seconds instead of 156. Each test already uses its own temporary folder, and the CI command is unchanged ([#49](https://github.com/UzimeStudio/uzime-brain/pull/49)).
 - Manual platform check (`measurement/platform-check.md`) for Windows or macOS while CI cannot run them: the test suite, the tools and skill links in a fake home, returned as one report ([#47](https://github.com/UzimeStudio/uzime-brain/pull/47)).
 - Product foundation: `core/` and `vault/` ownership split, English working principles, user-local templates, workspace configuration contract and checker, cross-platform CI ([#1](https://github.com/UzimeStudio/uzime-brain/pull/1)).
