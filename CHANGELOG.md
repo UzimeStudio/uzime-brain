@@ -7,6 +7,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 ### Added
 
 - A laid-out vault: `setup.py scaffold` adds the Vault Map, an append-only Log, the Projects list, `inbox/`, `areas/` and note templates, and optionally a fictional example project, never replacing a file; `index.py` writes the Projects list; Setup explains an empty vault and recommends adding one project; Add Project and Update Project Note log their writes and refresh the list ([#51](https://github.com/UzimeStudio/uzime-brain/pull/51)).
+- `migrate.py`: converts one project's notes from an existing Obsidian vault into Brain's format, previewed first, never changing the old vault; Add Project offers it ([#52](https://github.com/UzimeStudio/uzime-brain/pull/52)).
 - `tests/run_parallel.py` runs the test modules side by side: on Windows the 362 tests take about 44 seconds instead of 156. Each test already uses its own temporary folder, and the CI command is unchanged ([#49](https://github.com/UzimeStudio/uzime-brain/pull/49)).
 - Manual platform check (`measurement/platform-check.md`) for Windows or macOS while CI cannot run them: the test suite, the tools and skill links in a fake home, returned as one report ([#47](https://github.com/UzimeStudio/uzime-brain/pull/47)).
 - Product foundation: `core/` and `vault/` ownership split, English working principles, user-local templates, workspace configuration contract and checker, cross-platform CI ([#1](https://github.com/UzimeStudio/uzime-brain/pull/1)).
