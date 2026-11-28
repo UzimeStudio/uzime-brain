@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 from config import load_config
@@ -14,6 +15,10 @@ PRODUCT = Path(__file__).resolve().parents[2]
 TEMPLATES = PRODUCT / "core/templates"
 SKILLS = PRODUCT / "core/skills"
 AGENTS = PRODUCT / "core/agents"
+SCAFFOLD = TEMPLATES / "vault"
+EXAMPLE_NOTES = PRODUCT / "measurement/vault/projects/shelf"
+EXAMPLE_INTRO = TEMPLATES / "example-vault"
+SCAFFOLD_FOLDERS = ("inbox", "areas")
 PROCESS_SKILLS = ("new-feature", "feature-analyze", "feature-plan", "feature-build", "feature-review", "feature-verify", "change-request", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 LABEL = re.compile(r"[a-z0-9]{1,16}")
@@ -90,6 +95,44 @@ def cmd_init(args):
         except (OSError, ValueError):
             for path in written:
                 path.unlink(missing_ok=True)
+            raise
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def scaffold_files(example):
+    files = {path.relative_to(SCAFFOLD).as_posix(): path for path in sorted(SCAFFOLD.rglob("*.md"))}
+    if example:
+        files.update({"example/" + path.relative_to(EXAMPLE_INTRO).as_posix(): path for path in sorted(EXAMPLE_INTRO.rglob("*.md"))})
+        files.update({"example/shelf/" + path.relative_to(EXAMPLE_NOTES).as_posix(): path for path in sorted(EXAMPLE_NOTES.rglob("*.md"))})
+    return files
+
+
+def cmd_scaffold(args):
+    vault = Path(args.vault).absolute()
+    if not (vault / "vault.toml").is_file():
+        raise ValueError("vault/vault.toml does not exist; run init first")
+    files = scaffold_files(args.example)
+    folders = [name for name in SCAFFOLD_FOLDERS if not os.path.lexists(vault / name)]
+    create = [name for name in files if not os.path.lexists(vault / name)]
+    report = {"vault": str(vault), "applied": args.apply, "create": [name + "/" for name in folders] + create,
+              "kept": [name for name in files if name not in create]}
+    if args.apply:
+        made = []
+        try:
+            for name in folders + [str(Path(name).parent) for name in create]:
+                for folder in reversed([vault / name, *(vault / name).parents]):
+                    if folder.is_relative_to(vault) and folder != vault and not os.path.lexists(folder):
+                        folder.mkdir()
+                        made.append(folder)
+            for name in create:
+                with open(vault / name, "x", encoding="utf-8", newline="\n") as stream:
+                    stream.write(files[name].read_text(encoding="utf-8"))
+                made.append(vault / name)
+        except OSError:
+            for path in reversed(made):
+                with suppress(OSError):
+                    path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)
             raise
     print(json.dumps(report, indent=2))
     return 0
@@ -293,6 +336,10 @@ def main():
     init.add_argument("--project-root", required=True)
     init.add_argument("--preference", action="append", default=[], help="a working preference; repeatable")
     init.add_argument("--apply", action="store_true")
+    scaffold = commands.add_parser("scaffold", help="add the Vault Map, Log, Projects list, inbox, areas and templates that are missing; dry run unless --apply")
+    scaffold.add_argument("--vault", type=Path, required=True)
+    scaffold.add_argument("--example", action="store_true", help="also add a fictional example project under example/")
+    scaffold.add_argument("--apply", action="store_true")
     attribution = commands.add_parser("attribution", help="write an install spec that hides Claude Code commit and PR attribution")
     attribution.add_argument("--target", action="append", default=[], help="label=absolute path of settings.json; repeatable")
     attribution.add_argument("--output", required=True)
@@ -305,7 +352,7 @@ def main():
     agents.add_argument("--output", required=True)
     args = parser.parse_args()
     try:
-        return {"detect": cmd_detect, "agents": cmd_agents, "init": cmd_init, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
+        return {"detect": cmd_detect, "agents": cmd_agents, "init": cmd_init, "scaffold": cmd_scaffold, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
     except (OSError, ValueError, UnicodeDecodeError) as error:
         print(f"Cannot run setup command: {error}", file=sys.stderr)
         return 2

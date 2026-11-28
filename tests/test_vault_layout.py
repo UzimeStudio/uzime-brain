@@ -1,0 +1,235 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import argparse
+import importlib.util
+import io
+import os
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ROOT / 'core/scripts/setup.py'
+INDEX = ROOT / 'core/scripts/index.py'
+LINKS = ROOT / 'core/scripts/links.py'
+DEMO = ROOT / 'core/scripts/demo.py'
+SCAFFOLD = {'Vault Map.md', 'Log.md', 'Projects.md', 'templates/Daily note.md', 'templates/Permanent note.md',
+            'templates/Source note.md', 'templates/Area note.md'}
+
+
+def run(*args):
+    return subprocess.run([sys.executable, '-B', *map(str, args)], capture_output=True, text=True, encoding='utf-8')
+
+
+def files(folder):
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
+
+class ScaffoldTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.vault = Path(temp.name) / 'vault'
+        self.vault.mkdir()
+        shutil.copy(ROOT / 'core/templates/vault.toml', self.vault / 'vault.toml')
+
+    def scaffold(self, *extra):
+        result = run(SETUP, 'scaffold', '--vault', self.vault, *extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_the_preview_writes_nothing_and_lists_what_it_would_create(self):
+        before = files(self.vault)
+        report = self.scaffold()
+        self.assertEqual(files(self.vault), before)
+        self.assertEqual(set(report['create']), SCAFFOLD | {'inbox/', 'areas/'})
+        self.assertEqual(report['kept'], [])
+
+    def test_apply_creates_the_layout_and_its_links_resolve(self):
+        self.scaffold('--apply')
+        for name in SCAFFOLD:
+            self.assertTrue((self.vault / name).is_file(), name)
+        self.assertTrue((self.vault / 'inbox').is_dir() and (self.vault / 'areas').is_dir())
+        self.assertFalse((self.vault / 'example').exists())
+        result = run(LINKS, self.vault)
+        self.assertEqual(json.loads(result.stdout)['findings'], [])
+        self.assertIn('[Projects](Projects.md)', (self.vault / 'Vault Map.md').read_text(encoding='utf-8'))
+        self.assertIn('{{date:YYYY-MM-DD}}', (self.vault / 'templates/Daily note.md').read_text(encoding='utf-8'))
+
+    def test_an_existing_file_or_folder_is_kept_untouched(self):
+        (self.vault / 'Vault Map.md').write_text('my own map\n', encoding='utf-8')
+        (self.vault / 'inbox').mkdir()
+        (self.vault / 'inbox/2026-11-28.md').write_text('mine\n', encoding='utf-8')
+        report = self.scaffold('--apply')
+        self.assertIn('Vault Map.md', report['kept'])
+        self.assertNotIn('inbox/', report['create'])
+        self.assertEqual((self.vault / 'Vault Map.md').read_text(encoding='utf-8'), 'my own map\n')
+        self.assertEqual((self.vault / 'inbox/2026-11-28.md').read_text(encoding='utf-8'), 'mine\n')
+
+    def test_a_second_run_creates_nothing(self):
+        self.scaffold('--apply', '--example')
+        before = files(self.vault)
+        report = self.scaffold('--apply', '--example')
+        self.assertEqual(report['create'], [])
+        self.assertEqual(files(self.vault), before)
+
+    def test_the_example_is_fictional_outside_projects_and_self_contained(self):
+        report = self.scaffold('--apply', '--example')
+        example = {name for name in report['create'] if name.startswith('example/')}
+        self.assertIn('example/shelf/shelf.md', example)
+        self.assertIn('example/About this example.md', example)
+        self.assertEqual(len(example), 6)
+        self.assertFalse((self.vault / 'projects').exists())
+        self.assertIn('fictional', (self.vault / 'example/About this example.md').read_text(encoding='utf-8'))
+        self.assertEqual(json.loads(run(LINKS, self.vault).stdout)['findings'], [])
+
+    def test_a_file_that_appears_after_the_preview_is_never_overwritten_and_nothing_is_left_half_done(self):
+        spec = importlib.util.spec_from_file_location('setup_scaffold_under_test', SETUP)
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'core/scripts'), *sys.path]):
+            spec.loader.exec_module(module)
+        (self.vault / 'Log.md').write_text('mine\n', encoding='utf-8')
+        real = os.path.lexists
+        pretend_missing = lambda path: False if Path(path).name == 'Log.md' else real(path)
+        args = argparse.Namespace(vault=self.vault, example=False, apply=True)
+        with patch.object(module.os.path, 'lexists', pretend_missing), redirect_stdout(io.StringIO()):
+            with self.assertRaises(FileExistsError):
+                module.cmd_scaffold(args)
+        self.assertEqual((self.vault / 'Log.md').read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual(sorted(path.name for path in self.vault.iterdir()), ['Log.md', 'vault.toml'])
+
+    def test_a_file_that_appears_inside_a_new_folder_is_kept_and_the_rest_is_undone(self):
+        spec = importlib.util.spec_from_file_location('setup_scaffold_race', SETUP)
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', [str(ROOT / 'core/scripts'), *sys.path]):
+            spec.loader.exec_module(module)
+        raced = self.vault / 'templates/Source note.md'
+
+        def racing_open(path, *args, **kwargs):
+            if Path(path) == raced and not raced.exists():
+                raced.write_text('mine\n', encoding='utf-8')
+            return open(path, *args, **kwargs)
+
+        module.open = racing_open
+        args = argparse.Namespace(vault=self.vault, example=False, apply=True)
+        with redirect_stdout(io.StringIO()), self.assertRaises(FileExistsError):
+            module.cmd_scaffold(args)
+        self.assertEqual(raced.read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual(sorted(path.relative_to(self.vault).as_posix() for path in self.vault.rglob('*')),
+                         ['templates', 'templates/Source note.md', 'vault.toml'])
+
+    def test_it_needs_a_configured_vault(self):
+        (self.vault / 'vault.toml').unlink()
+        result = run(SETUP, 'scaffold', '--vault', self.vault)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('run init first', result.stderr)
+
+
+class ProjectIndexTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name) / 'demo'
+        result = run(DEMO, self.base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.config, self.projects, self.output = self.base / 'vault.toml', self.base / 'vault/projects', self.base / 'vault/Projects.md'
+
+    def index(self, output=None):
+        return run(INDEX, self.config, self.projects, output or self.output)
+
+    def rows(self):
+        return [line for line in self.output.read_text(encoding='utf-8').splitlines() if line.startswith('| ') and not line.startswith('| Project')]
+
+    def test_an_imported_project_is_listed_with_its_counts_and_verification(self):
+        result = self.index()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual((summary['projects'], summary['imported'], summary['review_needed']), (1, 1, 0))
+        self.assertEqual(len(self.rows()), 1)
+        row = self.rows()[0]
+        self.assertIn('[demo](projects/demo/demo.md)', row)
+        self.assertRegex(row, r'\| 1 \| 1 \| \d{4}-\d{2}-\d{2} \| 0 changed \|$')
+        self.assertIn('type: project-index', self.output.read_text(encoding='utf-8'))
+
+    def test_counts_and_the_oldest_verification_come_from_every_note(self):
+        compiled = self.projects / 'demo/compiled'
+        original = next(compiled.glob('*.md'))
+        text = original.read_text(encoding='utf-8')
+        older = text.replace('Demo - Overview', 'Demo - Zz older').replace(next(line for line in text.splitlines() if line.startswith('verified_on:')),
+                                                                       "verified_on: '2026-01-02'")
+        (compiled / 'Demo - Zz older.md').write_text(older, encoding='utf-8')
+        self.assertEqual(self.index().returncode, 0)
+        self.assertRegex(self.rows()[0], r'\| 2 \| 1 \| 2026-01-02 \| 0 changed \|$')
+
+    def test_a_changed_source_is_counted(self):
+        with (self.base / 'repos/demo/app.py').open('a', encoding='utf-8') as stream:
+            stream.write('# changed\n')
+        self.assertEqual(json.loads(self.index().stdout)['review_needed'], 1)
+        self.assertIn('| 1 changed |', self.rows()[0])
+
+    def test_a_mapped_repository_without_a_card_is_marked_not_imported(self):
+        with self.config.open('a', encoding='utf-8') as stream:
+            stream.write('\n[repos.other]\npath = "demo"\n')
+        self.index()
+        self.assertTrue(any(row.startswith('| other | not imported yet') for row in self.rows()))
+
+    def test_with_no_repository_the_page_explains_how_to_add_one(self):
+        text = self.config.read_text(encoding='utf-8')
+        self.config.write_text(text[:text.index('[repos.demo]')] + '[repos]\n', encoding='utf-8')
+        self.assertEqual(self.index().returncode, 0)
+        page = self.output.read_text(encoding='utf-8')
+        self.assertIn('No project is mapped yet', page)
+        self.assertEqual(self.rows(), [])
+
+    def test_the_map_link_appears_only_when_the_map_exists(self):
+        self.index()
+        self.assertNotIn('Vault%20Map.md', self.output.read_text(encoding='utf-8'))
+        (self.output.parent / 'Vault Map.md').write_text('# map\n', encoding='utf-8')
+        self.index()
+        self.assertIn('[Vault Map](Vault%20Map.md)', self.output.read_text(encoding='utf-8'))
+        self.assertEqual(json.loads(run(LINKS, self.output.parent).stdout)['findings'], [])
+
+    def test_it_never_replaces_another_file_or_writes_inside_the_projects_folder(self):
+        foreign = self.output.parent / 'Notes.md'
+        foreign.write_text('mine\n', encoding='utf-8')
+        result = self.index(foreign)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(foreign.read_text(encoding='utf-8'), 'mine\n')
+        self.assertEqual(self.index(self.projects / 'Projects.md').returncode, 2)
+        self.assertFalse((self.projects / 'Projects.md').exists())
+
+    def test_the_scaffold_placeholder_is_replaced(self):
+        shutil.copy(ROOT / 'core/templates/vault/Projects.md', self.output)
+        self.assertEqual(self.index().returncode, 0)
+        self.assertNotIn('Not generated yet', self.output.read_text(encoding='utf-8'))
+
+
+class SkillWiringTests(unittest.TestCase):
+    def read(self, name):
+        return (ROOT / f'core/skills/{name}/SKILL.md').read_text(encoding='utf-8')
+
+    def test_setup_lays_out_the_vault_explains_an_empty_one_and_writes_the_list(self):
+        skill = self.read('setup')
+        for phrase in ('setup.py scaffold --vault <Brain>/vault', '--example', 'never replaces a file',
+                       'If the developer maps no project', 'core/scripts/index.py'):
+            self.assertIn(phrase, skill)
+
+    def test_imports_and_updates_log_and_refresh_the_list(self):
+        for name, kind in (('add-project', 'import'), ('update-project-note', 'update')):
+            skill = self.read(name)
+            self.assertIn(f'`## [YYYY-MM-DD] {kind} | <project>`', skill, name)
+            self.assertIn('never edit earlier entries', skill, name)
+            self.assertIn('core/scripts/index.py', skill, name)
+
+    def test_the_log_kinds_the_skills_use_are_listed_in_the_log(self):
+        log = (ROOT / 'core/templates/vault/Log.md').read_text(encoding='utf-8')
+        for kind in ('setup', 'import', 'update'):
+            self.assertIn(f'`{kind}`', log)
+
+
+if __name__ == '__main__':
+    unittest.main()

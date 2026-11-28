@@ -36,4 +36,6 @@ Record literal source paths actually inspected. Pair `source_commit` and `verifi
 
 Run Brain's existing checks on the approved output; see [validation and boundary cases](references/validation.md) only at this stage or when a case is unclear. Repair within the approved scope or report failures; do not regenerate user writing or silently advance a baseline. Stop at the approved project scope; no recursive discovery, automatic delegation or benchmark runs.
 
+If the vault has a `Log.md`, add one entry at its end, `## [YYYY-MM-DD] import | <project>`, with one sentence saying what was imported and at which depth; never edit earlier entries. Then refresh the Projects list: `python core/scripts/index.py <Brain>/vault/vault.toml <Brain>/vault/projects <Brain>/vault/Projects.md`.
+
 Return the created/changed paths, depth, source baseline or limits, the selected task authority or that it is still open, checks/results and remaining questions. Distinguish structural checks from model-behavior evidence. Automatic installation/client discovery remains Setup work; this package can be read directly from a Brain checkout.

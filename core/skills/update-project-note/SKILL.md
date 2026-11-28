@@ -32,6 +32,8 @@ Then run the existing checks on the touched note and its project folder (config,
 
 ## Finish
 
+If the vault has a `Log.md`, add one entry at its end, `## [YYYY-MM-DD] update | <project>`, with one sentence saying what was brought back in line and whether the baseline moved; never edit earlier entries. Then refresh the Projects list: `python core/scripts/index.py <Brain>/vault/vault.toml <Brain>/vault/projects <Brain>/vault/Projects.md`.
+
 Return the changed paths, the sections changed and left alone, the evidence, the new baseline or why it was not advanced, check results and open questions. Distinguish structural checks from model-behavior evidence. Do not launch agents or model benchmarks. A pending-review report is a snapshot and is not an update.
 
 ## Manual acceptance cases

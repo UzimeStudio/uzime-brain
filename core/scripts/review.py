@@ -78,7 +78,7 @@ def render(results, skipped, projects, output, now):
     return "\n".join(lines)
 
 
-def check_output(projects, output):
+def check_output(projects, output, marker=MARKER):
     if output.is_symlink():
         raise ValueError("output must not be a symbolic link")
     if output.resolve().is_relative_to(projects):
@@ -86,8 +86,8 @@ def check_output(projects, output):
     if not output.parent.is_dir():
         raise ValueError("output folder does not exist")
     if output.exists():
-        if not output.is_file() or read_marker(output) != MARKER:
-            raise ValueError("output exists and is not a previous pending-review report; choose another path")
+        if not output.is_file() or read_marker(output) != marker:
+            raise ValueError(f"output exists and is not a previous {marker} report; choose another path")
 
 
 def read_marker(path):
