@@ -77,6 +77,6 @@ Claude Code adds a co-author trailer to commits and an attribution line to pull 
 - It never replaces an existing file, folder or link that it did not create, never writes through a symbolic link, and never creates missing parent folders (a missing `~/.claude` means the agent is not set up).
 - It does not prove an agent follows an installed rule, and the plan hash binds *what will be written*, not the user's intent.
 - Updating Brain does not change installed copies by itself. After an update, preview the spec again: a changed source shows as `replace_block`.
-- Symbolic links need the privilege to create them on Windows; where that is missing the link item fails cleanly and is rolled back.
+- Symbolic links need the privilege to create them on Windows: Developer Mode (Settings > System > For developers) or an administrator terminal. Where that is missing, a link to a folder (every skill) is made as a directory junction instead, which needs no privilege; the run records `link_type` as `junction`, and preview, status and rollback treat it like a link. A link to a file (the `brain-reviewer` agent) cannot be a junction: the apply refuses with that instruction and rolls back everything it did. Replacing a link that points to another Brain checkout always needs a symbolic link.
 
 Exit status: `0` success (preview with no refusals, apply, rollback), `1` refused or partly rolled back, `2` usage or file error.

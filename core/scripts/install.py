@@ -214,10 +214,39 @@ def same_brain_item(target, source):
     )
 
 
+WINDOWS_NO_SYMLINK_PRIVILEGE = 1314
+
+
+def is_link(path):
+    return path.is_symlink() or path.is_junction()
+
+
+def remove_link(path):
+    if path.is_junction():
+        os.rmdir(path)
+    else:
+        path.unlink()
+
+
+def make_link(link, source, is_directory, junction_allowed=True):
+    try:
+        link.symlink_to(source, target_is_directory=is_directory)
+        return "symlink"
+    except OSError as error:
+        if getattr(error, "winerror", None) != WINDOWS_NO_SYMLINK_PRIVILEGE:
+            raise
+        if not (is_directory and junction_allowed):
+            raise Refusal("Windows did not allow a symbolic link here. Turn on Developer Mode (Settings > System > For developers) "
+                          "or run the terminal as administrator, then preview and apply again") from error
+    import _winapi
+    _winapi.CreateJunction(str(source), str(link))
+    return "junction"
+
+
 def replace_link_with(target, source, is_directory):
     with tempfile.TemporaryDirectory(prefix=".uzime-link-", dir=target.parent) as folder:
         temporary = Path(folder) / "link"
-        temporary.symlink_to(source, target_is_directory=is_directory)
+        make_link(temporary, source, is_directory, junction_allowed=False)
         os.replace(temporary, target)
 
 
@@ -319,9 +348,9 @@ def plan_item(item, virtual=None):
                     result["create_folder"] = str(target.parent)
                 result["action"] = "create_link"
                 virtual[target] = ("link", item["source"])
-            elif target.is_symlink() and target.resolve() == item["source"]:
+            elif is_link(target) and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
-            elif target.is_symlink() and same_brain_item(target, item["source"]):
+            elif is_link(target) and same_brain_item(target, item["source"]):
                 result.update(action="replace_link", current_link=os.readlink(target))
                 virtual[target] = ("link", item["source"])
             else:
@@ -397,7 +426,7 @@ def apply_step(item, step, backups):
         return record
     if item["kind"] == "link":
         if step["action"] == "replace_link":
-            current = os.readlink(target) if target.is_symlink() else None
+            current = os.readlink(target) if is_link(target) else None
             if current != step["current_link"]:
                 raise Refusal("the link changed after the preview and will not be replaced")
             replace_link_with(target, item["source"], item["source"].is_dir())
@@ -407,8 +436,8 @@ def apply_step(item, step, backups):
             target.parent.mkdir()
             record["folder_created"] = str(target.parent)
         try:
-            target.symlink_to(item["source"], target_is_directory=item["source"].is_dir())
-        except OSError:
+            record["link_type"] = make_link(target, item["source"], item["source"].is_dir())
+        except (OSError, Refusal):
             if "folder_created" in record:
                 with suppress(OSError):
                     target.parent.rmdir()
@@ -456,12 +485,12 @@ def undo_record(record):
     target = Path(record["target"])
     action = record["action"]
     if record["kind"] == "link":
-        if not target.is_symlink() or target.resolve() != Path(record["source"]).resolve():
+        if not is_link(target) or target.resolve() != Path(record["source"]).resolve():
             raise Refusal("link was changed or removed since install")
         if action == "replace_link":
             replace_link_with(target, record["previous_link"], Path(record["source"]).is_dir())
             return
-        target.unlink()
+        remove_link(target)
         if record.get("folder_created") and not any(Path(record["folder_created"]).iterdir()):
             Path(record["folder_created"]).rmdir()
         return
@@ -559,7 +588,7 @@ def cmd_status(args):
             target = Path(record["target"])
             try:
                 if record["kind"] == "link":
-                    ok = target.is_symlink() and target.resolve() == Path(record["source"]).resolve()
+                    ok = is_link(target) and target.resolve() == Path(record["source"]).resolve()
                 elif record["kind"] == "json":
                     data = parse_json(read_target(target)[1])
                     ok = all(walk(data, c["path"].split("."))[1] and same(walk(data, c["path"].split("."))[0], c["to"])
