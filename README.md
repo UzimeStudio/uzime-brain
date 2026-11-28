@@ -160,7 +160,7 @@ In Codex the same skills start with `$`. In Claude Code the review runs in `brai
 
 ### Reading your notes in Obsidian (optional)
 
-Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
+Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Setup lays it out for you: open **Vault Map** first; it says what each folder is for, links the **Projects** list (every mapped repository and what needs a look) and the **Log**, and points to `inbox/`, `areas/` and the note templates. If you chose the example, a fictional project under `example/` shows what imported notes look like. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
 
 <details>
 <summary>Colour the graph like the picture above</summary>
@@ -221,6 +221,7 @@ All tools are explicit about the paths they read, run without a network or model
 | `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault/vault.toml` ([project picker](core/project-picker.md)) |
 | `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
 | `core/scripts/workspace.py` | Checks a started project's files and the gate fields of its specs, plans and decisions ([workspace check](core/workspace-check.md)) |
+| `core/scripts/index.py` | Writes the Projects list: every mapped repository, its notes and what needs a look ([projects list](core/project-index.md)) |
 | `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
 
 ---
