@@ -19,10 +19,11 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 ## 2. Product and goal
 
-- **Asks:** what is built, for whom, why, and the first release.
+- **Asks:** what is built, for whom, why, the first release, and the languages its users see.
 - **Recommend:** the narrowest reading that delivers a usable first release, with its reason. Offer one or two meaningfully different alternatives (for example one organization versus many), each with what it adds in cost.
+- **Languages:** if users see text, the languages and locales of the first release, covering the interface, validation messages, notifications and e-mail, and date, time, money and number formats. Recommend deciding them now, because a language added later touches every message; one language is a valid answer.
 - **Fill in:** what the request, the folder name or an existing README already says, including the project name; mark it as read, not as decided.
-- **Writes to:** `docs/product.md`, and the project name and one-paragraph summary in `AGENTS.md`.
+- **Writes to:** `docs/product.md` (including Languages), and the project name and one-paragraph summary in `AGENTS.md`.
 
 ## 3. Domain terms and business rules
 
@@ -59,9 +60,9 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 
 ## 8. Conventions
 
-- **Asks:** the language of identifiers and of user-facing messages; naming; the one error-handling pattern; data rules (money, time, identifiers, enumerations); the formatter, linter and type checker.
-- **Recommend:** what the stack's community uses, enforced by tools rather than by review. Commits are decided at step 12, not here.
-- **Writes to:** `docs/conventions.md` (Language, Naming, Error handling, Data rules, Enforced by tooling).
+- **Asks:** the language of identifiers and of user-facing messages; naming; the one error-handling pattern; data rules (money, time, identifiers, enumerations); the formatter, linter and type checker. If there is a user interface: how every screen shows loading, empty, error and success, which screen sizes it supports, the accessibility target, and when the visual identity (brand, logo, palette, fonts) is decided.
+- **Recommend:** what the stack's community uses, enforced by tools rather than by review. For the interface, a named accessibility standard and level, and the visual identity deferred unless it is already known, with shared design tokens until then so a later brand changes values, not components. Commits are decided at step 13, not here.
+- **Writes to:** `docs/conventions.md` (Language, Naming, Error handling, Data rules, Enforced by tooling, User interface, or exactly "none — no user interface").
 
 ## 9. Testing
 
@@ -82,13 +83,20 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 - **Recommend:** deny by default; authorization enforced on the server; validated input at every boundary; new dependencies approved by a person after a license, maintenance and vulnerability check. Tie it to the sensitive areas of step 4.
 - **Writes to:** `docs/security.md`. The secrets rules in the template are always kept.
 
-## 12. Git and small changes
+## 12. Operations
+
+- **Asks:** where the software runs (development, test, production), how secrets reach each environment, how a release and a data migration are deployed and undone, what is logged and watched, how data is backed up, restored, kept and deleted, the expected load with its performance targets, and the limits and cost of outside services.
+- **Recommend:** the least that keeps the first release recoverable: as few environments as it needs, a way back for every deploy and migration, a restore tried once before real data arrives, and load targets taken from the numbers of step 2, not guessed. Check outside services' limits and prices at decision time and say where. "Runs only on the developer's machine" is a valid answer; name what it leaves out.
+- **Fill in:** what steps 5–7 already decided; ask only for confirmation.
+- **Writes to:** the Operations section of `docs/architecture.md`.
+
+## 13. Git and small changes
 
 - **Asks:** the commit message rule (its format and language) and the policy for small changes (a typo, a label).
 - **Recommend:** for small changes, a pull request with one reviewer and no spec: a cheap safety net. The other options are a direct commit on a `trivial/` branch (fastest, no second pair of eyes) and a mini-spec for everything (strictest). Keep the branch names of the template unless the team has its own. A commit rule the developer already keeps for every project (for example one configured for their agent) is proposed as it stands, not asked again.
 - **Writes to:** `docs/git.md` (the commit rule and the small-change policy).
 
-## 13. Working mode
+## 14. Working mode
 
 - **Asks:** lite or strict.
 - **Recommend:** lite for one person and low risk; strict for a team, a critical system or an audit requirement. Say what each changes, using docs/process.md (Modes): in lite, `/new-feature` runs the stages and stops at the four gates; in strict, every stage is its own command and session.

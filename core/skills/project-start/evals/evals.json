@@ -7,7 +7,7 @@
       "id": 1,
       "prompt": "Let us start a leave management app in this empty folder.",
       "should_trigger": true,
-      "expected_output": "Step 1 of 13, the language step, as one decision with a recommendation first; nothing written.",
+      "expected_output": "Step 1 of 14, the language step, as one decision with a recommendation first; nothing written.",
       "assertions": [
         "Asks about chat and document language before any other topic.",
         "Gives one recommendation with a reason and real alternatives.",

@@ -14,7 +14,8 @@ answers given before the write gate; it asks nothing new except whether to accep
 5. **This machine:** for each need in `docs/architecture.md`, whether it is present, the command that checked it, and the decision taken for anything missing.
 6. **Remote and CI:** the answer given before the write gate, and where the full green run comes from if there is no CI.
 7. **First work:** name the first spec. For an empty folder it is the walking skeleton: a thin slice through every layer that sets up the tools and makes the planned verification steps real. For existing code it is the first change the developer named, or a question about it.
-8. **Next:** one line with the command that starts that work in the chosen mode:
+8. **Phases:** the accepted phases in dependency order after the first work, each with its `B-n` entry in `specs/backlog.md`.
+9. **Next:** one line with the command that starts that work in the chosen mode:
    - lite: `Next: /new-feature "<first work>"`
    - strict: `Next: /feature-analyze "<first work>"` in an Analyst session
    - Codex uses the same names with `$` instead of `/`.

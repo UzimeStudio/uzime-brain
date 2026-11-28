@@ -1,6 +1,6 @@
 ---
 name: project-start
-description: Start a software project through a step-by-step interview (language, product, domain rules, sensitive areas, stack, versions, architecture, conventions, testing, known traps, security, git, working mode), then write its project documents and a report after approval. Use when starting a new project or adopting an existing repository into this way of working. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
+description: Start a software project through a step-by-step interview (language, product, domain rules, sensitive areas, stack, versions, architecture, conventions, testing, known traps, security, operations, git, working mode), then write its project documents and a report after approval. Use when starting a new project or adopting an existing repository into this way of working. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
 ---
 
 # Project Start
@@ -29,10 +29,10 @@ Brain; where they are not installed, the project's `docs/process.md` is followed
 
 ## Steps
 
-Run [step 0 and steps 1–13](references/interview.md) in order, numbering messages "Step n of 13"
+Run [step 0 and steps 1–14](references/interview.md) in order, numbering messages "Step n of 14"
 (step 0 asks nothing unless it finds something): language · product and goal · domain terms and
 business rules · sensitive areas · stack · versions and environment · architecture and boundaries ·
-conventions · testing · known traps · security · git and small changes · working mode.
+conventions · testing · known traps · security · operations · git and small changes · working mode.
 
 ## Before the write gate
 
@@ -41,7 +41,8 @@ Each of these is its own decision message, asked in this order, only when it app
 1. **Gaps.** Run the [completion check](references/completion-check.md) and ask about each gap that needs a decision.
 2. **This machine.** For each need in the architecture answers, run its check command. Each missing need is a decision with options and a recommendation: fix the machine, run that part only in CI, or change the step.
 3. **Remote and CI.** Ask whether a remote repository and CI exist; without them, where the full green run will come from and how the `chore/project-start` branch gets merged.
-4. **Deferred items.** Anything the developer chose to decide later becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`; list them, they are written at the write gate.
+4. **Phases.** Propose the order of the work after the first work: phases in dependency order, each named in a few words with what it needs from earlier phases, the first one being the walking skeleton for an empty folder. The developer may change, merge or drop any. Each accepted phase becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`, written at the write gate; a phase becomes a spec of its own when its work starts.
+5. **Deferred items.** Anything the developer chose to decide later becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`; list them, they are written at the write gate.
 
 ## Write gate
 

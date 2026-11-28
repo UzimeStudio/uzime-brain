@@ -12,15 +12,16 @@ FILES = sorted(path for path in FOLDER.rglob('*') if path.is_file())
 LINK = re.compile(r'\]\(([^)#\s]+)(?:#[^)]*)?\)')
 STEPS = ['Inspect', 'Language', 'Product and goal', 'Domain terms and business rules', 'Sensitive areas', 'Stack',
          'Versions and environment', 'Architecture and boundaries', 'Conventions', 'Testing', 'Known traps', 'Security',
-         'Git and small changes', 'Working mode']
+         'Operations', 'Git and small changes', 'Working mode']
 KNOWN_WORDS = {'AGENTS', 'README', 'TEMPLATE', 'NNNN', 'YYYY', 'UTC', 'INV', 'ANALYZE', 'PLAN', 'BUILD', 'REVIEW', 'TRIAGE', 'FIX', 'VERIFY', 'SHIP'}
 SECTIONS = {
     'AGENTS.md': ('Mode: MODE', 'Language: chat=CHAT_LANGUAGE', 'PROJECT_NAME', 'PROJECT_SUMMARY', 'Verification command: `VERIFY_COMMAND`'),
-    'docs/product.md': ('## Problem and users', '## Goal', '## First release', '## Out of scope', '## Success'),
+    'docs/product.md': ('## Problem and users', '## Goal', '## First release', '## Languages', '## Out of scope', '## Success'),
     'docs/domain.md': ('## Terms', '## Business rules', '## Invariants', '## Sensitive areas'),
     'docs/architecture.md': ('## Stack and versions', '## What this machine needs', '## Overview', '## Modules', '## Communication',
-                             '## Forbidden dependencies'),
-    'docs/conventions.md': ('## Language', '## Naming', '## Error handling', '## Data rules', '## Enforced by tooling', '## Known traps'),
+                             '## Forbidden dependencies', '## Operations'),
+    'docs/conventions.md': ('## Language', '## Naming', '## Error handling', '## Data rules', '## User interface', '## Enforced by tooling',
+                            '## Known traps'),
     'docs/testing.md': ('## The verification command', '## Layers', '## What must be tested', '## Determinism'),
     'docs/security.md': ('## Secrets', '## Identity and access', '## Input and output', '## Dependencies', '## Data'),
     'docs/git.md': ('COMMIT_RULE', '## Small changes', 'TRIVIAL_POLICY'),
@@ -83,12 +84,13 @@ class InterviewTests(unittest.TestCase):
 
     def test_steps_are_complete_and_in_order(self):
         found = re.findall(r'^## (\d+)\. (.+?)(?: \(.*\))?$', self.interview, re.MULTILINE)
-        self.assertEqual([int(number) for number, _ in found], list(range(14)))
+        self.assertEqual([int(number) for number, _ in found], list(range(15)))
         self.assertEqual([name for _, name in found], STEPS)
-        self.assertIn('Step n of 13', self.skill)
+        self.assertIn('Step n of 14', self.skill)
+        self.assertIn('steps 1–14', self.skill)
 
     def test_every_asked_step_says_what_it_asks_recommends_and_where_it_writes(self):
-        for number in range(1, 14):
+        for number in range(1, 15):
             body = section(self.interview, f'## {number}. ')
             for label in ('**Asks:**', '**Recommend:**', '**Writes to:**'):
                 self.assertIn(label, body, f'step {number} lacks {label}')
@@ -129,8 +131,40 @@ class InterviewTests(unittest.TestCase):
         order = [self.skill.index(heading) for heading in ('## Steps', '## Before the write gate', '## Write gate', '## After writing', '## Report')]
         self.assertEqual(order, sorted(order))
         before = section(self.skill, '## Before the write gate')
-        for decision in ('**Gaps.**', '**This machine.**', '**Remote and CI.**', '**Deferred items.**'):
-            self.assertIn(decision, before)
+        decisions = ('**Gaps.**', '**This machine.**', '**Remote and CI.**', '**Phases.**', '**Deferred items.**')
+        positions = [before.index(decision) for decision in decisions]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_the_planning_topics_are_asked_and_written(self):
+        product = section(self.interview, '## 2. ')
+        self.assertIn('the languages its users see', product)
+        self.assertIn('date, time, money and number formats', product)
+        asks = lambda number: section(self.interview, f'## {number}. ').split('**Asks:**', 1)[1].split('\n', 1)[0]
+        for phrase in ('loading, empty, error and success', 'screen sizes', 'the accessibility target', 'visual identity'):
+            self.assertIn(phrase, asks(8))
+        self.assertIn('none — no user interface', section(self.interview, '## 8. '))
+        for phrase in ('development, test, production', 'deployed and undone', 'backed up, restored, kept and deleted',
+                       'performance targets', 'limits and cost of outside services'):
+            self.assertIn(phrase, asks(12))
+        self.assertIn('Operations section of `docs/architecture.md`', section(self.interview, '## 12. Operations'))
+
+    def test_step_numbers_agree_across_the_package(self):
+        total = int(re.search(r'Step n of (\d+)', self.skill).group(1))
+        self.assertEqual(total, len(STEPS) - 1)
+        for path in FILES:
+            for found in re.findall(r'Step \d+ of (\d+)', read(path)):
+                self.assertEqual(int(found), total, path.relative_to(ROOT))
+        for path in TEMPLATES.rglob('*.md'):
+            match = re.search(r'Filled by Project Start, steps? ([\d, and]+)', read(path))
+            if not match:
+                continue
+            target = path.relative_to(TEMPLATES).as_posix()
+            for number in re.findall(r'\d+', match.group(1)):
+                writes = section(self.interview, f'## {number}. ').split('**Writes to:**', 1)[1]
+                self.assertIn(f'`{target}`', writes, f'{target} says step {number} fills it, but that step writes elsewhere')
+        phases = section(self.skill, '## Before the write gate')
+        self.assertIn('dependency order', phases)
+        self.assertIn('Source: project-start <date>', phases.split('**Phases.**', 1)[1].split('**Deferred items.**', 1)[0])
 
     def test_the_report_is_written_only_after_its_gate_and_fixed_text_is_kept(self):
         gate = section(self.skill, '## Write gate')
@@ -179,12 +213,14 @@ class ReportTests(unittest.TestCase):
     def test_report_has_every_part_and_the_mode_specific_next_line(self):
         report = read(FOLDER / 'references/report.md')
         for part in ('**Decisions:**', '**Written files:**', '**Assumptions:**', '**Open decisions:**', '**This machine:**',
-                     '**Remote and CI:**', '**First work:**', '**Next:**', 'walking skeleton', 'specs/backlog.md'):
+                     '**Remote and CI:**', '**First work:**', '**Phases:**', '**Next:**', 'walking skeleton', 'specs/backlog.md'):
             self.assertIn(part, report)
         template = read(TEMPLATES / 'docs/project-start-report.md')
         for heading in ('## Decisions', '## Written files', '## Assumptions', '## Open decisions', '## This machine', '## Remote and CI',
-                        '## First work', 'Next: NEXT_COMMAND'):
+                        '## First work', '## Phases', 'Next: NEXT_COMMAND'):
             self.assertIn(heading, template)
+        self.assertLess(template.index('## First work'), template.index('## Phases'))
+        self.assertLess(template.index('## Phases'), template.index('Next: NEXT_COMMAND'))
 
     def test_next_lines_name_commands_the_process_defines(self):
         report = read(FOLDER / 'references/report.md')

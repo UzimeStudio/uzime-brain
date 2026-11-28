@@ -5,7 +5,7 @@ a real project.
 
 ## One interview step
 
-> **Step 4 of 13 — Sensitive areas**
+> **Step 4 of 14 — Sensitive areas**
 >
 > Two of the rules above decide whether people get leave they are not entitled to: approval (BR-5)
 > and the balance (INV-1). I recommend making these two sensitive areas. Work that touches them then

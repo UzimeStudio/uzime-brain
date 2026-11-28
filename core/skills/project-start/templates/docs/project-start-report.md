@@ -38,4 +38,9 @@ them where the full green run comes from and how the chore/project-start branch 
 <!-- The first spec. For a new project: the walking skeleton, a thin slice through every layer that
 sets up the tools and makes the planned verification steps real. -->
 
+## Phases
+
+<!-- The accepted phases after the first work, in dependency order: "1. <phase> — needs <earlier
+phase> — B-n". -->
+
 Next: NEXT_COMMAND
