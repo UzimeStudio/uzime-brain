@@ -183,7 +183,7 @@ def check_decisions(root, add):
 def check_delivery_planning(root, add):
     roadmap = root / "docs/roadmap.md"
     plan = root / "docs/implementation-plan.md"
-    if not roadmap.exists() and not plan.exists():
+    if not any(path.exists() or path.is_symlink() for path in (roadmap, plan)):
         return
     texts = []
     for path in (roadmap, plan):

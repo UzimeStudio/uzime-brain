@@ -126,6 +126,16 @@ The checks in testing.md are planned. Revisit after the first phase.
         self.assert_finding('at least one current-phase work package')
         self.assert_finding('nonempty Approach section')
 
+    def test_dangling_delivery_links_are_not_treated_as_a_legacy_workspace(self):
+        for name in ('roadmap.md', 'implementation-plan.md'):
+            path = self.root / 'docs' / name
+            path.unlink()
+            try:
+                path.symlink_to(self.root / ('missing-' + name))
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+        self.assert_finding('delivery planning needs both local')
+
     def test_phase_requires_observable_exit_criteria(self):
         self.replace('docs/roadmap.md', 'Done when: The smoke test and verification command pass.', 'Done when:')
         self.assert_finding('P-1 needs a nonempty Done when: field')
