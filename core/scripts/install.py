@@ -379,29 +379,46 @@ def load_ledger(state):
     path = state / "ledger.json"
     if not path.exists():
         return {"runs": []}
-    return json.loads(path.read_text(encoding="utf-8"))
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("runs"), list):
+        raise Refusal("install ledger must contain a runs list; restore a valid ledger first")
+    for run in ledger["runs"]:
+        if (not isinstance(run, dict) or not isinstance(run.get("id"), str)
+                or type(run.get("rolled_back")) is not bool or not isinstance(run.get("items"), list)):
+            raise Refusal("install ledger contains an invalid run; restore it first")
+        for item in run["items"]:
+            if (not isinstance(item, dict) or not all(isinstance(item.get(key), str) for key in ("id", "target", "kind", "action"))
+                    or "rolled_back" in item and type(item["rolled_back"]) is not bool):
+                raise Refusal("install ledger contains an invalid item; restore it first")
+    return ledger
 
 
-def save_ledger(state, ledger):
-    path = state / "ledger.json"
-    temporary = path.with_name("ledger.json.tmp")
+def atomic_write(path, data, mode_from=None):
+    path = Path(path)
+    if path.is_symlink():
+        raise Refusal("target is a symbolic link; refusing to replace it")
+    descriptor, name = tempfile.mkstemp(prefix=".uzime-write-", dir=path.parent)
+    temporary = Path(name)
     try:
-        temporary.write_text(json.dumps(ledger, indent=2, sort_keys=True), encoding="utf-8")
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        permissions = mode_from or (path if path.is_file() else None)
+        if permissions is not None:
+            shutil.copymode(permissions, temporary)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def save_ledger(state, ledger):
+    atomic_write(state / "ledger.json", json.dumps(ledger, indent=2, sort_keys=True).encode("utf-8"))
 
 
 def write_text(path, text, crlf, mode_from=None):
     data = text.replace("\n", "\r\n") if crlf else text
-    temporary = path.with_name(path.name + ".uzime-tmp")
-    try:
-        temporary.write_bytes(data.encode("utf-8"))
-        if mode_from is not None:
-            shutil.copymode(mode_from, temporary)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write(path, data.encode("utf-8"), mode_from)
 
 
 def apply_step(item, step, backups):
@@ -524,6 +541,7 @@ def cmd_plan(args):
 
 def cmd_apply(args):
     state = check_state(args.state)
+    ledger = load_ledger(state)
     items = load_spec(args.spec)
     plan = build_plan(items)
     if plan["blocked"]:
@@ -537,21 +555,31 @@ def cmd_apply(args):
     state.mkdir(parents=True, exist_ok=True)
     backups = state / "backups" / run_id
     done = []
+    run = {"id": run_id, "applied_at": run_id, "plan_hash": plan["plan_hash"], "items": done, "rolled_back": False}
     try:
         for item, step in zip(items, plan["steps"]):
             record = apply_step(item, step, backups)
             if record:
                 done.append(record)
+        ledger["runs"].append(run)
+        save_ledger(state, ledger)
     except (OSError, Refusal) as error:
+        failures = []
         for record in reversed(done):
             try:
                 undo_record(record)
+                record["rolled_back"] = True
+            except (OSError, Refusal) as undo_error:
+                failures.append(str(undo_error))
+        if failures:
+            if run not in ledger["runs"]:
+                ledger["runs"].append(run)
+            try:
+                save_ledger(state, ledger)
             except (OSError, Refusal):
-                pass
+                failures.append("recovery ledger could not be saved")
+            raise Refusal(f"install failed; rollback is incomplete; inspect {backups}: {error}; " + "; ".join(failures)) from error
         raise Refusal(f"install failed and was rolled back: {error}") from error
-    ledger = load_ledger(state)
-    ledger["runs"].append({"id": run_id, "applied_at": run_id, "plan_hash": plan["plan_hash"], "items": done, "rolled_back": False})
-    save_ledger(state, ledger)
     print(json.dumps({"status": "applied", "run": run_id, "changed": [record["target"] for record in done]}, indent=2))
     return 0
 
@@ -567,13 +595,17 @@ def cmd_rollback(args):
     run = runs[-1]
     failures = []
     for record in reversed(run["items"]):
+        if record.get("rolled_back"):
+            continue
         try:
             undo_record(record)
+            record["rolled_back"] = True
+            save_ledger(state, ledger)
         except (OSError, Refusal) as error:
             failures.append({"target": record["target"], "reason": str(error)})
     if not failures:
         run["rolled_back"] = True
-        save_ledger(state, ledger)
+    save_ledger(state, ledger)
     print(json.dumps({"status": "rolled_back" if not failures else "partly_rolled_back", "run": run["id"], "failures": failures,
                       "backups": str(state / "backups" / run["id"])}, indent=2))
     return 1 if failures else 0

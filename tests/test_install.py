@@ -257,6 +257,66 @@ sys.exit(install.main())
         self.assertFalse((ROOT / 'core/state').exists())
         self.assertFalse(self.claude.exists())
 
+    def test_existing_temp_named_file_survives_updates(self):
+        self.claude.write_text('# Mine\n', encoding='utf-8')
+        sibling = self.claude.with_name(self.claude.name + '.uzime-tmp')
+        sibling.write_text('Unrelated draft', encoding='utf-8')
+        self.assertEqual(self.apply(self.spec(self.block())).returncode, 0)
+        self.assertEqual(sibling.read_text(encoding='utf-8'), 'Unrelated draft')
+
+    @SYMLINKS
+    def test_existing_temp_symlink_cannot_redirect_an_update(self):
+        self.claude.write_text('# Mine\n', encoding='utf-8')
+        victim = self.base / 'unrelated.md'
+        victim.write_text('Keep this', encoding='utf-8')
+        self.claude.with_name(self.claude.name + '.uzime-tmp').symlink_to(victim)
+        self.assertEqual(self.apply(self.spec(self.block())).returncode, 0)
+        self.assertEqual(victim.read_text(encoding='utf-8'), 'Keep this')
+        self.assertFalse(self.claude.is_symlink())
+
+    def test_ledger_save_failure_restores_modified_targets(self):
+        self.claude.write_text('My original rules\n', encoding='utf-8')
+        spec = self.spec(self.block())
+        runner = self.base / 'ledger_failure.py'
+        runner.write_text(f"""import sys
+sys.path.insert(0, {str(ROOT / "core/scripts")!r})
+import install
+def fail(*args):
+    raise OSError("ledger disk full")
+install.save_ledger = fail
+sys.exit(install.main())
+""", encoding='utf-8')
+        result = subprocess.run([sys.executable, str(runner), 'apply', str(spec), '--state', str(self.state),
+                                 '--plan-hash', self.plan(spec)[1]['plan_hash']], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('rolled back', result.stderr)
+        self.assertEqual(self.claude.read_text(encoding='utf-8'), 'My original rules\n')
+        self.assertFalse((self.state / 'ledger.json').exists())
+
+    def test_invalid_ledger_is_refused_before_any_target_write(self):
+        for contents in ('not JSON', '{}', '{"runs": {}}', '{"runs": [null]}'):
+            with self.subTest(contents=contents):
+                self.state.mkdir(parents=True, exist_ok=True)
+                (self.state / 'ledger.json').write_text(contents, encoding='utf-8')
+                result = self.apply(self.spec(self.block()))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.claude.exists())
+                self.assertEqual((self.state / 'ledger.json').read_text(encoding='utf-8'), contents)
+
+    def test_partial_rollback_can_resume_after_resolving_the_conflict(self):
+        other = self.home / '.claude/OTHER.md'
+        self.assertEqual(self.apply(self.spec(self.block(), self.block(other, 'second'))).returncode, 0)
+        installed = self.claude.read_text(encoding='utf-8')
+        self.claude.write_text(installed.replace('least code', 'MOST code'), encoding='utf-8')
+        self.assertEqual(self.rollback().returncode, 1)
+        self.assertFalse(other.exists())
+        self.claude.write_text(installed, encoding='utf-8')
+        result = self.rollback()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.claude.exists())
+        ledger = json.loads((self.state / 'ledger.json').read_text(encoding='utf-8'))
+        self.assertTrue(ledger['runs'][-1]['rolled_back'])
+
     def test_spec_validation(self):
         bad = {
             'duplicate id': [self.block(), self.block(self.home / '.claude/B.md')],

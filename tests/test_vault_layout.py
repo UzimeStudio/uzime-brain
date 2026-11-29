@@ -144,6 +144,13 @@ class ProjectIndexTests(unittest.TestCase):
     def rows(self):
         return [line for line in self.output.read_text(encoding='utf-8').splitlines() if line.startswith('| ') and not line.startswith('| Project')]
 
+    def test_index_preserves_a_preexisting_temp_named_draft(self):
+        sibling = self.output.with_name(self.output.name + '.tmp')
+        sibling.write_text('Unrelated project draft', encoding='utf-8')
+        result = self.index()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sibling.read_text(encoding='utf-8'), 'Unrelated project draft')
+
     def test_an_imported_project_is_listed_with_its_counts_and_verification(self):
         result = self.index()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -144,6 +144,13 @@ path = "source"
         self.assertEqual(self.run_review().returncode, 0)
         self.assertIn('Demo - Changed', self.output.read_text(encoding='utf-8'))
 
+    def test_report_preserves_a_preexisting_temp_named_draft(self):
+        sibling = self.output.with_name(self.output.name + '.tmp')
+        sibling.write_text('Unrelated report draft', encoding='utf-8')
+        result = self.run_review()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sibling.read_text(encoding='utf-8'), 'Unrelated report draft')
+
     def test_existing_user_file_is_never_overwritten(self):
         self.output.write_text('# My own page\n', encoding='utf-8')
         result = self.run_review()

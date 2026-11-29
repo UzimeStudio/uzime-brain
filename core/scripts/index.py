@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 
+from install import atomic_write
 from config import load_config
 from review import cell, check_output, note_link
 from sources import check_note
@@ -62,12 +63,7 @@ def write_index(config_path, projects_path, output_path):
     check_output(projects.resolve() if projects.exists() else projects, output, MARKER)
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     rows = [summarize(config, projects, repo_id) for repo_id in sorted(config["repos"])]
-    temporary = output.with_name(output.name + ".tmp")
-    try:
-        temporary.write_text(render(rows, output, now), encoding="utf-8", newline="\n")
-        temporary.replace(output)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write(output, render(rows, output, now).encode("utf-8"))
     return {"output": str(output), "generated_at": now, "projects": len(rows),
             "imported": sum(1 for row in rows if row["card"] is not None),
             "review_needed": sum(row["review_needed"] for row in rows)}

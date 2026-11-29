@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from install import atomic_write
 from config import load_config
 from lint import read_frontmatter
 from sources import check_note
@@ -107,12 +108,7 @@ def write_report(config_path, projects_path, output_path):
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     results, skipped = collect(config, projects)
     text = render(results, skipped, projects, output, now)
-    temporary = output.with_name(output.name + ".tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8", newline="\n")
-        temporary.replace(output)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write(output, text.encode("utf-8"))
     return {"output": str(output), "generated_at": now, "checked": len(results), "skipped": skipped,
             "review_needed": sum(1 for item in results if item["state"] == "review_needed"),
             "cannot_verify": sum(1 for item in results if item["state"] == "cannot_verify")}
