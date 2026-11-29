@@ -80,3 +80,13 @@ Claude Code adds a co-author trailer to commits and an attribution line to pull 
 - Symbolic links need the privilege to create them on Windows: Developer Mode (Settings > System > For developers) or an administrator terminal. Where that is missing, a link to a folder (every skill) is made as a directory junction instead, which needs no privilege; the run records `link_type` as `junction`, and preview, status and rollback treat it like a link. A link to a file (the `brain-reviewer` agent) cannot be a junction: the apply refuses with that instruction and rolls back everything it did. Replacing a link that points to another Brain checkout always needs a symbolic link.
 
 Exit status: `0` success (preview with no refusals, apply, rollback), `1` refused or partly rolled back, `2` usage or file error.
+
+## File writes and recovery
+
+Updates use unique temporary files in the target directory and preserve existing file permissions;
+pre-existing `.tmp` and `.uzime-tmp` paths are left alone. The ledger is checked before targets are
+changed. A failure saving the final ledger triggers rollback; an incomplete rollback is reported
+explicitly. A partial manual rollback records completed items so resolving a conflict and retrying
+continues with the remaining items. Keep the state directory and backups until recovery is complete.
+This does not provide locking between simultaneous installer processes; run installs and rollbacks
+one at a time.

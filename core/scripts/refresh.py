@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 
+from install import atomic_write
 from config import load_config
 from sources import check_note
 
@@ -95,12 +96,7 @@ def refresh(config_path, note_path, inspected, date, apply):
         return report
     original = note.read_bytes()
     updated = rewritten(original.decode("utf-8"), change["source_commit"], change["verified_on"])
-    temporary = note.with_name(note.name + ".tmp")
-    try:
-        temporary.write_bytes(updated.encode("utf-8"))
-        temporary.replace(note)
-    finally:
-        temporary.unlink(missing_ok=True)
+    atomic_write(note, updated.encode("utf-8"))
     after, _ = check_note(config, note)
     if after is None or after["state"] != "no_tracked_source_change_detected":
         note.write_bytes(original)

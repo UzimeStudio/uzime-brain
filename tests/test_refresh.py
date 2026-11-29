@@ -88,6 +88,15 @@ path = "source"
         self.assertEqual(self.digest(), before)
         self.assertEqual(self.state(), 'review_needed')
 
+    def test_refresh_preserves_a_preexisting_temp_named_draft(self):
+        self.change()
+        sibling = self.note.with_name(self.note.name + '.tmp')
+        sibling.write_text('My other draft', encoding='utf-8')
+        result = self.run_refresh('--inspected', 'src/alpha.txt', '--apply')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sibling.read_text(encoding='utf-8'), 'My other draft')
+        self.assertEqual(self.state(), 'no_tracked_source_change_detected')
+
     def test_apply_edits_only_the_two_fields_and_the_checker_confirms(self):
         self.change()
         new_head = self.git('rev-parse', 'HEAD').stdout.strip()
