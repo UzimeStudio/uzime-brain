@@ -57,6 +57,126 @@ class WorkspaceCheckTest(unittest.TestCase):
                 text = text.replace(name, value)
             path.write_text(text, encoding='utf-8')
         self.append('docs/domain.md', '\n- none\n')
+        self.delivery_plan()
+
+    def delivery_plan(self):
+        self.write('docs/roadmap.md', """# Roadmap
+
+## P-1 — Walking skeleton
+Goal: Exercise a request through the layers.
+Scope: One request and a temporary store.
+Deliverable: Runnable CLI with smoke test.
+Depends on: none
+Done when: The smoke test and verification command pass.
+Out of scope: Authentication.
+Backlog: B-1
+
+## P-2 — Safe access
+Goal: Restrict access to the right users.
+Scope: Session and permission checks.
+Deliverable: Tested authorization boundary.
+Depends on: P-1
+Done when: Denied and allowed scenarios pass.
+Out of scope: SSO.
+Backlog: B-2
+""")
+        self.write('docs/implementation-plan.md', """# Implementation plan
+
+## Approach
+Deliver one working request before expanding the application.
+
+## Current phase
+Phase: P-1
+Start with the smallest observable journey.
+
+## Work packages
+| Backlog | Outcome | Planned check |
+|---|---|---|
+| B-3 | One request crosses all layers | Run the smoke test |
+
+## Risks and open questions
+The storage interface is unproven; use a temporary store to check it first.
+
+## Verification and replanning
+The checks in testing.md are planned. Revisit after the first phase.
+""")
+        self.write('specs/backlog.md', """# Backlog
+
+- **B-1** — Skeleton — Phase: P-1 — Kind: phase — Status: planned — Source: project-start 2026-11-29
+- **B-2** — Access — Phase: P-2 — Kind: phase — Status: planned — Source: project-start 2026-11-29
+- **B-3** — Request — Phase: P-1 — Kind: work package — Status: planned — Source: project-start 2026-11-29
+""")
+
+    def test_legacy_workspace_without_delivery_documents_still_passes(self):
+        for name in ('roadmap.md', 'implementation-plan.md'):
+            (self.root / 'docs' / name).unlink()
+        self.assertEqual(self.run_check(), (0, {'findings': []}))
+
+    def test_delivery_documents_are_required_together(self):
+        for name in ('roadmap.md', 'implementation-plan.md'):
+            with self.subTest(name=name):
+                self.setUp()
+                (self.root / 'docs' / name).unlink()
+                self.assert_finding('delivery planning needs both local')
+
+    def test_unfilled_delivery_templates_do_not_count_as_a_plan(self):
+        for name in ('roadmap.md', 'implementation-plan.md'):
+            shutil.copyfile(TEMPLATES / 'docs' / name, self.root / 'docs' / name)
+        self.assert_finding('roadmap needs phases starting with P-1')
+        self.assert_finding('at least one current-phase work package')
+        self.assert_finding('nonempty Approach section')
+
+    def test_dangling_delivery_links_are_not_treated_as_a_legacy_workspace(self):
+        for name in ('roadmap.md', 'implementation-plan.md'):
+            path = self.root / 'docs' / name
+            path.unlink()
+            try:
+                path.symlink_to(self.root / ('missing-' + name))
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+        self.assert_finding('delivery planning needs both local')
+
+    def test_phase_requires_observable_exit_criteria(self):
+        self.replace('docs/roadmap.md', 'Done when: The smoke test and verification command pass.', 'Done when:')
+        self.assert_finding('P-1 needs a nonempty Done when: field')
+
+    def test_unknown_forward_and_cyclic_phase_dependencies_fail(self):
+        for dependency in ('P-9', 'P-2', 'P-1'):
+            with self.subTest(dependency=dependency):
+                self.setUp()
+                self.replace('docs/roadmap.md', 'Depends on: none', f'Depends on: {dependency}')
+                self.assert_finding('P-1 dependencies must name earlier phases')
+
+    def test_phase_and_backlog_references_must_agree(self):
+        self.replace('specs/backlog.md', 'Access — Phase: P-2', 'Access — Phase: P-1')
+        self.assert_finding('B-2 needs a backlog entry with Phase: P-2 and Kind: phase')
+
+    def test_work_package_requires_a_check_and_first_phase_backlog_entry(self):
+        self.replace('docs/implementation-plan.md', '| Run the smoke test |', '| |')
+        self.assert_finding('an outcome and a planned check')
+        self.setUp()
+        self.replace('specs/backlog.md', 'Request — Phase: P-1', 'Request — Phase: P-2')
+        self.assert_finding('B-3 needs a backlog entry with Phase: P-1 and Kind: work package')
+
+    def test_plan_can_advance_to_the_next_known_phase(self):
+        self.replace('docs/implementation-plan.md', 'Phase: P-1', 'Phase: P-2')
+        self.replace('specs/backlog.md', 'Request — Phase: P-1', 'Request — Phase: P-2')
+        self.assertEqual(self.run_check(), (0, {'findings': []}))
+        self.replace('docs/implementation-plan.md', 'Phase: P-2', 'Phase: P-9')
+        self.assert_finding('Current phase must name a roadmap phase')
+
+    def test_duplicate_phase_backlog_and_package_ids_fail(self):
+        cases = (
+            ('docs/roadmap.md', '## P-2 —', '## P-1 —', 'duplicate phase id P-1'),
+            ('docs/roadmap.md', 'Backlog: B-2', 'Backlog: B-1', 'unique Backlog: B-n reference'),
+            ('docs/implementation-plan.md', '| B-3 |', '| B-1 |', 'distinct from phase entries'),
+            ('specs/backlog.md', '**B-3**', '**B-1**', 'duplicate backlog id B-1'),
+        )
+        for name, old, new, finding in cases:
+            with self.subTest(finding=finding):
+                self.setUp()
+                self.replace(name, old, new)
+                self.assert_finding(finding)
 
     def append(self, name, text):
         path = self.root / name

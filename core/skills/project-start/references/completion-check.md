@@ -15,4 +15,5 @@ Show only the gaps and the points that need a decision; skip what does not apply
 - Are the commit rule and the small-change policy written?
 - Does every need of the build and tests have a check command?
 - Are recommendation, assumption and decided fact kept apart in every file?
-- Is the first work clear enough to name in the report, and do the phases after it follow their dependencies?
+- Is the first work clear enough to name in the report, and do all phases have a goal, scope, deliverable, dependencies, observable completion criteria, exclusions and a unique backlog entry?
+- Does the implementation plan explain the approach, first-phase work packages and their planned checks, risks, open questions and when to replan? Do backlog references agree, without claiming future work is already specified or proven?

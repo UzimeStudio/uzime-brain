@@ -36,5 +36,5 @@ Triage table is real with a Fixed in commit, noise (with a written reason), defe
 ## Handoff
 
 Commit the plan by name, show the table and the screenshots, and end with
-`Next: SHIP — the person ticks the proven criteria, moves any unprovable one out (never in a sensitive area), sets Status: Shipped and moves the spec to specs/done/ in the pull request`
+`Next: SHIP — the person ticks the proven criteria, moves any unprovable one out (never in a sensitive area), sets Status: Shipped and moves the spec to specs/done/ in the pull request; marks any linked backlog work package done with its shipped spec link`
 and stop.

@@ -203,6 +203,21 @@ class TemplateTests(unittest.TestCase):
         for field in ('Status: Awaiting approval', 'Approved by / on: —', '## Criterion ↔ proof map', '## Build evidence', '## Triage'):
             self.assertIn(field, plan)
 
+    def test_delivery_documents_have_distinct_authorities_and_keep_code_gates(self):
+        contract = read(FOLDER / 'references/delivery-planning.md')
+        for target in ('docs/roadmap.md', 'docs/implementation-plan.md', 'specs/backlog.md', 'specs/plans/NNNN-plan.md'):
+            self.assertIn(target, contract)
+        self.assertIn('ANALYZE and PLAN', contract)
+        self.assertIn('do not duplicate', contract)
+        roadmap = read(TEMPLATES / 'docs/roadmap.md')
+        for name in ('Goal:', 'Scope:', 'Deliverable:', 'Depends on:', 'Done when:', 'Out of scope:', 'Backlog:'):
+            self.assertIn(name, roadmap)
+        plan = read(TEMPLATES / 'docs/implementation-plan.md')
+        for heading in ('## Approach', '## Current phase', '## Work packages', '## Risks and open questions',
+                        '## Verification and replanning'):
+            self.assertIn(heading, plan)
+        self.assertIn('| Backlog | Outcome | Planned check |', plan)
+
     def test_domain_template_has_numbered_rules_and_sensitive_areas(self):
         domain = read(TEMPLATES / 'docs/domain.md')
         for phrase in ('BR-1', 'INV-1', 'SA-1', '- none'):
