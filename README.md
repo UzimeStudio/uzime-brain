@@ -122,6 +122,11 @@ In `vault/vault.toml`, `workspace.project_root` is the folder that holds your re
 
 **3. Import a project with your agent.** Open the Brain checkout in your agent and ask it to read `AGENTS.md`, then say which repository to add and whether you want a light import (one project card) or a full one (card plus module, flow and decision notes). The agent follows [Add Project](core/skills/add-project/SKILL.md): it reads the repository, shows you the exact note drafts, and writes only after you approve them. Setup offers this as its last step.
 
+Project Start also proposes all delivery phases and first-phase work packages after the interview.
+After approval it writes `docs/roadmap.md` (outcomes, dependencies and exit criteria),
+`docs/implementation-plan.md` (approach, planned checks and risks), and linked backlog entries.
+Significant decisions use `docs/decisions/`; detailed per-spec plans still follow spec approval.
+
 ## Everyday use
 
 You do not need to remember commands: ask in plain words, and the agent can pick the skill that fits.

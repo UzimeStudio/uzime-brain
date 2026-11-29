@@ -1,6 +1,6 @@
 ---
 name: project-start
-description: Start a software project through a step-by-step interview (language, product, domain rules, sensitive areas, stack, versions, architecture, conventions, testing, known traps, security, operations, git, working mode), then write its project documents and a report after approval. Use when starting a new project or adopting an existing repository into this way of working. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
+description: Start a software project through a step-by-step interview (language, product, domain rules, sensitive areas, stack, versions, architecture, conventions, testing, known traps, security, operations, git, working mode), then write its project documents, roadmap, implementation approach, first-phase work packages and a report after approval. Use when starting a new project or adopting an existing repository into this way of working. Do not use for a small feature, a bug fix, a single technology question, or implementing an already approved task.
 ---
 
 # Project Start
@@ -41,12 +41,12 @@ Each of these is its own decision message, asked in this order, only when it app
 1. **Gaps.** Run the [completion check](references/completion-check.md) and ask about each gap that needs a decision.
 2. **This machine.** For each need in the architecture answers, run its check command. Each missing need is a decision with options and a recommendation: fix the machine, run that part only in CI, or change the step.
 3. **Remote and CI.** Ask whether a remote repository and CI exist; without them, where the full green run will come from and how the `chore/project-start` branch gets merged.
-4. **Phases.** Propose the order of the work after the first work: phases in dependency order, each named in a few words with what it needs from earlier phases, the first one being the walking skeleton for an empty folder. The developer may change, merge or drop any. Each accepted phase becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`, written at the write gate; a phase becomes a spec of its own when its work starts.
+4. **Phases.** Follow the [delivery planning contract](references/delivery-planning.md): propose all phases in dependency order, including the first work, with an outcome and completion criteria for each. For an empty folder, start with a walking skeleton. Show the roadmap, implementation approach and first-phase work packages as one coherent draft; ask one decision to accept or revise it. The developer may change, merge or drop phases. Each accepted phase and first-phase work package becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`, written at the write gate. A work package becomes a spec when its work starts; roadmap approval never approves a spec or its detailed implementation plan.
 5. **Deferred items.** Anything the developer chose to decide later becomes a `B-n` entry for `specs/backlog.md` with `Source: project-start <date>`; list them, they are written at the write gate.
 
 ## Write gate
 
-1. List every file you will write from [the templates](templates/AGENTS.md) (`AGENTS.md`, `CLAUDE.md`, `docs/`, `specs/`, the decision records and the backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written after the report gate.
+1. List every file you will write from [the templates](templates/AGENTS.md) (`AGENTS.md`, `CLAUDE.md`, `docs/` including `docs/roadmap.md` and `docs/implementation-plan.md`, `specs/`, the decision records and the backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written after the report gate.
 2. Never overwrite an existing file. For a file that exists, show the difference you propose and let the developer decide per file.
 3. Work on a `chore/project-start` branch when the folder is a Git repository; create a repository only if the developer asks. After writing, commit the written files by name, not the whole tree.
 4. Replace every placeholder (`PROJECT_NAME`, `PROJECT_SUMMARY`, `MODE`, `CHAT_LANGUAGE`, `DOCS_LANGUAGE`, `VERIFY_COMMAND`, `COMMIT_RULE`, `TRIVIAL_POLICY`) and every comment that an answer covers. The interview's answers are written in the document language. The fixed text stays as written, in English: the "Rules that always hold" block of `AGENTS.md`, `docs/process.md`, headings, field names and Status values. `AGENTS.md` stays a short signpost of about forty lines that points to the documents and never copies them.
@@ -55,6 +55,7 @@ Each of these is its own decision message, asked in this order, only when it app
 ## After writing
 
 - Run Brain's workspace check, `python <Brain>/core/scripts/workspace.py <project>`, where `<Brain>` is the checkout this skill's folder links to. Fix every finding in a file this run wrote; a finding in a file that already existed goes into the report as a gap. If Brain is not available, check by hand that no placeholder is left.
+- Check the roadmap, implementation plan and backlog against the [delivery planning contract](references/delivery-planning.md), including dependencies, completion criteria and first-phase work packages. The workspace check validates structure and references; judge whether the outcomes and checks are useful yourself.
 - No answer-covered comment is left, and every link between the written files resolves.
 - Run the verification command only if its steps exist; for an empty folder say that it is planned, not passed.
 - Context check: answer one project question only the files can answer (for example "what type holds money?") from the written files alone. If you cannot, the files are not teaching; fix them before the report.

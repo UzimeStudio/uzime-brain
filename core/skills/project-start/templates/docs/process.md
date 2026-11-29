@@ -26,6 +26,15 @@ follow its stage by hand from this file.
 
 A role that changes inside one session says so first ("Switching to Reviewer").
 
+## Delivery planning
+
+[roadmap.md](roadmap.md) owns phases and exit criteria; [implementation-plan.md](implementation-plan.md)
+owns the approach and first-phase work packages; [the backlog](../specs/backlog.md) owns task status.
+These documents do not approve implementation. At ANALYZE link the work package to its spec and mark
+it active; at SHIP mark it done with the shipped spec link. Check phase exit criteria before closing
+a phase. Before starting the next phase, propose its work packages and update the plan and backlog
+after approval. Revisit affected phases when scope, dependencies or experimental results change.
+
 ## The feature loop
 
 Every stage checks its entry condition from files, never from chat, does its work, waits at its gate

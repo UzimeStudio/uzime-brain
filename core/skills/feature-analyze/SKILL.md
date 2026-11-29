@@ -29,4 +29,4 @@ Read `AGENTS.md`, `docs/process.md`, `docs/product.md` and `docs/domain.md`. If 
 
 Ask one decision: approve the spec. On approval set `Status: Approved` and commit the spec by name on
 the branch. End with `Next: PLAN — Developer (/feature-plan NNNN)` and stop. Never write a plan or
-code here.
+code here. If this work comes from a `B-n` work package in `specs/backlog.md`, link that entry to the approved spec and mark it `active` in the same commit. Do not mark an entire phase active or done as a substitute for tracking its packages.
