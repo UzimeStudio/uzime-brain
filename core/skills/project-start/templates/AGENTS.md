@@ -30,6 +30,7 @@ Language: chat=CHAT_LANGUAGE · docs=DOCS_LANGUAGE — headings, field names and
 | Testing and the verification command | [docs/testing.md](docs/testing.md) |
 | Security | [docs/security.md](docs/security.md) |
 | Branches, commits, small changes | [docs/git.md](docs/git.md) |
+| Roadmap and implementation approach | [docs/roadmap.md](docs/roadmap.md), [docs/implementation-plan.md](docs/implementation-plan.md) |
 | Decisions | [docs/decisions/](docs/decisions/README.md) |
 | Specs, plans, backlog | [specs/](specs/README.md) |
 

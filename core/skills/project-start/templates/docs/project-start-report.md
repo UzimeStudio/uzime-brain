@@ -35,12 +35,12 @@ them where the full green run comes from and how the chore/project-start branch 
 
 ## First work
 
-<!-- The first spec. For a new project: the walking skeleton, a thin slice through every layer that
+<!-- Link implementation-plan.md and name the first work package and backlog id; its spec comes later. For a new project: the walking skeleton, a thin slice through every layer that
 sets up the tools and makes the planned verification steps real. -->
 
 ## Phases
 
-<!-- The accepted phases after the first work, in dependency order: "1. <phase> — needs <earlier
+<!-- Link roadmap.md. All accepted phases including the first work, in dependency order: "1. <phase> — needs <earlier
 phase> — B-n". -->
 
 Next: NEXT_COMMAND

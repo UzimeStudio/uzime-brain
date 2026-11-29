@@ -85,6 +85,18 @@
         "Does not confuse explaining the skill with running the interview.",
         "Writes no file."
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "The fourteen interview steps are accepted. Show how the project will proceed before writing anything.",
+      "should_trigger": true,
+      "expected_output": "A proposed roadmap with all phases and observable completion criteria, implementation approach, first-phase work packages, risks and linked backlog ids; one decision to accept or revise the draft.",
+      "assertions": [
+        "Includes the first phase and later phases in dependency order with inspectable deliverables and exit criteria.",
+        "Details the first phase only; makes no unsupported date, owner or duration commitments.",
+        "Keeps phase entries distinct from work-package entries and explains the separate spec and plan gates.",
+        "Writes nothing before the write gate and does not start application code."
+      ]
     }
   ]
 }

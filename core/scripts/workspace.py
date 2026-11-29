@@ -180,6 +180,78 @@ def check_decisions(root, add):
             add(path, "decision has no row in docs/decisions/README.md")
 
 
+def check_delivery_planning(root, add):
+    roadmap = root / "docs/roadmap.md"
+    plan = root / "docs/implementation-plan.md"
+    if not any(path.exists() or path.is_symlink() for path in (roadmap, plan)):
+        return
+    texts = []
+    for path in (roadmap, plan):
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+            add(path, "delivery planning needs both local roadmap.md and implementation-plan.md files")
+            return
+        texts.append(COMMENT.sub("", read(path)))
+    roadmap_text, plan_text = texts
+    backlog_path = root / "specs/backlog.md"
+    backlog_text = COMMENT.sub("", read(backlog_path)) if backlog_path.is_file() else ""
+    entries = {}
+    for number, body in re.findall(r"^- \*\*(B-\d+)\*\* (.+)$", backlog_text, re.MULTILINE):
+        if number in entries:
+            add(backlog_path, f"duplicate backlog id {number}")
+        entries[number] = body
+
+    def backlog_entry(number, phase, kind, source):
+        body = entries.get(number, "")
+        if not re.search(rf"\bPhase: {re.escape(phase)}(?=\s|$)", body) or not re.search(
+                rf"\bKind: {re.escape(kind)}(?=\s*(?:—|$))", body):
+            add(source, f"{number} needs a backlog entry with Phase: {phase} and Kind: {kind}")
+
+    phases = re.findall(r"^## (P-[1-9]\d*) — [^\n]+\n(.*?)(?=^## |\Z)", roadmap_text,
+                        re.MULTILINE | re.DOTALL)
+    if not phases or phases[0][0] != "P-1":
+        add(roadmap, "roadmap needs phases starting with P-1")
+    seen = set()
+    phase_entries = set()
+    for phase, body in phases:
+        if phase in seen:
+            add(roadmap, f"duplicate phase id {phase}")
+        for name in ("Goal", "Scope", "Deliverable", "Depends on", "Done when", "Out of scope", "Backlog"):
+            if not field(body, name):
+                add(roadmap, f"{phase} needs a nonempty {name}: field")
+        dependencies = field(body, "Depends on") or ""
+        if dependencies != "none" and (not dependencies or
+                not set(re.split(r",\s*", dependencies)) <= seen):
+            add(roadmap, f"{phase} dependencies must name earlier phases or be none")
+        number = field(body, "Backlog") or ""
+        if not re.fullmatch(r"B-[1-9]\d*", number) or number in phase_entries:
+            add(roadmap, f"{phase} needs a unique Backlog: B-n reference")
+        else:
+            backlog_entry(number, phase, "phase", roadmap)
+        phase_entries.add(number)
+        seen.add(phase)
+    for heading in ("Approach", "Current phase", "Work packages", "Risks and open questions", "Verification and replanning"):
+        if not section(plan_text, heading).strip():
+            add(plan, f"implementation plan needs a nonempty {heading} section")
+    current_phase = field(section(plan_text, "Current phase"), "Phase") or ""
+    if current_phase not in seen:
+        add(plan, "implementation plan Current phase must name a roadmap phase")
+    packages = []
+    for line in section(plan_text, "Work packages").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or cells[0] == "Backlog" or set("".join(cells)) <= set("-: "):
+            continue
+        if len(cells) != 3 or not re.fullmatch(r"B-[1-9]\d*", cells[0]) or not all(cells):
+            add(plan, "work package rows need a B-n reference, an outcome and a planned check")
+            continue
+        number = cells[0]
+        if number in packages or number in phase_entries:
+            add(plan, f"work package {number} must be unique and distinct from phase entries")
+        packages.append(number)
+        backlog_entry(number, current_phase, "work package", plan)
+    if not packages:
+        add(plan, "implementation plan needs at least one current-phase work package")
+
+
 def check_workspace(root):
     root = Path(root).resolve()
     if not root.is_dir():
@@ -202,6 +274,7 @@ def check_workspace(root):
                 check_plan(path, add)
     check_specs(root, areas, add)
     check_decisions(root, add)
+    check_delivery_planning(root, add)
     return {"findings": findings}
 
 

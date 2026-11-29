@@ -8,7 +8,8 @@ with its comment, not padded.
 
 Each fact is written once and linked from elsewhere: terms and rules in `docs/domain.md`, stack and
 boundaries in `docs/architecture.md`, how to build and prove in `docs/testing.md`, the process in
-`docs/process.md`. `AGENTS.md` points to them and stays short; it never copies them.
+`docs/process.md`, phases in `docs/roadmap.md`, the approach in `docs/implementation-plan.md`, task
+status in `specs/backlog.md`. `AGENTS.md` points to them and stays short; it never copies them.
 
 ## Technical decision
 
