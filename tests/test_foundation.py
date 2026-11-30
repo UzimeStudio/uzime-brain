@@ -5,6 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ignore_rules import ignored
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('config', ROOT / 'core/scripts/config.py')
 CONFIG = importlib.util.module_from_spec(SPEC)
@@ -69,12 +72,10 @@ class FoundationTests(unittest.TestCase):
     def test_user_data_ignored_but_product_scaffolds_tracked(self):
         for path in ('vault/vault.toml', 'vault/Me.local.md', 'vault/projects/demo/notes.md', 'vault/.local/private.txt'):
             with self.subTest(path=path):
-                result = subprocess.run(['git', 'check-ignore', '--no-index', '--quiet', path], cwd=ROOT)
-                self.assertEqual(result.returncode, 0)
+                self.assertTrue(ignored(path))
         for path in ('vault/README.md', 'examples/vault.toml', 'core/templates/vault.toml'):
             with self.subTest(path=path):
-                result = subprocess.run(['git', 'check-ignore', '--no-index', '--quiet', path], cwd=ROOT)
-                self.assertEqual(result.returncode, 1)
+                self.assertFalse(ignored(path))
         tracked = subprocess.check_output(['git', 'ls-files', 'vault'], cwd=ROOT, text=True).splitlines()
         self.assertTrue(set(tracked).issubset({'vault/README.md'}))
 
