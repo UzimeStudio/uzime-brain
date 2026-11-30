@@ -1,6 +1,6 @@
 # Measurement fixture
 
-A fictional project, **Shelf**, and the deterministic half (Part A) of the measurement design in [roadmap `docs/measurement/task-set.md`](https://github.com/UzimeStudio/roadmap/blob/main/docs/measurement/task-set.md). Nothing here calls a model, a network service or a paid API. The model half (Part B) needs a separate written approval and is not part of this directory.
+A fictional project, **Shelf**, and the deterministic half (Part A) of Brain's measurement design. Nothing here calls a model, a network service or a paid API. The model half (Part B) needs a separate written approval and is not part of this directory.
 
 ## What is here
 

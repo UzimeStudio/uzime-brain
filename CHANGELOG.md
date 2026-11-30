@@ -1,8 +1,12 @@
 # Changelog
 
-All notable changes to Brain are recorded here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); versioning is described in [core/releasing.md](core/releasing.md). There is no tagged release yet.
+All notable changes to Brain are recorded here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); versioning is described in [core/releasing.md](core/releasing.md).
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-11-30
+
+The first release.
 
 ### Added
 
