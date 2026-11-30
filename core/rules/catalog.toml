@@ -1,6 +1,6 @@
 schema_version = 1
 
-# Defaults follow decision 0015 in UzimeStudio/roadmap. A rule is installed only
+# A rule is installed only
 # when the user chooses it; "default" is what Setup pre-selects, nothing more.
 
 [[rule]]

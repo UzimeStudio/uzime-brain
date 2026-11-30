@@ -1,6 +1,6 @@
 # Safe installation
 
-P3-4 is the engine that writes Brain-provided content into a user's own files, such as a global agent instruction file or a skill discovery folder, without surprising them. It decides nothing about *what* to install: which rules and skills are offered is Setup's job (P3-1 to P3-3, [decision 0015](https://github.com/UzimeStudio/roadmap/blob/main/docs/decisions/0015-shared-code-rules.md)). This tool only makes any such write previewed, opt-in, backed up and reversible ([0009](https://github.com/UzimeStudio/roadmap/blob/main/docs/decisions/0009-first-release.md)).
+P3-4 is the engine that writes Brain-provided content into a user's own files, such as a global agent instruction file or a skill discovery folder, without surprising them. It decides nothing about *what* to install: which rules and skills are offered is Setup's job. This tool only makes any such write previewed, opt-in, backed up and reversible.
 
 ```bash
 python core/scripts/install.py plan SPEC.toml
@@ -69,7 +69,7 @@ target = "~/.claude/settings.json"
 
 ## Claude Code attribution (P3-5)
 
-Claude Code adds a co-author trailer to commits and an attribution line to pull request text by default. The `attribution` setting changes or hides them: an empty string hides the trailer (`attribution.commit`) or the line (`attribution.pr`) ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). The item above hides both. It is **off by default**: Brain changes this only when you ask, and the choice is yours or your project's, not a quality rule ([decision 0015](https://github.com/UzimeStudio/roadmap/blob/main/docs/decisions/0015-shared-code-rules.md)). Some communities expect AI use to be disclosed, so check the policy of anything you contribute to. Brain never adds a `Signed-off-by` line for you. Codex has no documented equivalent in its official configuration reference, so nothing is offered for it.
+Claude Code adds a co-author trailer to commits and an attribution line to pull request text by default. The `attribution` setting changes or hides them: an empty string hides the trailer (`attribution.commit`) or the line (`attribution.pr`) ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). The item above hides both. It is **off by default**: Brain changes this only when you ask, and the choice is yours or your project's, not a quality rule. Some communities expect AI use to be disclosed, so check the policy of anything you contribute to. Brain never adds a `Signed-off-by` line for you. Codex has no documented equivalent in its official configuration reference, so nothing is offered for it.
 
 ## What it does not do
 

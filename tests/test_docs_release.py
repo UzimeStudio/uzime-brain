@@ -21,6 +21,21 @@ class ReleaseDocsTests(unittest.TestCase):
         for heading in headings[1:]:
             self.assertRegex(heading, r' - \d{4}-\d{2}-\d{2}$')
 
+    def test_no_file_links_to_the_private_roadmap(self):
+        tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+        for name in tracked:
+            path = ROOT / name
+            if path.suffix in {'.md', '.toml', '.py', '.json', '.yml', '.yaml'} and path.is_file() and path.name != 'test_docs_release.py':
+                self.assertNotIn('github.com/UzimeStudio/roadmap', path.read_text(encoding='utf-8'), name)
+                self.assertNotIn('in UzimeStudio/roadmap', path.read_text(encoding='utf-8'), name)
+
+    def test_notice_keeps_the_adapted_licence(self):
+        notice = (ROOT / 'NOTICE').read_text(encoding='utf-8')
+        for phrase in ('Copyright (c) 2026 Engin Demiroğ', 'Permission is hereby granted', 'core/skills/project-start',
+                       'github.com/engindemirog/ai-native-engineering-workspace'):
+            self.assertIn(phrase, notice)
+        self.assertIn('href="NOTICE"', (ROOT / 'README.md').read_text(encoding='utf-8'))
+
     def test_every_documented_tool_exists_and_is_in_the_readme_table(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
         scripts = sorted(path.name for path in (ROOT / 'core/scripts').glob('*.py'))

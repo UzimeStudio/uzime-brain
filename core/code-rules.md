@@ -1,6 +1,6 @@
 # Shared code rules
 
-Brain can offer a few short working rules for your coding agent. Which rules exist and which are pre-selected follows [decision 0015](https://github.com/UzimeStudio/roadmap/blob/main/docs/decisions/0015-shared-code-rules.md), which rests on a [review of the evidence](https://github.com/UzimeStudio/roadmap/blob/main/docs/research/code-rules.md). Nothing is installed unless you choose it.
+Brain can offer a few short working rules for your coding agent. Nothing is installed unless you choose it.
 
 ```bash
 python core/scripts/rules.py list

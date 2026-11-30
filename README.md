@@ -26,7 +26,14 @@
 https://github.com/user-attachments/assets/00c865ca-ee58-4d77-890c-fa9778735cc3
 
 > [!NOTE]
-> Brain is work in progress and has no tagged release yet. Its benefits are hypotheses until they are measured on a fixed task set (roadmap phase P5); nothing here claims saved tokens or better answers. Product planning lives in [UzimeStudio/roadmap](https://github.com/UzimeStudio/roadmap).
+> Brain 0.1.0 is its first release and early software. Its benefits are hypotheses until they are measured on a fixed task set; nothing here claims saved tokens or better answers.
+
+## How to use
+
+1. **Install:** clone Brain, open its folder in Claude Code or Codex and say *set up Brain*. Setup asks a few questions, previews every write and links the skills ([details](#start-in-three-steps)).
+2. **Remember a project:** ask *add my-repo to Brain*. Later questions about it are answered from notes whose sources are checked first.
+3. **Start a new project:** open an empty folder and run `/project-start` (`$project-start` in Codex).
+4. **Build in it:** run `/new-feature "<what you want>"`; it stops for your approval at each gate.
 
 ## Why Brain
 
@@ -189,7 +196,7 @@ Brain never changes Obsidian's settings itself.
 | ✅ **Built and tested** | Project memory loop, source checks, pending-review list, safe install with rollback, Setup, Project Start, the gated process and the workspace check. Every check is deterministic, and CI is set up for Linux, macOS (Intel) and Windows |
 | ✅ **Tried by its authors** | Setup run with a real agent; the [update guide](core/updating.md) followed end to end on a real installation |
 | ⏳ **Not yet shown** | That someone new can install it without help; any measured benefit; that agents follow every skill as written |
-| ⏳ **Not released** | No tag yet; see [releasing](core/releasing.md) |
+| 🏷️ **Released** | 0.1.0, the first release; see the [changelog](CHANGELOG.md) and [releasing](core/releasing.md) |
 
 Brain never puts itself into your agent's global files or skill folders on its own. Setup does it only for the items you choose, through the [safe-install engine](core/install.md) with a preview, backups and rollback, and `rules.py` can write a spec for the optional [code rules](core/code-rules.md).
 
@@ -237,5 +244,6 @@ All tools are explicit about the paths they read, run without a network or model
   <a href="core/working-principles.md">Working principles</a> ·
   <a href="core/releasing.md">Releasing</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="LICENSE">MIT license</a> ·
+  <a href="NOTICE">Notices</a>
 </p>
