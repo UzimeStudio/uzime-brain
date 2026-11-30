@@ -10,6 +10,7 @@ The first release.
 
 ### Added
 
+- `NOTICE` with the MIT notice of ANEW, from which Project Start's interview order and the gated process are adapted, and a four-line How to use section in the README ([#56](https://github.com/UzimeStudio/uzime-brain/pull/56)).
 - A laid-out vault: `setup.py scaffold` adds the Vault Map, an append-only Log, the Projects list, `inbox/`, `areas/` and note templates, and optionally a fictional example project, never replacing a file; `index.py` writes the Projects list; Setup explains an empty vault and recommends adding one project; Add Project and Update Project Note log their writes and refresh the list ([#51](https://github.com/UzimeStudio/uzime-brain/pull/51)).
 - `migrate.py`: converts one project's notes from an existing Obsidian vault into Brain's format, previewed first, never changing the old vault; Add Project offers it ([#52](https://github.com/UzimeStudio/uzime-brain/pull/52)).
 - `tests/run_parallel.py` runs the test modules side by side: on Windows the 362 tests take about 44 seconds instead of 156. Each test already uses its own temporary folder, and the CI command is unchanged ([#49](https://github.com/UzimeStudio/uzime-brain/pull/49)).
@@ -45,6 +46,7 @@ The first release.
 
 ### Changed
 
+- Links to the private planning repository are removed so the public documentation has no dead links; a test keeps them out ([#56](https://github.com/UzimeStudio/uzime-brain/pull/56)).
 - Installation, note refresh and generated reports use exclusive temporary files; invalid install ledgers fail before writing targets, ledger-save failures roll targets back, and partial rollback records completed items so it can resume.
 
 - Project Start asks fourteen steps instead of thirteen and covers what a first plan needs beyond the code: the product's languages and locales (step 2, `docs/product.md` Languages), the interface's screen states, screen sizes, accessibility target and when the visual identity is decided (step 8, `docs/conventions.md` User interface), and a new Operations step for environments, deploy and migration with their way back, monitoring, backup and restore, retention, load targets and outside services' limits and cost (step 12, `docs/architecture.md` Operations). Before the write gate it proposes the phases after the first work in dependency order and writes the accepted ones to `specs/backlog.md`; the report lists them. No file is added, so workspaces set up earlier still pass `workspace.py` ([#53](https://github.com/UzimeStudio/uzime-brain/pull/53)).
