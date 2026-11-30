@@ -1,7 +1,10 @@
 import shutil
-import subprocess
+import sys
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ignore_rules import ignored
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,13 +24,11 @@ class ObsidianGuidanceTests(unittest.TestCase):
         self.assertIn('Obsidian is not required', readme)
 
     def test_obsidian_state_inside_the_vault_is_ignored_by_git(self):
-        if shutil.which('git') is None or not (ROOT / '.git').exists():
-            self.skipTest('needs a Git checkout')
+        if shutil.which('git') is None:
+            self.skipTest('needs Git')
         for name in ('vault/.obsidian/app.json', 'vault/Pending review.md', 'vault/projects/demo/demo.md'):
-            result = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', name], capture_output=True)
-            self.assertEqual(result.returncode, 0, f'{name} must be ignored')
-        tracked = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', 'vault/README.md'], capture_output=True)
-        self.assertEqual(tracked.returncode, 1, 'vault/README.md must stay tracked')
+            self.assertTrue(ignored(name), f'{name} must be ignored')
+        self.assertFalse(ignored('vault/README.md'), 'vault/README.md must stay tracked')
 
 
 if __name__ == '__main__':

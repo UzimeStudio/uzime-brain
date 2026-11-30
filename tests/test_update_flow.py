@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ignore_rules import ignored
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'core/scripts/install.py'
 
@@ -120,13 +123,10 @@ source = {json.dumps(str(self.rules))}
 
 class VaultIsIgnoredTests(unittest.TestCase):
     def test_user_data_paths_are_ignored_by_git_but_the_readme_is_not(self):
-        if not (ROOT / '.git').exists():
-            self.skipTest('not a Git checkout')
         for path in ('vault/vault.toml', 'vault/Me.local.md', 'vault/projects/demo/demo.md', 'vault/.local/install/ledger.json'):
             with self.subTest(path=path):
-                result = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', path])
-                self.assertEqual(result.returncode, 0, path)
-        self.assertNotEqual(subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', 'vault/README.md']).returncode, 0)
+                self.assertTrue(ignored(path), path)
+        self.assertFalse(ignored('vault/README.md'))
 
 
 if __name__ == '__main__':
