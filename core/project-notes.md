@@ -11,11 +11,11 @@ vault/projects/<repo-id>/
     <Project> - <Idea>.md
 ```
 
-The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. The [Add Project skill](skills/add-project/SKILL.md) uses these contracts for draft-first imports. Full schema validation remains later work.
+The product ships blank [templates](templates/project-notes/project-card.md) and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the ignored user vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids; the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. The [Add Project skill](skills/add-project/SKILL.md) uses these contracts for draft-first imports, while [pending-review reports](pending-review.md) and [controlled note updates](note-updates.md) build on them. Full note-body schema validation is not enforced by a single tool.
 
 ## Common properties
 
-Use YAML frontmatter with `title`, `type` and `repo`. Types are `project`, `compiled` and `written`; `repo` is the stable configuration id. `created` and `updated`, when present, describe the note itself, not source verification. Keep file names distinct across projects by including the project name in topic titles. Links and references must identify the source rather than silently copying it.
+Use YAML frontmatter with `title`, `type` and `repo`. Project-note types are `project`, `compiled` and `written`; `repo` is the stable configuration id. Outside `vault/projects/`, Brain's generated and scaffolded vault files also use `pending-review`, `project-index`, `vault-map`, `log` and `example`. Optional `created` and `updated` dates, when present, record when the note file itself was authored or edited (tools such as `refresh.py` never modify them, and they do not represent source verification). Keep file names distinct across projects by including the project name in topic titles. Links and references must identify the source rather than silently copying it.
 
 ## Project card
 
@@ -30,7 +30,7 @@ A project has one place where its tasks live. The card links to it and never cop
 | Value | Meaning |
 |---|---|
 | `null` | Not selected yet. Ask at import; do not guess |
-| `none` | Decided: the project has no authoritative task list |
+| `"none"` | Decided: the project has no authoritative task list (literal string, distinct from YAML `null`) |
 | `"issues:<https URL>"` | The repository's issue tracker |
 | `"repo-file:<path>"` | A literal file in the mapped repository, relative to its root, for example a roadmap or task file the project already keeps |
 | `"vault-note:notes/<name>.md"` | A developer-written note in the project's `notes/` folder, for projects with no tracker or task file |
@@ -53,7 +53,7 @@ The commit/date form one baseline: both are null initially and both are populate
 
 A body states the flow or behavior, the evidence, and any code/document discrepancies or unresolved questions. Update source-backed content only within granted write authority. Do not advance a verification date just because a file was reformatted, a template was copied or a translation was produced.
 
-These properties are inputs to the source checker, not a freshness result by themselves. A missing baseline means verification is unavailable. A source change is a review signal, not proof of semantic error. Relevant working-tree changes and untracked dependencies remain considerations for P2-3/P2-6.
+These properties are inputs to the source checker, not a freshness result by themselves. A missing baseline means verification is unavailable. A source change is a review signal, not proof of semantic error. Committed history, working-tree changes and non-ignored untracked files within declared scope are checked by the [source checker](source-checks.md) and handled through the [Use Project Note skill](skills/use-project-note/SKILL.md).
 
 ## Written notes
 
@@ -63,4 +63,4 @@ Written notes preserve the developer's ideas, choices, questions and observation
 
 Shared agent-facing templates and generated compiled knowledge use English. User-authored originals keep their language. A requested translation preserves meaning without a maintained paired file or a second task authority.
 
-Add Project supplies an agent-guided import procedure, not an automatic importer. Full note-schema validation, review reports and controlled updates remain later roadmap tasks. Acceptance of this schema does not mark example notes or future imports as verified.
+Add Project supplies an agent-guided import procedure, not an automatic importer. [Pending-review reports](pending-review.md) and [controlled note updates](note-updates.md) handle change detection and baseline refreshes; full note-body schema validation remains outside current tooling. Acceptance of this schema does not mark example notes or future imports as verified.

@@ -7,7 +7,7 @@
   <img alt="Python 3.12 or newer" src="https://img.shields.io/badge/python-3.12%2B-3776ab">
   <img alt="Works with Claude Code and Codex" src="https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex-ff5a36">
   <img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-555">
-  <img alt="Status: pre-release" src="https://img.shields.io/badge/status-pre--release-f6c448">
+  <img alt="Release: 0.1.0" src="https://img.shields.io/badge/release-0.1.0-f6c448">
 </p>
 
 <p align="center">
@@ -101,7 +101,7 @@ python -m pip install -r requirements.txt
 python core/scripts/demo.py /absolute/path/to/a-new-folder
 ```
 
-`demo.py` builds a fictional sandbox project in a **new** folder and runs every check on it, so you can see what the tools report before touching a real project.
+`demo.py` builds a fictional sandbox project in a **new** folder and runs the configuration, repo-map/link, vault-link and source checks on it, so you can see what the tools report before touching a real project.
 
 <details>
 <summary>Why a virtual environment?</summary>
@@ -129,11 +129,6 @@ In `vault/vault.toml`, `workspace.project_root` is the folder that holds your re
 
 **3. Import a project with your agent.** Open the Brain checkout in your agent and ask it to read `AGENTS.md`, then say which repository to add and whether you want a light import (one project card) or a full one (card plus module, flow and decision notes). The agent follows [Add Project](core/skills/add-project/SKILL.md): it reads the repository, shows you the exact note drafts, and writes only after you approve them. Setup offers this as its last step.
 
-Project Start also proposes all delivery phases and first-phase work packages after the interview.
-After approval it writes `docs/roadmap.md` (outcomes, dependencies and exit criteria),
-`docs/implementation-plan.md` (approach, planned checks and risks), and linked backlog entries.
-Significant decisions use `docs/decisions/`; detailed per-spec plans still follow spec approval.
-
 ## Everyday use
 
 You do not need to remember commands: ask in plain words, and the agent can pick the skill that fits.
@@ -144,13 +139,15 @@ You do not need to remember commands: ask in plain words, and the agent can pick
 | See which notes may be out of date | Generate the pending-review list | [Pending-review report](core/pending-review.md) |
 | Bring a changed note back in line | Update it from an approved draft | [Update Project Note](core/skills/update-project-note/SKILL.md), [controlled updates](core/note-updates.md) |
 | Read a note or document in another language | Ask for a translation; nothing is saved unless you ask for a file | [Translate](core/skills/translate/SKILL.md) |
-| Start a new project | Run the project interview: language, product, rules, stack, architecture, testing, security, working mode; then the documents and a report (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
+| Start a new project | Run the project interview: language, product, rules, stack, architecture, interface, testing, security, operations, working mode; then phased delivery planning, the documents and a report (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
 
 A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
 
 ### Building in a started project
 
-A project set up by Project Start carries its own process in `docs/process.md`. These commands run it. You can type them, and your agent can also start the one that fits a request, as with Brain's other skills; each stage still stops at its gate:
+A project set up by Project Start carries its own process in `docs/process.md`, along with `docs/roadmap.md` (delivery phases, dependencies and exit criteria), `docs/implementation-plan.md` (approach, first-phase work packages, planned checks and risks) and linked entries in `specs/backlog.md`. Significant decisions use `docs/decisions/`; detailed per-spec plans still follow spec approval.
+
+These commands run the process. You can type them, and your agent can also start the one that fits a request, as with Brain's other skills; each stage still stops at its gate:
 
 ```mermaid
 flowchart LR
@@ -202,13 +199,13 @@ Brain never puts itself into your agent's global files or skill folders on its o
 
 ## Staying up to date
 
-See the [update guide](core/updating.md). In short: your notes, configuration and installed copies live outside the product files, so updating Brain does not touch them; a release that adds skills tells you how to link them.
+See the [update guide](core/updating.md). In short: your notes, configuration and installed copies live outside the product files, so updating Brain does not touch them; a release that adds skills or agents tells you how to link them.
 
 ## Layout
 
 | Path | Owner | Purpose |
 |---|---|---|
-| `core/` | Product | Rules, templates, tools and skills |
+| `core/` | Product | Contracts, rules, templates, agents, tools and skills |
 | `examples/` | Product | Fictional, reproducible sample data |
 | `measurement/` | Product | Fictional fixture and deterministic checks for the [measurement design](measurement/README.md) |
 | `assets/` | Product | Images used by this README |

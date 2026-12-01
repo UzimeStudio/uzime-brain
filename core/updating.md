@@ -25,7 +25,7 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests
 ```
 
-`git pull` alone is not the whole update: reinstall the pinned requirements, because a release can change them, and run the tests to confirm that this checkout works on your machine. Read [CHANGELOG.md](../CHANGELOG.md) for what changed before you pull.
+`git pull` alone is not the whole update: reinstall the pinned requirements, because a release can change them, and run the tests to confirm that this checkout works on your machine (`python tests/run_parallel.py` runs the same suite in parallel and finishes faster on Windows). Read [CHANGELOG.md](../CHANGELOG.md) for what changed before you pull.
 
 If `git status` shows changes under `core/`, `examples/` or `tests/`, you edited product files. Move the change you want to keep into `vault/`, then restore the product file with `git restore <path>`; or set the edit aside with `git stash` and decide later. Do not force the pull.
 
@@ -33,7 +33,7 @@ Nothing under `vault/` is touched by Git operations here, because it is ignored.
 
 ## 2. Refresh installed copies
 
-You only have installed copies if you ran the [install tool](install.md) (or Setup, once it exists) for a spec. Updating the checkout does not change them. To bring them up to date:
+You only have installed copies if you ran [Setup](setup.md) or the [install tool](install.md) for a spec. Updating the checkout does not change them. To bring them up to date:
 
 ```bash
 python core/scripts/install.py plan /path/to/your-install.toml
@@ -47,14 +47,21 @@ python core/scripts/install.py apply /path/to/your-install.toml --state /path/to
 
 The hash ties the apply to the preview; if a file changed in between, the apply refuses and you preview again. Every file it modifies is first copied under the state folder.
 
-A release can also add skills. A skill-link spec lists only the skills that existed when it was written, so after an update its preview shows every link as `unchanged` and says nothing about new ones; the [changelog](../CHANGELOG.md) does. Write a fresh spec for the same folders under a new name and preview it. Existing links show as `unchanged`, new skills as `create_link`; apply it the same way.
+A release can also add skills or agents. A skill-link or agent-link spec lists only the items that existed when it was written, so after an update its preview shows every existing link as `unchanged` and says nothing about new ones; the [changelog](../CHANGELOG.md) does. Write a fresh spec for the same folders under a new name and preview it. Existing links show as `unchanged`, new skills as `create_link`; apply it the same way.
 
 ```bash
 python core/scripts/setup.py skills --folder claude=~/.claude/skills --folder codex=~/.agents/skills --output /path/to/new-skills.toml
 python core/scripts/install.py plan /path/to/new-skills.toml
 ```
 
-Name only the folders you linked before (Setup's spec shows them as `target` lines). The tool never overwrites an existing spec.
+For Claude Code agent links (under `core/agents/`), refresh with `setup.py agents` — existing links show as `unchanged` and new agents as `create_link`:
+
+```bash
+python core/scripts/setup.py agents --folder claude=~/.claude/agents --output /path/to/new-agents.toml
+python core/scripts/install.py plan /path/to/new-agents.toml
+```
+
+Name only the folders you linked before (Setup's specs show them as `target` lines). The tool never overwrites an existing spec.
 
 ## 3. Roll back
 

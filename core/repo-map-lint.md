@@ -1,6 +1,6 @@
 # Repository-map lint
 
-P2-2 resolves a note's `repo` id through the explicit [configuration](configuration.md), never by its title, folder name, current directory or a fixed home path.
+Repository-map lint resolves a note's `repo` id through the explicit [configuration](configuration.md), never by its title, folder name, current directory or a fixed home path.
 
 ```bash
 python -m pip install -r requirements.txt
@@ -15,6 +15,6 @@ Output is local JSON with resolved note/repo/path records and findings with reas
 
 For project cards (`type: project`) it also checks the [task authority](project-notes.md#task-authority): `task_source` form and target, and that the card holds no task checklist. These findings are reported next to a still-resolved mapping. Other note types are not checked for it.
 
-A resolved mapping is **not a freshness result**. This slice does not validate the full note schema, commits, source paths or claims. [Link checks](link-checks.md) now add broken local navigation findings to this lint; the standalone checker can inspect a broader root. The separate [source checker](source-checks.md) implements P2-3 states and baseline comparison; pending-review reports remain later work. The fictional example repository is intentionally not initialized as a separate Git repository, so linting its notes reports an invalid root until used with a real mapped repository; it is not a verified sample. The [runnable example](../examples/README.md) creates a separate sandbox Git repository and validates that generated copy.
+A resolved mapping is **not a freshness result**. This tool does not validate the full note schema, commits, source paths or claims. [Link checks](link-checks.md) add broken local navigation findings to this lint; the standalone checker can inspect a broader root. The separate [source checker](source-checks.md) compares declared scope and baselines, and the [pending-review report](pending-review.md) lists notes that need inspection. The fictional example repository is intentionally not initialized as a separate Git repository, so linting its notes reports an invalid root until used with a real mapped repository; it is not a verified sample. The [runnable example](../examples/README.md) creates a separate sandbox Git repository and validates that generated copy.
 
 PyYAML parses YAML using its safe loader; no object construction or agent/model calls are performed. Tests create isolated temporary Git repositories, including an external path and a linked worktree, rather than reading a user's real projects.

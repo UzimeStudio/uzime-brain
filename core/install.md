@@ -1,6 +1,6 @@
 # Safe installation
 
-P3-4 is the engine that writes Brain-provided content into a user's own files, such as a global agent instruction file or a skill discovery folder, without surprising them. It decides nothing about *what* to install: which rules and skills are offered is Setup's job. This tool only makes any such write previewed, opt-in, backed up and reversible.
+The safe-install engine writes Brain-provided content into a user's own files, such as a global agent instruction file or a skill discovery folder, without surprising them. It decides nothing about *what* to install: which [code rules](code-rules.md), skills and agents are offered is [Setup](setup.md)'s job. This tool only makes any such write previewed, opt-in, backed up and reversible.
 
 ```bash
 python core/scripts/install.py plan SPEC.toml
@@ -38,7 +38,7 @@ target = "~/.claude/settings.json"
 "attribution.pr" = ""
 ```
 
-`target` is an absolute path or starts with `~`. Keep the state folder in the ignored vault, for example `vault/.local/install`: it holds copies of the user's files and must not be committed or published. The tool refuses a state folder inside the product's `core`, `examples` or `tests` folders.
+`target` is an absolute path or starts with `~`. For both `kind = "block"` and `kind = "link"`, `source` expands `~` and resolves relative paths from the spec file's directory (absolute paths are accepted for either kind); a `block` source must be an existing UTF-8 file of at most 64 KB without managed-block markers, a `link` source must exist as a file or folder, and a `json` item omits `source` in favor of `[item.set]`. Keep the state folder in the ignored vault, for example `vault/.local/install`: it holds copies of the user's files and must not be committed or published. The tool refuses a state folder inside the product's `core`, `examples` or `tests` folders.
 
 ## What happens
 
@@ -67,13 +67,13 @@ target = "~/.claude/settings.json"
 
 **JSON settings** (`kind = "json"`) change only the keys you name, in a file that must be strict JSON (comments, trailing commas, duplicate keys and non-object roots are refused, because they cannot be edited without guessing). The file is rewritten with its own indentation and key order; every other key is kept. A key you already set to a different value is replaced only if the spec says so, and the plan shows the old and new value first. Rollback restores each key's previous value, or removes the key and any object the install created, and leaves keys you changed since; a key whose installed value was changed is reported and left alone.
 
-## Claude Code attribution (P3-5)
+## Claude Code attribution
 
 Claude Code adds a co-author trailer to commits and an attribution line to pull request text by default. The `attribution` setting changes or hides them: an empty string hides the trailer (`attribution.commit`) or the line (`attribution.pr`) ([settings reference](https://code.claude.com/docs/en/settings-reference.md)). The item above hides both. It is **off by default**: Brain changes this only when you ask, and the choice is yours or your project's, not a quality rule. Some communities expect AI use to be disclosed, so check the policy of anything you contribute to. Brain never adds a `Signed-off-by` line for you. Codex has no documented equivalent in its official configuration reference, so nothing is offered for it.
 
 ## What it does not do
 
-- It does not choose what to install, install skills on its own, or ask the user anything. Those are Setup's separate, consented steps. Which optional code rules exist is a separate catalog.
+- It does not choose what to install, install skills on its own, or ask the user anything. Those are [Setup](setup.md)'s separate, consented steps. Which optional code rules exist is defined in [shared code rules](code-rules.md).
 - It never replaces an existing file, folder or link that it did not create, never writes through a symbolic link, and never creates missing parent folders (a missing `~/.claude` means the agent is not set up).
 - It does not prove an agent follows an installed rule, and the plan hash binds *what will be written*, not the user's intent.
 - Updating Brain does not change installed copies by itself. After an update, preview the spec again: a changed source shows as `replace_block`.

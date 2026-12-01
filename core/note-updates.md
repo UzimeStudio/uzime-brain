@@ -1,6 +1,6 @@
 # Controlled note updates
 
-P2-11 keeps a compiled note aligned with its sources without rewriting more than needed and without claiming verification that did not happen. Two parts:
+Controlled note updates keep a compiled note aligned with its sources without rewriting more than needed and without claiming verification that did not happen. Two parts:
 
 - the [update-project-note skill](skills/update-project-note/SKILL.md) is the agent procedure: check, inspect, show a draft, edit only affected sections after approval;
 - `refresh.py` is the one deterministic step that moves a note's verification baseline.
