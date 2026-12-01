@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 LINT = ROOT / 'core/scripts/lint.py'
 
@@ -95,7 +98,7 @@ path = "source"
         (self.project / 'Loose.md').write_text('---\ntitle: Loose\ntype: written\nrepo: demo\n---\n', encoding='utf-8')
         self.assert_finding('"vault-note:Loose.md"', "inside the project's notes/ folder")
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_symlinked_targets_do_not_count(self):
         outside = self.base / 'outside.md'
         outside.write_text('x', encoding='utf-8')

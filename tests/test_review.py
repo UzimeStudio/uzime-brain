@@ -7,6 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 REVIEW = ROOT / 'core/scripts/review.py'
 LINKS = ROOT / 'core/scripts/links.py'
@@ -194,7 +197,7 @@ path = "source"
         self.assertIn("a\\|b.txt", rows[0])
         self.assertEqual(len(re.split(r'(?<!\\)\|', rows[0])), 7)
 
-    @unittest.skipIf(sys.platform == 'win32', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_symlinked_output_is_refused(self):
         target = self.base / 'elsewhere.md'
         target.write_text('---\ntype: pending-review\n---\n', encoding='utf-8')

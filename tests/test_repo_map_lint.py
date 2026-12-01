@@ -6,6 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 LINT = ROOT / 'core/scripts/lint.py'
 
@@ -134,7 +137,7 @@ path = {json.dumps(repo)}
         self.assertEqual(result.returncode, 2)
         self.assertIn('Cannot lint repository mappings:', result.stderr)
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_linked_note_is_not_read(self):
         linked = self.projects / 'link.md'
         linked.symlink_to(self.note)

@@ -10,6 +10,8 @@ from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
 SPEC = importlib.util.spec_from_file_location('sources', ROOT / 'core/scripts/sources.py')
 SOURCES = importlib.util.module_from_spec(SPEC)
@@ -178,7 +180,7 @@ path = "source repository"
         (self.repo / 'empty').mkdir()
         self.assertEqual(self.check(source_paths=['empty'])['state'], 'cannot_verify')
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_symlink_scope_cannot_hide_external_changes(self):
         outside = self.base / 'external.txt'
         outside.write_text('external')

@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PICK = ROOT / 'core/scripts/pick.py'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
 from config import load_config  # noqa: E402
 
@@ -81,7 +83,7 @@ time_zone = "UTC"
         for hidden in ('dep', '.hidden', 'inside'):
             self.assertNotIn(hidden, folders)
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_symlinked_folders_are_not_followed(self):
         outside = self.make_repo(self.base / 'elsewhere/repo')
         (self.projects / 'link').symlink_to(outside)

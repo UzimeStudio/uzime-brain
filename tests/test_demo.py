@@ -8,6 +8,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'core/scripts/demo.py'
 
@@ -82,7 +85,7 @@ class RunnableDemoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config.read_text(encoding='utf-8'), '[commit]\n gpgsign = true\n[core]\n autocrlf = true\n')
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_dangling_symlink_destination_is_not_followed(self):
         elsewhere = self.base / 'absent'
         self.target.symlink_to(elsewhere, target_is_directory=True)

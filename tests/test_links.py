@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
 SPEC = importlib.util.spec_from_file_location('links', ROOT / 'core/scripts/links.py')
 LINKS = importlib.util.module_from_spec(SPEC)
@@ -73,7 +75,7 @@ class LinkChecks(unittest.TestCase):
             (folder / 'Ignored.md').write_text('[missing](missing.md)')
         self.assertEqual(self.check('No links'), [])
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_external_symlink_target_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             outside = Path(directory) / 'Outside.md'

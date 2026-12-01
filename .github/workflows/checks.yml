@@ -1,16 +1,13 @@
 name: Foundation checks
-# Pull requests run on Linux only. Windows and macOS run after Linux passes
-# on a push to main, on a version tag, weekly, and on demand: macOS minutes
-# cost ten times Linux minutes on a private repository.
+# Pull requests run on Linux only. Every PR, push to main, and version tag runs
+# Linux (including links.py and skill/doc checks). Windows and macOS run after
+# Linux passes on non-doc pushes to main, on every version tag, weekly, and on
+# demand (with Python 3.14 added on version tags, weekly, and manual dispatch).
 on:
   pull_request:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'measurement/**/*.md'
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
@@ -25,6 +22,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
+    outputs:
+      has_code_changes: ${{ steps.changes.outputs.has_code_changes }}
     strategy:
       fail-fast: false
       matrix:
@@ -37,9 +36,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Detect non-documentation push changes
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "push" ]] || [[ "$REF" == refs/tags/* ]]; then
+            echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "$BEFORE" "$SHA")"
+          if [[ -n "$CHANGED" ]] && grep -vqE '\.md$|^docs/' <<< "$CHANGED"; then
+            echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_code_changes=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: ${{ matrix.python }}
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
       - name: Install lint dependency
         run: python -m pip install -r requirements.txt
       - name: Check example configuration
@@ -49,15 +74,19 @@ jobs:
       - name: Run isolated fictional example
         run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
       - name: Run deterministic tests
-        run: python -m unittest discover -s tests -v
+        run: python -B tests/run_parallel.py -j 4
   platforms:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: linux
     if: >-
-      always() && github.event_name != 'pull_request' &&
-      (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+      !cancelled() && github.event_name != 'pull_request' &&
+      (needs.linux.result == 'skipped' ||
+       (needs.linux.result == 'success' &&
+        (startsWith(github.ref, 'refs/tags/') ||
+         github.event_name == 'workflow_dispatch' ||
+         needs.linux.outputs.has_code_changes == 'true')))
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +102,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: ${{ matrix.python }}
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
       - name: Install lint dependency
         run: python -m pip install -r requirements.txt
       - name: Check example configuration
@@ -82,4 +113,42 @@ jobs:
       - name: Run isolated fictional example
         run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
       - name: Run deterministic tests
-        run: python -m unittest discover -s tests -v
+        run: python -B tests/run_parallel.py -j 4
+  platforms-py314:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: linux
+    if: >-
+      !cancelled() &&
+      (startsWith(github.ref, 'refs/tags/') ||
+       github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch') &&
+      (needs.linux.result == 'success' || needs.linux.result == 'skipped')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python: '3.14'
+          - os: macos-15-intel
+            python: '3.14'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+      - name: Install lint dependency
+        run: python -m pip install -r requirements.txt
+      - name: Check example configuration
+        run: python core/scripts/config.py examples/vault.toml
+      - name: Check product Markdown links
+        run: python core/scripts/links.py .
+      - name: Run isolated fictional example
+        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
+      - name: Run deterministic tests
+        run: python -B tests/run_parallel.py -j 4

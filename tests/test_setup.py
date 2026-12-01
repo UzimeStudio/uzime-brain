@@ -10,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / 'core/scripts/setup.py'
 INSTALL = ROOT / 'core/scripts/install.py'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
 from config import load_config  # noqa: E402
 
@@ -149,7 +151,7 @@ class SpecTests(SetupBase):
         self.assertEqual([c['path'] for c in step['changes']], ['attribution.commit', 'attribution.pr'])
         self.assertTrue(all(c['to'] == '' for c in step['changes']))
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_skills_spec_links_every_skill_then_rolls_back(self):
         folders = ['--folder', f'claude={self.home / ".claude/skills"}', '--folder', f'codex={self.home / ".agents/skills"}']
         self.assertEqual(self.run_setup('skills', *folders, '--output', self.spec).returncode, 0)
@@ -165,7 +167,7 @@ class SpecTests(SetupBase):
         self.assertEqual(self.run_install('rollback', '--state', state).returncode, 0)
         self.assertEqual(list((self.home / '.claude/skills').iterdir()), [])
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_agents_spec_links_the_reviewer_file_then_rolls_back(self):
         agents = self.home / '.claude/agents'
         agents.mkdir(parents=True)

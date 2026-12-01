@@ -7,9 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'core/scripts/install.py'
-SYMLINKS = unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+SYMLINKS = skip_without_symlinks
 NAMES = ('working-principles', 'no-code-comments', 'conventional-commits')
 
 

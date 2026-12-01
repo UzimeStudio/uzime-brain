@@ -9,6 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'core/scripts/install.py'
 
@@ -20,7 +23,6 @@ def load_install():
     return module
 
 
-@unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
 class RelinkTests(unittest.TestCase):
     """A skill link left by another Brain checkout is replaced only through a previewed replace_link."""
 
@@ -54,6 +56,7 @@ class RelinkTests(unittest.TestCase):
         result = self.run_install('plan', spec)
         return result, json.loads(result.stdout)
 
+    @skip_without_symlinks
     def test_a_link_into_another_checkout_is_previewed_replaced_and_rolled_back(self):
         old = self.old_checkout / 'core/skills/setup'
         self.target.symlink_to(old, target_is_directory=True)
@@ -73,6 +76,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(rolled.returncode, 0, rolled.stdout)
         self.assertEqual(os.readlink(self.target), str(old))
 
+    @skip_without_symlinks
     def test_a_dangling_link_from_a_deleted_checkout_is_refused(self):
         old = self.old_checkout / 'core/skills/setup'
         self.target.symlink_to(old, target_is_directory=True)
@@ -82,6 +86,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(plan['steps'][0]['action'], 'refuse')
         self.assertEqual(os.readlink(self.target), str(old))
 
+    @skip_without_symlinks
     def test_matching_path_in_an_unrelated_checkout_is_refused(self):
         subprocess.run(['git', '-C', str(self.old_checkout), 'remote', 'set-url', 'origin',
                         'https://github.com/example/another-project.git'], check=True)
@@ -92,6 +97,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(plan['steps'][0]['action'], 'refuse')
         self.assertEqual(os.readlink(self.target), str(old))
 
+    @skip_without_symlinks
     def test_relink_and_rollback_preserve_an_existing_temp_named_file(self):
         old = self.old_checkout / 'core/skills/setup'
         self.target.symlink_to(old, target_is_directory=True)
@@ -117,6 +123,7 @@ class RelinkTests(unittest.TestCase):
                 install.apply_step(item, step, self.base / 'backups')
         self.assertFalse(target.parent.exists())
 
+    @skip_without_symlinks
     def test_links_to_anything_else_are_still_refused(self):
         other_skill = self.old_checkout / 'core/skills/other'
         other_skill.mkdir(parents=True)
@@ -138,6 +145,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(plan['steps'][0]['action'], 'refuse')
         self.assertEqual((self.target / 'SKILL.md').read_text(encoding='utf-8'), 'mine\n')
 
+    @skip_without_symlinks
     def test_a_link_changed_after_the_preview_is_not_replaced(self):
         old = self.old_checkout / 'core/skills/setup'
         self.target.symlink_to(old, target_is_directory=True)
@@ -156,6 +164,7 @@ class RelinkTests(unittest.TestCase):
             install.apply_step(item, {'action': 'replace_link', 'target': str(self.target), 'current_link': str(old)}, self.base / 'b')
         self.assertEqual(os.readlink(self.target), str(moved))
 
+    @skip_without_symlinks
     def test_the_reviewer_agent_link_is_handled_the_same_way(self):
         agents = self.base / 'home/.claude/agents'
         agents.mkdir(parents=True)
@@ -168,6 +177,7 @@ class RelinkTests(unittest.TestCase):
         _, plan = self.plan(self.spec(target, source))
         self.assertEqual(plan['steps'][0]['action'], 'replace_link')
 
+    @skip_without_symlinks
     def test_a_missing_agents_folder_is_created_with_the_link_and_removed_on_rollback(self):
         agents = self.base / 'home/.claude/agents'
         target = agents / 'brain-reviewer.md'
