@@ -6,10 +6,11 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-from install import atomic_write
+import yaml
+
+from _common import atomic_write, is_link, iter_markdown_notes, read_frontmatter
 from config import load_config
-from lint import read_frontmatter
-from sources import check_note
+from sources import check_note, finalize_repo_cache
 
 MARKER = "pending-review"
 LIMIT = 8
@@ -38,12 +39,14 @@ def affected_text(paths):
 
 def collect(config, projects):
     results, skipped = [], 0
-    for note in sorted(projects.rglob("*.md")):
-        result, skip = check_note(config, note.absolute())
+    repo_cache = {}
+    for note in iter_markdown_notes(projects):
+        result, _ = check_note(config, note.absolute(), repo_cache=repo_cache)
         if result is None:
             skipped += 1
         else:
             results.append(result)
+    finalize_repo_cache(repo_cache, results)
     return results, skipped
 
 
@@ -80,7 +83,7 @@ def render(results, skipped, projects, output, now):
 
 
 def check_output(projects, output, marker=MARKER):
-    if output.is_symlink():
+    if is_link(output):
         raise ValueError("output must not be a symbolic link")
     if output.resolve().is_relative_to(projects):
         raise ValueError("output must be outside the project-note folder so it is not treated as a project note")
@@ -94,8 +97,26 @@ def check_output(projects, output, marker=MARKER):
 def read_marker(path):
     try:
         return read_frontmatter(path).get("type")
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (OSError, ValueError, UnicodeDecodeError, yaml.YAMLError):
         return None
+
+
+def queue_report(config_path, projects_path):
+    config = load_config(config_path)
+    projects = Path(projects_path).resolve()
+    if not projects.is_dir():
+        raise ValueError("projects directory is missing or inaccessible")
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    results, skipped = collect(config, projects)
+    pending = sorted((item for item in results if item["state"] in ORDER), key=lambda item: (ORDER[item["state"]], item["note"]))
+    return {
+        "generated_at": now,
+        "checked": len(results),
+        "skipped": skipped,
+        "review_needed": sum(1 for item in results if item["state"] == "review_needed"),
+        "cannot_verify": sum(1 for item in results if item["state"] == "cannot_verify"),
+        "pending": pending,
+    }
 
 
 def write_report(config_path, projects_path, output_path):
@@ -118,10 +139,19 @@ def main():
     parser = argparse.ArgumentParser(description="Write a Markdown pending-review report from the source checker")
     parser.add_argument("config", type=Path)
     parser.add_argument("projects", type=Path, help="Project-note folder to inspect")
-    parser.add_argument("output", type=Path, help="Report file, outside the project-note folder")
+    parser.add_argument("output", type=Path, nargs="?", help="Report file, outside the project-note folder")
+    parser.add_argument("--json-queue", action="store_true",
+                        help="Emit the pending-review queue as JSON to stdout without writing any file")
     args = parser.parse_args()
     try:
-        summary = write_report(args.config, args.projects, args.output)
+        if args.json_queue:
+            if args.output is not None:
+                raise ValueError("do not pass an output path with --json-queue; --json-queue is read-only")
+            summary = queue_report(args.config, args.projects)
+        else:
+            if args.output is None:
+                raise ValueError("output path is required unless --json-queue is set")
+            summary = write_report(args.config, args.projects, args.output)
     except (OSError, ValueError) as error:
         print(f"Cannot write pending-review report: {error}", file=sys.stderr)
         return 2

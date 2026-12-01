@@ -9,9 +9,9 @@ import tomllib
 from contextlib import suppress
 from pathlib import Path
 
+from _common import LABEL_RE as LABEL, PRODUCT, format_install_spec, make_item_id, parse_targets, write_new_file
 from config import load_config
 
-PRODUCT = Path(__file__).resolve().parents[2]
 TEMPLATES = PRODUCT / "core/templates"
 SKILLS = PRODUCT / "core/skills"
 AGENTS = PRODUCT / "core/agents"
@@ -21,7 +21,6 @@ EXAMPLE_INTRO = TEMPLATES / "example-vault"
 SCAFFOLD_FOLDERS = ("inbox", "areas")
 PROCESS_SKILLS = ("new-feature", "feature-analyze", "feature-plan", "feature-build", "feature-review", "feature-verify", "change-request", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
-LABEL = re.compile(r"[a-z0-9]{1,16}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
 PROJECT_FOLDERS = ("Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
                    "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub")
@@ -138,37 +137,20 @@ def cmd_scaffold(args):
     return 0
 
 
-def parse_targets(values):
-    targets = []
-    for value in values:
-        label, separator, path = value.partition("=")
-        if not separator or not LABEL.fullmatch(label):
-            raise ValueError("targets must look like label=path with a short lowercase label such as claude")
-        target = Path(path).expanduser()
-        if not target.is_absolute():
-            raise ValueError("target paths must be absolute or start with ~")
-        targets.append((label, target))
-    if not targets or len({label for label, _ in targets}) != len(targets):
-        raise ValueError("give at least one target, each with a unique label")
-    return targets
-
-
-def write_new(output, text):
-    output = Path(output).absolute()
-    if output.exists() or output.is_symlink():
-        raise ValueError("output exists; choose a new path (an existing spec is never overwritten)")
-    if not output.parent.is_dir():
-        raise ValueError("output folder does not exist")
-    output.write_text(text, encoding="utf-8", newline="\n")
-    return output
+write_new = write_new_file
 
 
 def cmd_attribution(args):
-    lines = ["schema_version = 1", ""]
-    for label, target in parse_targets(args.target):
-        lines += ["[[item]]", f'id = "claude-attribution-{label}"', 'kind = "json"', f"target = {json.dumps(str(target))}", "",
-                  "[item.set]", '"attribution.commit" = ""', '"attribution.pr" = ""', ""]
-    output = write_new(args.output, "\n".join(lines))
+    items = [
+        {
+            "id": make_item_id("claude-attribution", label),
+            "kind": "json",
+            "target": target,
+            "set": {"attribution.commit": "", "attribution.pr": ""},
+        }
+        for label, target in parse_targets(args.target)
+    ]
+    output = write_new(args.output, format_install_spec(items))
     print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code",
                       "next": "preview it with core/scripts/install.py plan; nothing has been changed"}, indent=2))
     return 0
@@ -183,12 +165,12 @@ def cmd_skills(args):
     family = [name for name in PROCESS_SKILLS if name in available]
     if any(name in chosen for name in family) and not all(name in chosen for name in family):
         raise ValueError("the process skills link to each other; choose all of them or none: " + ", ".join(family))
-    lines = ["schema_version = 1", ""]
-    for label, folder in parse_targets(args.folder):
-        for name in chosen:
-            lines += ["[[item]]", f'id = "{name}-{label}"', 'kind = "link"', f"target = {json.dumps(str(folder / name))}",
-                      f"source = {json.dumps(str(SKILLS / name))}", ""]
-    output = write_new(args.output, "\n".join(lines))
+    items = [
+        {"id": make_item_id(name, label), "kind": "link", "target": folder / name, "source": SKILLS / name}
+        for label, folder in parse_targets(args.folder)
+        for name in chosen
+    ]
+    output = write_new(args.output, format_install_spec(items))
     print(json.dumps({"spec": str(output), "skills": chosen, "next": "preview it with core/scripts/install.py plan; nothing has been linked"}, indent=2))
     return 0
 
@@ -197,19 +179,26 @@ def cmd_agents(args):
     available = sorted(path.stem for path in AGENTS.glob("*.md") if path.name != "README.md")
     if not available:
         raise ValueError("Brain has no agent definitions in core/agents")
-    lines = ["schema_version = 1", ""]
-    for label, folder in parse_targets(args.folder):
-        for name in available:
-            lines += ["[[item]]", f'id = "agent-{name}-{label}"', 'kind = "link"', f"target = {json.dumps(str(folder / (name + '.md')))}",
-                      f"source = {json.dumps(str(AGENTS / (name + '.md')))}", "create_folder = true", ""]
-    output = write_new(args.output, "\n".join(lines))
+    items = [
+        {
+            "id": make_item_id("agent", name, label),
+            "kind": "link",
+            "target": folder / (name + ".md"),
+            "source": AGENTS / (name + ".md"),
+            "create_folder": True,
+        }
+        for label, folder in parse_targets(args.folder)
+        for name in available
+    ]
+    output = write_new(args.output, format_install_spec(items))
     print(json.dumps({"spec": str(output), "agents": available, "next": "preview it with core/scripts/install.py plan; nothing has been linked"}, indent=2))
     return 0
 
 
 def run_quiet(command, env):
     try:
-        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() if result.returncode == 0 else None

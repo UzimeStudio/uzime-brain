@@ -38,7 +38,7 @@ class ReleaseDocsTests(unittest.TestCase):
 
     def test_every_documented_tool_exists_and_is_in_the_readme_table(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-        scripts = sorted(path.name for path in (ROOT / 'core/scripts').glob('*.py'))
+        scripts = sorted(path.name for path in (ROOT / 'core/scripts').glob('*.py') if not path.name.startswith('_'))
         for name in scripts:
             self.assertIn(f'core/scripts/{name}', readme, name)
         for path in re.findall(r'`(core/scripts/[a-z_]+\.py)`', readme):

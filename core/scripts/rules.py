@@ -1,13 +1,24 @@
 import argparse
 import json
-import re
 import sys
 import tomllib
 from pathlib import Path
 
-RULES = Path(__file__).resolve().parents[1] / "rules"
-ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-LABEL = re.compile(r"[a-z0-9]{1,16}")
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from _common import (
+    ID_RE as ID,
+    LABEL_RE as LABEL,
+    PRODUCT,
+    format_install_spec,
+    make_item_id,
+    parse_targets,
+    write_new_file,
+)
+
+RULES = PRODUCT / "core/rules"
 
 
 def load_catalog():
@@ -31,22 +42,16 @@ def load_catalog():
 
 
 def build_spec(rules, chosen, targets):
-    lines = ["schema_version = 1", ""]
-    for rule_id in chosen:
-        for label, target in targets:
-            lines += ["[[item]]", f'id = "{rule_id}-{label}"', 'kind = "block"',
-                      f"target = {json.dumps(str(target))}", f"source = {json.dumps(rules[rule_id]['file'])}", ""]
-    return "\n".join(lines)
+    items = [
+        {"id": make_item_id(rule_id, label), "kind": "block", "target": target, "source": rules[rule_id]["file"]}
+        for rule_id in chosen
+        for label, target in targets
+    ]
+    return format_install_spec(items)
 
 
 def parse_target(value):
-    label, separator, path = value.partition("=")
-    if not separator or not LABEL.fullmatch(label):
-        raise ValueError("--target must look like label=path, with a short lowercase label such as claude")
-    target = Path(path).expanduser()
-    if not target.is_absolute():
-        raise ValueError("--target path must be absolute or start with ~")
-    return label, target
+    return parse_targets([value])[0]
 
 
 def cmd_list(args):
@@ -64,15 +69,8 @@ def cmd_spec(args):
     unknown = [rule for rule in chosen if rule not in rules]
     if unknown:
         raise ValueError("unknown rule: " + ", ".join(unknown))
-    targets = [parse_target(value) for value in args.target]
-    if not targets or len({label for label, _ in targets}) != len(targets):
-        raise ValueError("give at least one --target with a unique label")
-    output = Path(args.output).absolute()
-    if output.exists() or output.is_symlink():
-        raise ValueError("output exists; choose a new path (an existing spec is never overwritten)")
-    if not output.parent.is_dir():
-        raise ValueError("output folder does not exist")
-    output.write_text(build_spec(rules, chosen, targets), encoding="utf-8", newline="\n")
+    targets = parse_targets(args.target)
+    output = write_new_file(args.output, build_spec(rules, chosen, targets))
     print(json.dumps({"spec": str(output), "rules": chosen, "targets": [str(path) for _, path in targets],
                       "next": "preview it with core/scripts/install.py plan; nothing has been installed"}, indent=2))
     return 0

@@ -12,14 +12,14 @@ import tomllib
 from contextlib import suppress
 from pathlib import Path
 
-PRODUCT = Path(__file__).resolve().parents[2]
-ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from _common import ID_RE as ID, PRODUCT, Refusal, atomic_write, emit_refusal, is_link, run_git
+
 MAX_SOURCE = 64 * 1024
 MARKER = "uzime-brain"
-
-
-class Refusal(ValueError):
-    pass
 
 
 def sha(data):
@@ -202,9 +202,10 @@ def same_brain_item(target, source):
     if not (checkout / ".git").exists():
         return False
     try:
-        result = subprocess.run(["git", "-C", str(checkout), "config", "--local", "--no-includes",
-                                 "--get", "remote.origin.url"], capture_output=True, text=True, timeout=5,
-                                env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")})
+        result = run_git(
+            checkout, "config", "--local", "--no-includes", "--get", "remote.origin.url",
+            timeout=5, check=False, strip_all_git=True, optional_locks=False,
+        )
     except (OSError, UnicodeError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0 and result.stdout.strip().lower().removesuffix(".git") in (
@@ -215,10 +216,6 @@ def same_brain_item(target, source):
 
 
 WINDOWS_NO_SYMLINK_PRIVILEGE = 1314
-
-
-def is_link(path):
-    return path.is_symlink() or path.is_junction()
 
 
 def remove_link(path):
@@ -391,25 +388,6 @@ def load_ledger(state):
                     or "rolled_back" in item and type(item["rolled_back"]) is not bool):
                 raise Refusal("install ledger contains an invalid item; restore it first")
     return ledger
-
-
-def atomic_write(path, data, mode_from=None):
-    path = Path(path)
-    if path.is_symlink():
-        raise Refusal("target is a symbolic link; refusing to replace it")
-    descriptor, name = tempfile.mkstemp(prefix=".uzime-write-", dir=path.parent)
-    temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        permissions = mode_from or (path if path.is_file() else None)
-        if permissions is not None:
-            shutil.copymode(permissions, temporary)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def save_ledger(state, ledger):
@@ -656,8 +634,7 @@ def main():
     try:
         return handler(args)
     except Refusal as error:
-        print(json.dumps({"status": "refused", "reason": str(error)}, indent=2), file=sys.stderr)
-        return 1
+        return emit_refusal(error)
     except (OSError, ValueError, UnicodeDecodeError) as error:
         print(f"Cannot run install command: {error}", file=sys.stderr)
         return 2

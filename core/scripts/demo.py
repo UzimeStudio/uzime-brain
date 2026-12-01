@@ -9,11 +9,16 @@ from pathlib import Path
 
 import yaml
 
-PRODUCT = Path(__file__).resolve().parents[2]
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from _common import PRODUCT, clean_git_env, split_frontmatter_raw
 
 
 def run(command, cwd=None, env=None):
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True,
+                            encoding='utf-8', errors='replace', timeout=30)
     if result.returncode:
         raise RuntimeError(f'Command failed: {command[0]}\n{result.stderr.strip()}\n{result.stdout.strip()}')
     return result.stdout
@@ -35,9 +40,7 @@ def create_demo(destination):
         shutil.copyfile(source, repo / name)
     hooks = root / '.empty-hooks'
     hooks.mkdir()
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
-    for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
-        env.pop(key, None)
+    env = clean_git_env(optional_locks=True)
     prefix = ['git', '-c', 'user.name=Brain Demo', '-c', 'user.email=demo@example.invalid',
               '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', f'core.hooksPath={hooks}']
     run([*prefix, 'init', '--quiet', str(repo)], env=env)
@@ -48,17 +51,17 @@ def create_demo(destination):
     if run([sys.executable, str(repo / 'app.py'), ' Ada '], cwd=repo).strip() != 'Hello, Ada!':
         raise RuntimeError('greeting fixture check failed')
     blank = subprocess.run([sys.executable, str(repo / 'app.py'), '   '], cwd=repo,
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
     if blank.returncode != 2 or 'name must not be blank' not in blank.stderr:
         raise RuntimeError('blank-name fixture check failed')
     shutil.copyfile(PRODUCT / 'examples/vault.toml', root / 'vault.toml')
     shutil.copytree(PRODUCT / 'examples/vault', root / 'vault')
     overview = root / 'vault/projects/demo/compiled/Demo - Overview.md'
     text = overview.read_text(encoding='utf-8')
-    _, header, body = text.split('---', 2)
+    header, body, _ = split_frontmatter_raw(text, strict=True)
     fields = yaml.safe_load(header)
     fields.update(source_commit=baseline, verified_on=datetime.datetime.now(datetime.timezone.utc).date().isoformat())
-    overview.write_text('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---' + body, encoding='utf-8')
+    overview.write_text('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---\n' + body, encoding='utf-8')
     config = root / 'vault.toml'
     scripts = PRODUCT / 'core/scripts'
     commands = {
