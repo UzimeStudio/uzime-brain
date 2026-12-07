@@ -1,0 +1,5 @@
+interface:
+  display_name: "Savepoint"
+  short_description: "Capture a portable pause or goal-directed handoff note"
+policy:
+  allow_implicit_invocation: true
