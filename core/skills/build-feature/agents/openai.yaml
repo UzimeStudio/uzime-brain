@@ -1,0 +1,5 @@
+interface:
+  display_name: "Build feature"
+  short_description: "Adaptive feature and change delivery with review gates"
+policy:
+  allow_implicit_invocation: true

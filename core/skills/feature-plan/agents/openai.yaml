@@ -1,5 +1,0 @@
-interface:
-  display_name: "Feature: plan"
-  short_description: "Write and record approval of a plan"
-policy:
-  allow_implicit_invocation: true

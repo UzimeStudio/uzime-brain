@@ -1,0 +1,5 @@
+interface:
+  display_name: "Wiki lint"
+  short_description: "Read-only structural and semantic vault health audit"
+policy:
+  allow_implicit_invocation: true

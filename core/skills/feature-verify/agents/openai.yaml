@@ -1,5 +1,0 @@
-interface:
-  display_name: "Feature: verify"
-  short_description: "Map every criterion to its proof"
-policy:
-  allow_implicit_invocation: true

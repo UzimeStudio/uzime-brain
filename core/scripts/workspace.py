@@ -1,14 +1,24 @@
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
+
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from _common import clean_git_env, has_symlink_ancestor, is_link, iter_markdown_notes, run_git
 
 REQUIRED = ("AGENTS.md", "CLAUDE.md", "docs/product.md", "docs/domain.md", "docs/architecture.md", "docs/conventions.md",
             "docs/testing.md", "docs/security.md", "docs/git.md", "docs/process.md", "docs/decisions/README.md",
             "specs/README.md", "specs/backlog.md", "specs/active", "specs/done", "specs/plans")
-PLACEHOLDER = re.compile(r"\b(PROJECT_NAME|PROJECT_SUMMARY|MODE|CHAT_LANGUAGE|DOCS_LANGUAGE|VERIFY_COMMAND|COMMIT_RULE"
-                         r"|TRIVIAL_POLICY|NEXT_COMMAND)\b")
+QUICK_CORE = ("AGENTS.md", "docs/architecture.md", "specs/backlog.md")
+LOCKFILES = frozenset({"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "uv.lock",
+                       "poetry.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "go.sum"})
+PLACEHOLDER = re.compile(r"\b(PROJECT_NAME|PROJECT_SUMMARY|MODE|CHAT_LANGUAGE|DOCS_LANGUAGE|VERIFY_COMMAND|COMMIT_RULE|TRIVIAL_POLICY|NEXT_COMMAND)\b")
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 AGENTS_LINES = {
     "Mode": re.compile(r"^Mode: (lite|strict)\b", re.MULTILINE),
@@ -23,6 +33,11 @@ APPROVER = re.compile(r".*\S, \d{4}-\d{2}-\d{2}")
 SEVERITY = ("Critical", "High", "Medium", "Low", "Info")
 VERDICT = ("real", "noise", "defer", "investigate")
 DECISION_STATUS = re.compile(r"Proposed|Accepted|Superseded by (\d{4})")
+DEFAULT_MAX_BYTES = 65_536
+SPEC_EXCERPT_BYTES = 4_000
+SUBCOMMANDS = ("check", "review-package")
+DIFF_CONFIG = ("-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.renames=true")
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--color=never")
 
 
 def read(path):
@@ -30,265 +45,544 @@ def read(path):
 
 
 def field(text, name):
-    match = re.search(rf"^{re.escape(name)}: *(.*?) *$", text, re.MULTILINE)
-    return match.group(1) if match else None
+    m = re.search(rf"^{re.escape(name)}: *(.*?) *$", text, re.MULTILINE)
+    return m.group(1) if m else None
 
 
 def section(text, heading):
-    match = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    return match.group(1) if match else ""
+    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    return m.group(1) if m else ""
 
 
-def markdown_files(root):
-    files = [root / "AGENTS.md", root / "CLAUDE.md"]
-    for folder in ("docs", "specs"):
-        files += sorted((root / folder).rglob("*.md")) if (root / folder).is_dir() else []
-    return [path for path in files if path.is_file() and path.resolve().is_relative_to(root)]
+def _git(root, *args, timeout=15, literal_pathspecs=False):
+    return run_git(root, "-c", "core.quotePath=false", *args, timeout=timeout,
+                   literal_pathspecs=literal_pathspecs, check=False, optional_locks=True)
 
 
-def check_placeholders(root, add):
-    for path in markdown_files(root):
-        for name in sorted(set(PLACEHOLDER.findall(read(path)))):
+def _git_diff(root, *args, timeout=15, literal_pathspecs=False):
+    return _git(root, *DIFF_CONFIG, "diff", *DIFF_FLAGS, *args, timeout=timeout, literal_pathspecs=literal_pathspecs)
+
+
+def _empty_tree(root):
+    res = subprocess.run(
+        ["git", "-C", str(root), "hash-object", "-t", "tree", "--stdin"],
+        input="", capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=clean_git_env(), timeout=10,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        raise ValueError("cannot compute Git empty tree hash")
+    return res.stdout.strip()
+
+
+def _read_or_add(path, add):
+    try:
+        return read(path)
+    except (OSError, UnicodeDecodeError) as error:
+        add(path, f"cannot read file as UTF-8: {error}")
+        return None
+
+
+def _open_root(project):
+    raw = Path(project)
+    if is_link(raw):
+        raise ValueError("project folder must not be a symbolic link")
+    root = raw.resolve()
+    if not root.is_dir():
+        raise ValueError("project folder is missing or inaccessible")
+    return root
+
+
+def _has_link_inside(root, candidate):
+    cur = Path(candidate.anchor) if candidate.is_absolute() else root
+    matched = (not candidate.is_absolute()) or (cur.resolve() == root)
+    for part in (candidate.parts[1:] if candidate.is_absolute() else candidate.parts):
+        if part in ("", "."):
+            continue
+        cur = cur.parent if part == ".." else cur / part
+        if not matched:
+            try:
+                matched = cur.resolve() == root
+            except OSError:
+                pass
+        elif part != ".." and is_link(cur):
+            return True
+    return not matched
+
+
+def _check_placeholders(root, add):
+    files = []
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        p = root / name
+        if os.path.lexists(p):
+            if is_link(p):
+                add(p, "symlinked or out-of-workspace file is not inspected")
+            elif p.is_file():
+                files.append(p)
+    for folder_name in ("docs", "specs"):
+        folder = root / folder_name
+        if os.path.lexists(folder) and is_link(folder):
+            add(folder, "symlinked or out-of-workspace folder is not inspected")
+        elif folder.is_dir():
+            files.extend(p for p in iter_markdown_notes(folder) if not is_link(p) and p.is_file() and p.resolve().is_relative_to(root))
+    for path in files:
+        text = _read_or_add(path, add)
+        if text is None:
+            continue
+        for name in sorted(set(PLACEHOLDER.findall(text))):
             add(path, f"placeholder {name} was never replaced")
 
 
-def check_agents(root, add):
-    path = root / "AGENTS.md"
-    if path.is_file():
-        text = read(path)
-        for name, pattern in AGENTS_LINES.items():
-            if not pattern.search(text):
-                add(path, f"needs a filled `{name}:` line as written by Project Start")
-
-
-def check_domain(root, add):
-    path = root / "docs/domain.md"
-    if not path.is_file():
-        return set()
-    text = COMMENT.sub("", read(path))
-    numbers = {}
-    for prefix, number in ID_LINE.findall(text):
-        numbers.setdefault(prefix, []).append(int(number))
-    for prefix, found in numbers.items():
-        if found != list(range(1, len(found) + 1)):
-            add(path, f"{prefix} ids must run 1, 2, 3 ... without gaps or repeats; found {found}")
-    areas = section(text, "Sensitive areas")
-    listed = re.findall(r"^- SA-\d+ — ", areas, re.MULTILINE)
-    none = re.findall(r"^- none\s*$", areas, re.MULTILINE)
-    if bool(listed) == bool(none) or len(none) > 1:
-        add(path, "Sensitive areas must list SA-n lines or be exactly `- none`, not both and not empty")
-    return {f"SA-{number}" for number in numbers.get("SA", [])}
-
-
-def triage_rows(text):
+def _triage_rows(text):
     rows = []
     for line in COMMENT.sub("", section(text, "Triage")).splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if line.startswith("|") and cells[0] != "Finding" and not set("".join(cells)) <= set("-: "):
             rows.append(cells)
     return rows
 
 
-def check_plan(path, add):
+def _check_domain(root, add):
+    path = root / "docs/domain.md"
+    if not path.is_file() or has_symlink_ancestor(path, root):
+        return set()
+    text, numbers = COMMENT.sub("", read(path)), {}
+    for prefix, num in ID_LINE.findall(text):
+        numbers.setdefault(prefix, []).append(int(num))
+    for prefix, found in numbers.items():
+        if found != list(range(1, len(found) + 1)):
+            add(path, f"{prefix} ids must run 1, 2, 3 ... without gaps or repeats; found {found}")
+    areas = section(text, "Sensitive areas")
+    listed, none = re.findall(r"^- SA-\d+ — ", areas, re.MULTILINE), re.findall(r"^- none\s*$", areas, re.MULTILINE)
+    if bool(listed) == bool(none) or len(none) > 1:
+        add(path, "Sensitive areas must list SA-n lines or be exactly `- none`, not both and not empty")
+    return {f"SA-{n}" for n in numbers.get("SA", [])}
+
+
+def _check_plan(path, add):
     text = read(path)
-    status = field(text, "Status")
-    approver = field(text, "Approved by / on")
+    status, approver = field(text, "Status"), field(text, "Approved by / on")
     if status not in PLAN_STATUS:
         add(path, f"plan Status must be one of {', '.join(PLAN_STATUS)}; found {status!r}")
     elif status == "Approved" and not APPROVER.fullmatch(approver or ""):
         add(path, "an Approved plan needs `Approved by / on: <name>, <YYYY-MM-DD>`")
     elif status == "Awaiting approval" and approver != "—":
         add(path, "a plan awaiting approval keeps `Approved by / on: —`")
-    for cells in triage_rows(text):
+    for cells in _triage_rows(text):
         if len(cells) != 5:
             add(path, f"triage row needs five cells: {' | '.join(cells)}")
         elif cells[1] not in SEVERITY or cells[2] not in VERDICT + ("",):
             add(path, f"triage row has an unknown severity or verdict: {' | '.join(cells)}")
 
 
-def check_specs(root, areas, add):
+def _check_specs(root, areas, add, *, full):
     seen = {}
     for folder in ("active", "done"):
-        for path in sorted((root / "specs" / folder).glob("*.md")):
-            if path.name == "README.md":
+        directory = root / "specs" / folder
+        if os.path.lexists(directory) and has_symlink_ancestor(directory, root):
+            add(directory, "symlinked or out-of-workspace folder is not inspected")
+            continue
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.md")):
+            if path.name == "README.md" or (not full and path.name.startswith("TEMPLATE")):
                 continue
-            name = SPEC_NAME.fullmatch(path.name)
-            if not name:
+            if has_symlink_ancestor(path, root):
+                add(path, "symlinked or out-of-workspace file is not inspected")
+                continue
+            m = SPEC_NAME.fullmatch(path.name)
+            if not m:
                 add(path, "spec file names look like NNNN-short-name.md")
                 continue
-            if name.group(1) in seen:
-                add(path, f"spec number {name.group(1)} is also used by {seen[name.group(1)]}")
-            seen[name.group(1)] = path.relative_to(root).as_posix()
-            check_spec(root, path, folder, areas, add)
+            if m.group(1) in seen:
+                add(path, f"spec number {m.group(1)} is also used by {seen[m.group(1)]}")
+            seen[m.group(1)] = path.relative_to(root).as_posix()
+            if not full:
+                continue
+            text = read(path)
+            status, sc, touched = field(text, "Status"), field(text, "Self-check"), field(text, "Sensitive area") or ""
+            if status not in SPEC_STATUS:
+                add(path, f"spec Status must be one of {', '.join(SPEC_STATUS)}; found {status!r}")
+            elif (folder == "done") != (status == "Shipped"):
+                add(path, "a spec is Shipped exactly when it is in specs/done/")
+            if field(text, "Mode") not in ("lite", "strict"):
+                add(path, "spec Mode must be lite or strict")
+            if sc not in ("pending", "done"):
+                add(path, "spec Self-check must be pending or done")
+            elif status in SPEC_STATUS[1:] and sc != "done":
+                add(path, "a spec past Draft needs `Self-check: done`")
+            if touched != "none" and (not touched or not set(re.split(r",\s*", touched)) <= areas):
+                add(path, f"Sensitive area must be none or SA-n ids listed in docs/domain.md; found {touched!r}")
+            if status not in ("In progress", "Shipped"):
+                continue
+            ref, plans = Path(field(text, "Plan") or ""), root / "specs/plans"
+            plan = root / ref
+            if ref.parent != Path("specs/plans") or ref.suffix != ".md" or ref.name == "TEMPLATE.md" or plans.resolve() != plans or has_symlink_ancestor(plan, root):
+                add(path, "Plan must point to a local Markdown file directly in specs/plans/")
+            elif not plan.is_file() or field(read(plan), "Status") != "Approved":
+                add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
+            elif status == "Shipped":
+                rows = [r for r in _triage_rows(read(plan)) if len(r) == 5]
+                if any(not r[2] or (r[2] == "real" and not r[3]) for r in rows):
+                    add(path, "a Shipped spec's plan has a finding without a verdict, or a real one without Fixed in")
+                if any(r[2] == "investigate" for r in rows):
+                    add(path, "a Shipped spec cannot have a finding still marked investigate; record its final verdict")
 
 
-def check_spec(root, path, folder, areas, add):
-    text = read(path)
-    status = field(text, "Status")
-    if status not in SPEC_STATUS:
-        add(path, f"spec Status must be one of {', '.join(SPEC_STATUS)}; found {status!r}")
-    elif (folder == "done") != (status == "Shipped"):
-        add(path, "a spec is Shipped exactly when it is in specs/done/")
-    if field(text, "Mode") not in ("lite", "strict"):
-        add(path, "spec Mode must be lite or strict")
-    if field(text, "Self-check") not in ("pending", "done"):
-        add(path, "spec Self-check must be pending or done")
-    elif status in SPEC_STATUS[1:] and field(text, "Self-check") != "done":
-        add(path, "a spec past Draft needs `Self-check: done`")
-    touched = field(text, "Sensitive area") or ""
-    if touched != "none" and (not touched or not set(re.split(r",\s*", touched)) <= areas):
-        add(path, f"Sensitive area must be none or SA-n ids listed in docs/domain.md; found {touched!r}")
-    if status not in ("In progress", "Shipped"):
-        return
-    reference = Path(field(text, "Plan") or "")
-    plans = root / "specs/plans"
-    plan = root / reference
-    if (reference.parent != Path("specs/plans") or reference.suffix != ".md" or reference.name == "TEMPLATE.md"
-            or plans.resolve() != plans or plan.is_symlink()):
-        add(path, "Plan must point to a local Markdown file directly in specs/plans/")
-        return
-    if not plan.is_file():
-        add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
-        return
-    plan_text = read(plan)
-    if field(plan_text, "Status") != "Approved":
-        add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
-    elif status == "Shipped":
-        rows = [row for row in triage_rows(plan_text) if len(row) == 5]
-        if any(not row[2] or row[2] == "real" and not row[3] for row in rows):
-            add(path, "a Shipped spec's plan has a finding without a verdict, or a real one without Fixed in")
-        if any(row[2] == "investigate" for row in rows):
-            add(path, "a Shipped spec cannot have a finding still marked investigate; record its final verdict")
-
-
-def check_decisions(root, add):
+def _check_decisions(root, add):
     folder = root / "docs/decisions"
-    if not folder.is_dir():
+    if not folder.is_dir() or has_symlink_ancestor(folder, root):
         return
-    index = read(folder / "README.md") if (folder / "README.md").is_file() else ""
-    records = [path for path in sorted(folder.glob("*.md")) if path.name not in ("README.md", "TEMPLATE.md")]
-    numbers = {path.name[:4] for path in records}
-    for path in records:
-        status = DECISION_STATUS.fullmatch(field(read(path), "Status") or "")
-        if not re.fullmatch(r"\d{4}-.+\.md", path.name):
-            add(path, "decision file names look like NNNN-short-name.md")
-        elif not status:
-            add(path, "decision Status must be Proposed, Accepted or Superseded by NNNN")
-        elif status.group(1) and status.group(1) not in numbers:
-            add(path, f"superseding record {status.group(1)} does not exist")
-        if not re.search(rf"^\|\s*\[?{re.escape(path.name[:4])}\b", index, re.MULTILINE):
-            add(path, "decision has no row in docs/decisions/README.md")
+    idx = folder / "README.md"
+    index = read(idx) if idx.is_file() and not has_symlink_ancestor(idx, root) else ""
+    recs = [p for p in sorted(folder.glob("*.md")) if p.name not in ("README.md", "TEMPLATE.md") and not is_link(p)]
+    nums = {p.name[:4] for p in recs}
+    for p in recs:
+        st = DECISION_STATUS.fullmatch(field(read(p), "Status") or "")
+        if not re.fullmatch(r"\d{4}-.+\.md", p.name):
+            add(p, "decision file names look like NNNN-short-name.md")
+        elif not st:
+            add(p, "decision Status must be Proposed, Accepted or Superseded by NNNN")
+        elif st.group(1) and st.group(1) not in nums:
+            add(p, f"superseding record {st.group(1)} does not exist")
+        if not re.search(rf"^\|\s*\[?{re.escape(p.name[:4])}\b", index, re.MULTILINE):
+            add(p, "decision has no row in docs/decisions/README.md")
 
 
-def check_delivery_planning(root, add):
-    roadmap = root / "docs/roadmap.md"
-    plan = root / "docs/implementation-plan.md"
-    if not any(path.exists() or path.is_symlink() for path in (roadmap, plan)):
+def _check_delivery(root, add):
+    rm, pl = root / "docs/roadmap.md", root / "docs/implementation-plan.md"
+    if not any(os.path.lexists(p) for p in (rm, pl)):
         return
-    texts = []
-    for path in (roadmap, plan):
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
-            add(path, "delivery planning needs both local roadmap.md and implementation-plan.md files")
-            return
-        texts.append(COMMENT.sub("", read(path)))
-    roadmap_text, plan_text = texts
-    backlog_path = root / "specs/backlog.md"
-    backlog_text = COMMENT.sub("", read(backlog_path)) if backlog_path.is_file() else ""
+    for p in (rm, pl):
+        if is_link(p) or not p.is_file() or not p.resolve().is_relative_to(root):
+            return add(p, "delivery planning needs both local roadmap.md and implementation-plan.md files")
+    rm_t, pl_t, bl_p = COMMENT.sub("", read(rm)), COMMENT.sub("", read(pl)), root / "specs/backlog.md"
+    bl_t = COMMENT.sub("", read(bl_p)) if bl_p.is_file() and not is_link(bl_p) else ""
     entries = {}
-    for number, body in re.findall(r"^- \*\*(B-\d+)\*\* (.+)$", backlog_text, re.MULTILINE):
-        if number in entries:
-            add(backlog_path, f"duplicate backlog id {number}")
-        entries[number] = body
+    for num, body in re.findall(r"^- \*\*(B-\d+)\*\* (.+)$", bl_t, re.MULTILINE):
+        if num in entries:
+            add(bl_p, f"duplicate backlog id {num}")
+        entries[num] = body
 
-    def backlog_entry(number, phase, kind, source):
-        body = entries.get(number, "")
-        if not re.search(rf"\bPhase: {re.escape(phase)}(?=\s|$)", body) or not re.search(
-                rf"\bKind: {re.escape(kind)}(?=\s*(?:—|$))", body):
-            add(source, f"{number} needs a backlog entry with Phase: {phase} and Kind: {kind}")
+    def need(num, phase, kind, src):
+        b = entries.get(num, "")
+        if not re.search(rf"\bPhase: {re.escape(phase)}(?=\s|$)", b) or not re.search(rf"\bKind: {re.escape(kind)}(?=\s*(?:—|$))", b):
+            add(src, f"{num} needs a backlog entry with Phase: {phase} and Kind: {kind}")
 
-    phases = re.findall(r"^## (P-[1-9]\d*) — [^\n]+\n(.*?)(?=^## |\Z)", roadmap_text,
-                        re.MULTILINE | re.DOTALL)
+    phases = re.findall(r"^## (P-[1-9]\d*) — [^\n]+\n(.*?)(?=^## |\Z)", rm_t, re.MULTILINE | re.DOTALL)
     if not phases or phases[0][0] != "P-1":
-        add(roadmap, "roadmap needs phases starting with P-1")
-    seen = set()
-    phase_entries = set()
-    for phase, body in phases:
-        if phase in seen:
-            add(roadmap, f"duplicate phase id {phase}")
-        for name in ("Goal", "Scope", "Deliverable", "Depends on", "Done when", "Out of scope", "Backlog"):
-            if not field(body, name):
-                add(roadmap, f"{phase} needs a nonempty {name}: field")
-        dependencies = field(body, "Depends on") or ""
-        if dependencies != "none" and (not dependencies or
-                not set(re.split(r",\s*", dependencies)) <= seen):
-            add(roadmap, f"{phase} dependencies must name earlier phases or be none")
-        number = field(body, "Backlog") or ""
-        if not re.fullmatch(r"B-[1-9]\d*", number) or number in phase_entries:
-            add(roadmap, f"{phase} needs a unique Backlog: B-n reference")
+        add(rm, "roadmap needs phases starting with P-1")
+    seen, phase_bl = set(), set()
+    for ph, body in phases:
+        if ph in seen:
+            add(rm, f"duplicate phase id {ph}")
+        for k in ("Goal", "Scope", "Deliverable", "Depends on", "Done when", "Out of scope", "Backlog"):
+            if not field(body, k):
+                add(rm, f"{ph} needs a nonempty {k}: field")
+        deps, num = field(body, "Depends on") or "", field(body, "Backlog") or ""
+        if deps != "none" and (not deps or not set(re.split(r",\s*", deps)) <= seen):
+            add(rm, f"{ph} dependencies must name earlier phases or be none")
+        if not re.fullmatch(r"B-[1-9]\d*", num) or num in phase_bl:
+            add(rm, f"{ph} needs a unique Backlog: B-n reference")
         else:
-            backlog_entry(number, phase, "phase", roadmap)
-        phase_entries.add(number)
-        seen.add(phase)
-    for heading in ("Approach", "Current phase", "Work packages", "Risks and open questions", "Verification and replanning"):
-        if not section(plan_text, heading).strip():
-            add(plan, f"implementation plan needs a nonempty {heading} section")
-    current_phase = field(section(plan_text, "Current phase"), "Phase") or ""
-    if current_phase not in seen:
-        add(plan, "implementation plan Current phase must name a roadmap phase")
-    packages = []
-    for line in section(plan_text, "Work packages").splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.startswith("|") or cells[0] == "Backlog" or set("".join(cells)) <= set("-: "):
+            need(num, ph, "phase", rm)
+        phase_bl.add(num)
+        seen.add(ph)
+    for h in ("Approach", "Current phase", "Work packages", "Risks and open questions", "Verification and replanning"):
+        if not section(pl_t, h).strip():
+            add(pl, f"implementation plan needs a nonempty {h} section")
+    cur = field(section(pl_t, "Current phase"), "Phase") or ""
+    if cur not in seen:
+        add(pl, "implementation plan Current phase must name a roadmap phase")
+    pkgs = []
+    for line in section(pl_t, "Work packages").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or c[0] == "Backlog" or set("".join(c)) <= set("-: "):
             continue
-        if len(cells) != 3 or not re.fullmatch(r"B-[1-9]\d*", cells[0]) or not all(cells):
-            add(plan, "work package rows need a B-n reference, an outcome and a planned check")
+        if len(c) != 3 or not re.fullmatch(r"B-[1-9]\d*", c[0]) or not all(c):
+            add(pl, "work package rows need a B-n reference, an outcome and a planned check")
             continue
-        number = cells[0]
-        if number in packages or number in phase_entries:
-            add(plan, f"work package {number} must be unique and distinct from phase entries")
-        packages.append(number)
-        backlog_entry(number, current_phase, "work package", plan)
-    if not packages:
-        add(plan, "implementation plan needs at least one current-phase work package")
+        if c[0] in pkgs or c[0] in phase_bl:
+            add(pl, f"work package {c[0]} must be unique and distinct from phase entries")
+        pkgs.append(c[0])
+        need(c[0], cur, "work package", pl)
+    if not pkgs:
+        add(pl, "implementation plan needs at least one current-phase work package")
 
 
-def check_workspace(root):
-    root = Path(root).resolve()
-    if not root.is_dir():
-        raise ValueError("project folder is missing or inaccessible")
-    findings = []
+def detect_mode(root):
+    has_full = any(os.path.lexists(root / n) for n in ("docs/process.md", "docs/domain.md"))
+    return "quick" if (not has_full and all(os.path.lexists(root / n) for n in QUICK_CORE)) else "full"
+
+
+def check_workspace(project):
+    root = _open_root(project)
+    mode, findings, seen = detect_mode(root), [], set()
 
     def add(path, reason):
-        findings.append({"file": Path(path).relative_to(root).as_posix(), "reason": reason})
+        item = (Path(path).relative_to(root).as_posix(), reason)
+        if item not in seen:
+            seen.add(item)
+            findings.append({"file": item[0], "reason": item[1]})
 
+    if mode == "quick":
+        for name in QUICK_CORE:
+            p = root / name
+            if has_symlink_ancestor(p, root) or not p.resolve().is_relative_to(root):
+                add(p, "symlinked or out-of-workspace file is not inspected")
+            elif not p.is_file():
+                add(p, "quick start file must be a nonempty regular file")
+            else:
+                text = _read_or_add(p, add)
+                if text is not None and not text.strip():
+                    add(p, "quick start file must be a nonempty regular file")
+        _check_placeholders(root, add)
+        _check_specs(root, set(), add, full=False)
+        return {"mode": "quick", "findings": findings}
     for name in REQUIRED:
         if not (root / name).exists():
             add(root / name, "missing; Project Start writes it")
-    check_placeholders(root, add)
-    check_agents(root, add)
-    areas = check_domain(root, add)
-    plans = root / "specs/plans"
-    if plans.is_dir() and plans.resolve() == plans:
-        for path in sorted(plans.glob("*.md")):
-            if path.name != "TEMPLATE.md" and not path.is_symlink() and path.is_file():
-                check_plan(path, add)
-    check_specs(root, areas, add)
-    check_decisions(root, add)
-    check_delivery_planning(root, add)
-    return {"findings": findings}
+    _check_placeholders(root, add)
+    agents = root / "AGENTS.md"
+    if agents.is_file() and not has_symlink_ancestor(agents, root):
+        text = read(agents)
+        for name, pat in AGENTS_LINES.items():
+            if not pat.search(text):
+                add(agents, f"needs a filled `{name}:` line as written by Project Start")
+    areas, plans = _check_domain(root, add), root / "specs/plans"
+    if plans.is_dir() and plans.resolve() == plans and not has_symlink_ancestor(plans, root):
+        for p in sorted(plans.glob("*.md")):
+            if p.name != "TEMPLATE.md" and not is_link(p) and p.is_file():
+                _check_plan(p, add)
+    _check_specs(root, areas, add, full=True)
+    _check_decisions(root, add)
+    _check_delivery(root, add)
+    return {"mode": "full", "findings": findings}
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Check the files Project Start writes and the gate fields of specs, plans and decisions")
-    parser.add_argument("project", type=Path, help="the started project's folder; nothing is written")
-    args = parser.parse_args()
+def _resolve_diff_base(root, branch, head, base_ref):
+    if base_ref is not None:
+        if head is None or not base_ref or base_ref.startswith("-"):
+            raise ValueError("repository has no commits yet" if head is None else f"invalid base ref {base_ref!r}")
+        res = _git(root, "rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}", timeout=10)
+        if res.returncode != 0 or not res.stdout.strip():
+            raise ValueError(f"cannot resolve base ref {base_ref!r}")
+        mb = _git(root, "merge-base", res.stdout.strip(), head, timeout=10)
+        if mb.returncode != 0 or not mb.stdout.strip():
+            raise ValueError(f"no common ancestor between {base_ref!r} and HEAD")
+        return mb.stdout.strip(), base_ref, "explicit-base"
+    if head is None:
+        return None, None, "unborn"
+    sym = _git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", timeout=10)
+    cands = ([sym.stdout.strip()] if sym.returncode == 0 and sym.stdout.strip() else []) + ["main", "master"]
+    default = next((r for r in cands if _git(root, "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}", timeout=10).returncode == 0), None)
+    if default and branch not in (default, default.split("/", 1)[-1]):
+        mb = _git(root, "merge-base", default, head, timeout=10)
+        if mb.returncode == 0 and mb.stdout.strip() and mb.stdout.strip() != head:
+            return mb.stdout.strip(), default, "branch"
+    return head, "HEAD", "working-tree"
+
+
+def _collect_tracked(root, diff_args):
+    raw_r = _git_diff(root, "--raw", "-z", *diff_args)
+    if raw_r.returncode != 0:
+        raise ValueError("git diff failed while listing changed files")
+    entries, tokens, i = {}, raw_r.stdout.split("\0"), 0
+    while i < len(tokens) and tokens[i]:
+        meta, i = tokens[i].lstrip(":").split(), i + 1
+        if len(meta) < 5 or i >= len(tokens):
+            break
+        old_p, path = (tokens[i], tokens[i + 1]) if (meta[4][0] in ("R", "C") and i + 1 < len(tokens)) else (None, tokens[i])
+        i += 2 if old_p is not None else 1
+        entries[path] = {
+            "path": path, "old_path": old_p, "status": meta[4], "added": 0, "removed": 0, "binary": False,
+            "lockfile": Path(path).name in LOCKFILES, "included": False,
+            "symlink": "120000" in meta[:2] or (os.path.lexists(root / path) and has_symlink_ancestor(root / path, root)),
+        }
+    st_r = _git_diff(root, "--numstat", "-z", *diff_args)
+    if st_r.returncode != 0:
+        raise ValueError("git diff failed while reading file stats")
+    parts, i = st_r.stdout.split("\0"), 0
+    while i < len(parts) and parts[i]:
+        cols, i = parts[i].split("\t", 2), i + 1
+        if len(cols) < 3:
+            continue
+        add_s, rem_s, path = cols
+        if not path and i + 1 < len(parts):
+            path, i = parts[i + 1], i + 2
+        if path in entries:
+            is_bin = add_s == "-" and rem_s == "-"
+            entries[path].update(binary=is_bin, added=None if is_bin else int(add_s), removed=None if is_bin else int(rem_s))
+    return sorted(entries.values(), key=lambda x: (x["binary"], x["lockfile"], x["path"]))
+
+
+def _resolve_spec(root, spec_path, overflow):
+    if spec_path is not None:
+        raw = Path(spec_path)
+        cand = raw if raw.is_absolute() else (root / raw)
+        target = cand.resolve()
+        if not target.is_relative_to(root) or _has_link_inside(root, cand):
+            raise ValueError("spec path must stay inside the repository without symlinks")
+        if not target.is_file():
+            raise ValueError(f"spec file not found: {spec_path}")
+    else:
+        active = root / "specs/active"
+        if os.path.lexists(active) and has_symlink_ancestor(active, root):
+            overflow.append({"path": "specs/active", "kind": "spec", "bytes": 0, "reason": "symlink"})
+            return None
+        cands = [p for p in (sorted(active.glob("*.md")) if active.is_dir() else []) if p.name != "README.md" and not p.name.startswith("TEMPLATE")]
+        if len(cands) != 1:
+            return None
+        target = cands[0]
+        if has_symlink_ancestor(target, root) or not target.resolve().is_relative_to(root):
+            overflow.append({"path": target.relative_to(root).as_posix(), "kind": "spec", "bytes": 0, "reason": "symlink"})
+            return None
+    text = read(target)
+    raw_b = text.encode("utf-8")
+    clipped, heading = len(raw_b) > SPEC_EXCERPT_BYTES, re.search(r"^#\s+(.+)$", text, re.MULTILINE)
+    return {
+        "path": target.relative_to(root).as_posix(), "title": heading.group(1).strip() if heading else target.stem,
+        "status": field(text, "Status"), "sensitive_area": field(text, "Sensitive area"), "truncated": clipped,
+        "summary": raw_b[:SPEC_EXCERPT_BYTES].decode("utf-8", errors="ignore") if clipped else text,
+    }
+
+
+def build_review_package(project, *, base_ref=None, max_bytes=DEFAULT_MAX_BYTES, spec_path=None):
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("--max-bytes must be a positive integer")
+    top = _git(_open_root(project), "rev-parse", "--show-toplevel", timeout=10)
+    if top.returncode != 0 or not top.stdout.strip():
+        raise ValueError("review-package requires a Git repository")
+    root = Path(top.stdout.strip()).resolve()
+    if _has_link_inside(root, Path(project).absolute()):
+        raise ValueError("project folder must not traverse a symbolic link")
+    hr = _git(root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}", timeout=10)
+    br = _git(root, "symbolic-ref", "--short", "HEAD", timeout=10)
+    head = hr.stdout.strip() if hr.returncode == 0 and hr.stdout.strip() else None
+    branch = br.stdout.strip() if br.returncode == 0 and br.stdout.strip() else None
+    dirty = bool(_git(root, "status", "--porcelain", timeout=10).stdout.strip())
+    diff_base, base_label, scope = _resolve_diff_base(root, branch, head, base_ref)
+    diff_args = [_empty_tree(root)] if diff_base is None else [diff_base]
+    tracked, overflow, chunks, used = _collect_tracked(root, diff_args), [], [], 0
+    tracked_paths = {item["path"] for item in tracked}
+    spec = _resolve_spec(root, spec_path, overflow)
+    for item in tracked:
+        old_p = item.pop("old_path")
+        if item["symlink"] or item["binary"]:
+            overflow.append({"path": item["path"], "kind": "tracked", "bytes": 0, "reason": "symlink" if item["symlink"] else "binary"})
+            continue
+        paths = [old_p, item["path"]] if (old_p and old_p not in tracked_paths) else [item["path"]]
+        dr = _git_diff(root, "-U10", *diff_args, "--", *paths, timeout=20, literal_pathspecs=True)
+        if dr.returncode != 0:
+            overflow.append({"path": item["path"], "kind": "tracked", "status": item["status"], "bytes": 0, "reason": "git diff failed"})
+            continue
+        chunk = dr.stdout
+        size = len(chunk.encode("utf-8"))
+        if used + size > max_bytes:
+            overflow.append({"path": item["path"], "kind": "tracked", "status": item["status"], "bytes": size, "reason": "max-bytes budget exceeded"})
+            continue
+        item["included"], used = True, used + size
+        chunks.append(chunk)
+    untracked = []
+
+    def omit_untracked(rel, size, reason, *, binary=False, symlink=False):
+        untracked.append({"path": rel, "bytes": size, "binary": binary, "symlink": symlink, "included": False})
+        overflow.append({"path": rel, "kind": "untracked", "bytes": size, "reason": reason})
+
+    ur = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    for rel in sorted(p for p in (ur.stdout.split("\0") if ur.returncode == 0 else []) if p):
+        fp = root / rel
+        if has_symlink_ancestor(fp, root) or not fp.resolve().is_relative_to(root):
+            omit_untracked(rel, 0, "symlink", symlink=True)
+            continue
+        if not fp.is_file():
+            continue
+        size = fp.stat().st_size
+        with open(fp, "rb") as stream:
+            is_bin = b"\x00" in stream.read(min(size, 8192))
+        if is_bin or used + size > max_bytes:
+            omit_untracked(rel, size, "binary" if is_bin else "max-bytes budget exceeded", binary=is_bin)
+            continue
+        preview = fp.read_bytes().decode("utf-8", errors="replace")
+        enc = len(preview.encode("utf-8"))
+        if used + enc > max_bytes:
+            omit_untracked(rel, enc, "max-bytes budget exceeded")
+            continue
+        untracked.append({"path": rel, "bytes": enc, "binary": False, "symlink": False, "included": True, "preview": preview})
+        used += enc
+    return {
+        "project": str(root), "branch": branch, "head": head, "base_ref": base_label, "merge_base": diff_base,
+        "scope": scope, "dirty": dirty, "spec": spec, "tracked_files": tracked, "untracked_files": untracked,
+        "diff": "".join(chunks), "overflow": overflow,
+        "budget": {"max_bytes": max_bytes, "used_bytes": used, "omitted_count": len(overflow), "truncated": bool(overflow)},
+    }
+
+
+def _fence(text):
+    return "`" * max(3, max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
+
+
+def render_review_markdown(pkg):
+    b = pkg["budget"]
+    lines = ["# Review package", "",
+             f"- Branch: `{pkg['branch'] or 'DETACHED'}` · HEAD: `{(pkg['head'] or 'none')[:12]}`",
+             f"- Base: `{pkg['base_ref'] or 'none'}` (`{(pkg['merge_base'] or 'none')[:12]}`) · Scope: `{pkg['scope']}` · Dirty: `{pkg['dirty']}`",
+             f"- Budget: {b['used_bytes']} / {b['max_bytes']} bytes · Omitted: {b['omitted_count']}", ""]
+    if pkg["spec"]:
+        lines += [f"## Spec summary ({pkg['spec']['path']})", "", pkg["spec"]["summary"].rstrip(), ""]
+    lines += ["## Changed tracked files", ""]
+    if pkg["tracked_files"]:
+        lines += ["| Status | +/- | Path | Included |", "|---|---|---|---|"]
+        for f in pkg["tracked_files"]:
+            stat = "bin" if f["binary"] else f"+{f['added']}/-{f['removed']}"
+            lines.append(f"| {f['status']} | {stat} | `{f['path']}` | {'yes' if f['included'] else 'no'} |")
+    else:
+        lines.append("None.")
+    lines += ["", "## Untracked files", ""] + ([f"- `{f['path']}` ({f['bytes']} bytes, {'included' if f['included'] else 'omitted'})" for f in pkg["untracked_files"]] or ["None."])
+    lines += ["", "## Overflow manifest", ""] + ([f"- `{o['path']}` ({o['kind']}, {o['bytes']} bytes): {o['reason']}" for o in pkg["overflow"]] or ["None."])
+    lines += ["", "## Unified diff (-U10)", ""]
+    if pkg["diff"]:
+        fn = _fence(pkg["diff"])
+        lines += [f"{fn}diff", pkg["diff"].rstrip("\n"), fn]
+    else:
+        lines.append("No inline tracked diff.")
+    for u in (x for x in pkg["untracked_files"] if x.get("included")):
+        fn = _fence(u["preview"])
+        lines += ["", f"### Untracked: `{u['path']}`", fn, u["preview"].rstrip("\n"), fn]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    bare = bool(raw_argv and (raw_argv[0] not in (*SUBCOMMANDS, "-h", "--help")
+                              or (raw_argv[0] in SUBCOMMANDS and len(raw_argv) == 1 and Path(raw_argv[0]).is_dir())))
+    if bare:
+        raw_argv = ["check", *raw_argv]
+    parser = argparse.ArgumentParser(description="Validate a Brain project workspace or build a bounded Git review package")
+    cmds = parser.add_subparsers(dest="command", required=True)
+    cmds.add_parser("check", help="validate quick or full workspace structure").add_argument("project", type=Path)
+    rev = cmds.add_parser("review-package", help="build a read-only budgeted Git diff package")
+    rev.add_argument("project", type=Path)
+    rev.add_argument("--base", help="base Git ref to diff against via merge-base")
+    rev.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
+    rev.add_argument("--spec", help="optional inside-repo spec path")
+    rev.add_argument("--json", action="store_true", dest="as_json")
+    args = parser.parse_args(raw_argv)
     try:
-        report = check_workspace(args.project)
+        if args.command == "check":
+            report = check_workspace(args.project)
+            print(json.dumps({"findings": report["findings"]} if (bare and report["mode"] == "full") else report, indent=2))
+            return 1 if report["findings"] else 0
+        pkg = build_review_package(args.project, base_ref=args.base, max_bytes=args.max_bytes, spec_path=args.spec)
+        if args.as_json:
+            print(json.dumps(pkg, indent=2))
+        else:
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            sys.stdout.write(render_review_markdown(pkg))
+        return 0
     except (OSError, ValueError) as error:
         print(f"Cannot check the workspace: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2))
-    return 1 if report["findings"] else 0
 
 
 if __name__ == "__main__":
