@@ -1,0 +1,32 @@
+{
+  "name": "uzime-brain",
+  "owner": {
+    "name": "UzimeStudio",
+    "url": "https://github.com/UzimeStudio"
+  },
+  "metadata": {
+    "description": "Official UzimeStudio marketplace manifest for uzime-brain.",
+    "version": "0.2.0"
+  },
+  "plugins": [
+    {
+      "name": "uzime-brain",
+      "source": "./",
+      "version": "0.2.0",
+      "description": "Explicit, source-backed project memory, savepoint continuity, adaptive delivery skills, and OS-sandboxed read-only code review. Run python -B core/scripts/setup.py bootstrap --with-mcp to register the read-only MCP server using real absolute paths.",
+      "license": "MIT",
+      "repository": "https://github.com/UzimeStudio/uzime-brain",
+      "keywords": [
+        "memory",
+        "knowledge-base",
+        "obsidian",
+        "code-review",
+        "savepoint",
+        "mcp",
+        "git"
+      ],
+      "skills": "./core/skills",
+      "agents": "./core/agents"
+    }
+  ]
+}

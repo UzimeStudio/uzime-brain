@@ -1,0 +1,67 @@
+filters:
+  and:
+    - 'file.ext == "md"'
+    - '!file.inFolder("templates")'
+
+properties:
+  title:
+    displayName: Title
+  type:
+    displayName: Type
+  repo:
+    displayName: Repo
+  verified_on:
+    displayName: Verified On
+  review_at:
+    displayName: Review At
+  validity:
+    displayName: Validity
+  source_commit:
+    displayName: Baseline Commit
+  task_source:
+    displayName: Task Source
+
+views:
+  - type: table
+    name: Projects
+    filters:
+      and:
+        - 'type == "project"'
+    order:
+      - file.name
+      - title
+      - repo
+      - verified_on
+      - task_source
+      - file.mtime
+
+  - type: table
+    name: Compiled Notes
+    filters:
+      and:
+        - 'type == "compiled"'
+        - 'validity != "rejected"'
+    order:
+      - file.name
+      - title
+      - repo
+      - verified_on
+      - review_at
+      - validity
+      - source_commit
+
+  - type: table
+    name: Written, Wisdom & Savepoints
+    filters:
+      or:
+        - 'type == "written"'
+        - 'type == "wisdom"'
+        - 'type == "savepoint"'
+    order:
+      - file.name
+      - title
+      - type
+      - repo
+      - validity
+      - review_at
+      - file.mtime

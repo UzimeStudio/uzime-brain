@@ -1,0 +1,463 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / 'core/scripts'
+INSTALL = SCRIPTS / 'install.py'
+sys.path.insert(0, str(SCRIPTS))
+import _tz_win  # noqa: E402
+import setup as setup_mod  # noqa: E402
+
+
+class InstallV2Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.home = self.base / 'home'
+        (self.home / '.claude').mkdir(parents=True)
+        (self.home / '.codex').mkdir(parents=True)
+        self.state = self.base / 'state'
+
+    def write_spec(self, text, name='spec.toml'):
+        path = self.base / name
+        path.write_text(text, encoding='utf-8', newline='\n')
+        return path
+
+    def run_install(self, *args):
+        return subprocess.run(
+            [sys.executable, '-B', str(INSTALL), *map(str, args)],
+            cwd=self.base,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+
+    def plan(self, spec, use_state=False):
+        args = ['plan', spec]
+        if use_state:
+            args.extend(['--state', self.state])
+        result = self.run_install(*args)
+        payload = json.loads(result.stdout) if result.stdout.strip() else json.loads(result.stderr)
+        return result, payload
+
+    def apply(self, spec, plan_hash=None, use_state=False):
+        if plan_hash is None:
+            plan_hash = self.plan(spec, use_state=use_state)[1]['plan_hash']
+        return self.run_install('apply', spec, '--state', self.state, '--plan-hash', plan_hash)
+
+    def status(self, check_drift=True):
+        args = ['status', '--state', self.state]
+        if check_drift:
+            args.append('--check-drift')
+        result = self.run_install(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_copy_file_plan_apply_drift_update_and_rollback(self):
+        src = self.base / 'agent.md'
+        src.write_text('v1 reviewer\n', encoding='utf-8')
+        target = self.home / '.claude/agents/brain-reviewer.md'
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "agent-copy"\n'
+            'kind = "copy"\n'
+            f'target = {json.dumps(str(target))}\n'
+            f'source = {json.dumps(str(src))}\n'
+            'create_folder = true\n'
+        )
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(plan['steps'][0]['action'], 'create_copy')
+        self.assertFalse(target.parent.exists())
+
+        self.assertEqual(self.apply(spec, plan['plan_hash']).returncode, 0)
+        self.assertEqual(target.read_text(encoding='utf-8'), 'v1 reviewer\n')
+        st = self.status(check_drift=True)
+        self.assertFalse(st['has_drift'])
+        item = st['runs'][-1]['items'][0]
+        self.assertTrue(item['present_and_unmodified'])
+        self.assertFalse(item['drifted'])
+
+        # Idempotent re-plan
+        self.assertEqual(self.plan(spec, use_state=True)[1]['steps'][0]['action'], 'unchanged')
+
+        # Source changes -> drift reported as source_changed
+        src.write_text('v2 reviewer\n', encoding='utf-8')
+        st_drift = self.status(check_drift=True)
+        self.assertTrue(st_drift['has_drift'])
+        item = st_drift['runs'][-1]['items'][0]
+        self.assertTrue(item['present_and_unmodified'])
+        self.assertTrue(item['drifted'])
+        self.assertTrue(item['source_changed'])
+        self.assertFalse(item['target_modified'])
+
+        # Replacing copy without --state refuses
+        no_state_res, no_state_plan = self.plan(spec, use_state=False)
+        self.assertEqual(no_state_res.returncode, 1)
+        self.assertEqual(no_state_plan['steps'][0]['action'], 'refuse')
+
+        # Replacing copy WITH --state backs up and updates cleanly
+        upd_res, upd_plan = self.plan(spec, use_state=True)
+        self.assertEqual(upd_res.returncode, 0, upd_res.stderr)
+        self.assertEqual(upd_plan['steps'][0]['action'], 'replace_copy')
+        self.assertEqual(self.apply(spec, upd_plan['plan_hash']).returncode, 0)
+        self.assertEqual(target.read_text(encoding='utf-8'), 'v2 reviewer\n')
+
+        # After update, superseded run 1 does not trigger false has_drift
+        st_after = self.status(check_drift=True)
+        self.assertFalse(st_after['has_drift'])
+        self.assertTrue(st_after['runs'][0]['items'][0]['superseded'])
+        self.assertFalse(st_after['runs'][1]['items'][0]['drifted'])
+
+        # Rollback run 2 restores v1 from backup
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(target.read_text(encoding='utf-8'), 'v1 reviewer\n')
+
+        # Rollback run 1 removes file and empty agents folder
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertFalse(target.exists())
+        self.assertFalse(target.parent.exists())
+
+    def test_copy_directory_tree_update_and_rollback(self):
+        src_dir = self.base / 'skill-src'
+        (src_dir / 'nested').mkdir(parents=True)
+        (src_dir / 'SKILL.md').write_text('skill v1\n', encoding='utf-8')
+        (src_dir / 'nested/ref.md').write_text('ref v1\n', encoding='utf-8')
+        target_dir = self.home / '.claude/skills/demo-skill'
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "skill-copy"\n'
+            'kind = "copy"\n'
+            f'target = {json.dumps(str(target_dir))}\n'
+            f'source = {json.dumps(str(src_dir))}\n'
+            'create_folder = true\n'
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+        self.assertEqual((target_dir / 'nested/ref.md').read_text(encoding='utf-8'), 'ref v1\n')
+
+        (src_dir / 'SKILL.md').write_text('skill v2\n', encoding='utf-8')
+        (src_dir / 'nested/extra.md').write_text('added\n', encoding='utf-8')
+        self.assertEqual(self.apply(spec, use_state=True).returncode, 0)
+        self.assertEqual((target_dir / 'SKILL.md').read_text(encoding='utf-8'), 'skill v2\n')
+        self.assertTrue((target_dir / 'nested/extra.md').is_file())
+
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual((target_dir / 'SKILL.md').read_text(encoding='utf-8'), 'skill v1\n')
+        self.assertFalse((target_dir / 'nested/extra.md').exists())
+
+    def test_copy_external_edit_detected_by_check_drift_and_blocks_overwrite_and_rollback(self):
+        src = self.base / 'agent.md'
+        src.write_text('original\n', encoding='utf-8')
+        target = self.home / '.claude/agent.md'
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "agent-copy"\n'
+            'kind = "copy"\n'
+            f'target = {json.dumps(str(target))}\n'
+            f'source = {json.dumps(str(src))}\n'
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+
+        target.write_text('user edited this\n', encoding='utf-8')
+        st = self.status(check_drift=True)
+        self.assertTrue(st['has_drift'])
+        item = st['runs'][-1]['items'][0]
+        self.assertFalse(item['present_and_unmodified'])
+        self.assertTrue(item['drifted'])
+        self.assertTrue(item['target_modified'])
+        self.assertIn('target_modified', item['drift_reasons'])
+
+        # Plan refuses to replace hand-edited copy
+        res, plan = self.plan(spec, use_state=True)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+
+        # Rollback refuses and preserves user edit
+        rb = self.run_install('rollback', '--state', self.state)
+        self.assertEqual(rb.returncode, 1)
+        self.assertEqual(target.read_text(encoding='utf-8'), 'user edited this\n')
+
+    def test_copy_rejected_on_schema_v1_and_self_nested_target_rejected(self):
+        src = self.base / 'folder'
+        src.mkdir()
+        (src / 'a.txt').write_text('hi\n', encoding='utf-8')
+        v1 = self.write_spec(
+            'schema_version = 1\n\n'
+            '[[item]]\nid = "c"\nkind = "copy"\n'
+            f'target = {json.dumps(str(self.home / ".claude/c"))}\n'
+            f'source = {json.dumps(str(src))}\n',
+            'v1.toml',
+        )
+        res = self.run_install('plan', v1)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('schema_version = 2', res.stderr)
+
+        nested = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "c"\nkind = "copy"\n'
+            f'target = {json.dumps(str(src / "sub"))}\n'
+            f'source = {json.dumps(str(src))}\n',
+            'nested.toml',
+        )
+        res, plan = self.plan(nested)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+
+    def test_hash_managed_block_for_toml_preserves_user_config_and_detects_drift(self):
+        config_toml = self.home / '.codex/config.toml'
+        original = (
+            '# User Codex config\n'
+            'model = "gpt-5"\n\n'
+            '[mcp_servers.other]\n'
+            "command = 'other-tool'\n"
+        )
+        config_toml.write_text(original, encoding='utf-8', newline='\n')
+        block_src = self.base / 'mcp.toml'
+        block_src.write_text(
+            '[mcp_servers.uzime-brain]\n'
+            "command = 'C:\\Python312\\python.exe'\n"
+            "args = ['-B', 'C:\\brain\\core\\scripts\\mcp.py', '--vault', 'C:\\vault']\n",
+            encoding='utf-8',
+            newline='\n',
+        )
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "mcp-codex"\n'
+            'kind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\n'
+            f'source = {json.dumps(str(block_src))}\n'
+        )
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(plan['steps'][0]['action'], 'append_block')
+        self.assertEqual(plan['steps'][0]['marker_style'], 'hash')
+
+        self.assertEqual(self.apply(spec, plan['plan_hash']).returncode, 0)
+        text = config_toml.read_text(encoding='utf-8')
+        self.assertIn('# BEGIN uzime-brain:mcp-codex sha256=', text)
+        self.assertIn('# END uzime-brain:mcp-codex', text)
+        self.assertNotIn('<!-- BEGIN', text)
+
+        parsed = tomllib.loads(text)
+        self.assertEqual(parsed['model'], 'gpt-5')
+        self.assertEqual(parsed['mcp_servers']['other']['command'], 'other-tool')
+        self.assertEqual(parsed['mcp_servers']['uzime-brain']['command'], 'C:\\Python312\\python.exe')
+        self.assertEqual(parsed['mcp_servers']['uzime-brain']['args'][1], 'C:\\brain\\core\\scripts\\mcp.py')
+
+        # Re-apply is idempotent
+        again = self.apply(spec)
+        self.assertEqual(json.loads(again.stdout)['status'], 'nothing_to_do')
+
+        # Clean drift status
+        self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+        # Hand-edit inside managed hash block is caught
+        saved = config_toml.read_text(encoding='utf-8')
+        config_toml.write_text(saved.replace('gpt-5', 'gpt-5').replace('C:\\vault', 'C:\\hacked'), encoding='utf-8')
+        drift = self.status(check_drift=True)
+        self.assertTrue(drift['has_drift'])
+        self.assertTrue(drift['runs'][-1]['items'][0]['target_modified'])
+        self.assertEqual(self.plan(spec)[1]['steps'][0]['action'], 'refuse')
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 1)
+
+        # Restore managed block, then update source -> replace_block
+        config_toml.write_text(saved, encoding='utf-8')
+        block_src.write_text(
+            '[mcp_servers.uzime-brain]\n'
+            "command = 'C:\\Python313\\python.exe'\n"
+            "args = ['-B', 'C:\\brain\\core\\scripts\\mcp.py', '--vault', 'C:\\vault2']\n",
+            encoding='utf-8',
+            newline='\n',
+        )
+        self.assertEqual(self.plan(spec)[1]['steps'][0]['action'], 'replace_block')
+        self.assertEqual(self.apply(spec).returncode, 0)
+        parsed2 = tomllib.loads(config_toml.read_text(encoding='utf-8'))
+        self.assertEqual(parsed2['mcp_servers']['uzime-brain']['command'], 'C:\\Python313\\python.exe')
+        self.assertEqual(parsed2['model'], 'gpt-5')
+
+        # Roll back twice restores exact original bytes
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(config_toml.read_text(encoding='utf-8'), original)
+
+    def test_hash_block_preserves_crlf_and_refuses_malformed_marker(self):
+        config_toml = self.home / '.codex/config.toml'
+        config_toml.write_bytes(b'model = "gpt-5"\r\n')
+        block_src = self.base / 'b.toml'
+        block_src.write_text("[mcp_servers.test]\ncommand = 'py'\n", encoding='utf-8')
+        spec = self.write_spec(
+            'schema_version = 2\n\n[[item]]\nid = "mcp-test"\nkind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\n'
+            f'source = {json.dumps(str(block_src))}\n'
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+        raw = config_toml.read_bytes()
+        self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(config_toml.read_bytes(), b'model = "gpt-5"\r\n')
+
+        config_toml.write_text('# BEGIN uzime-brain:mcp-test sha256=bad\n', encoding='utf-8')
+        self.assertEqual(self.plan(spec)[1]['steps'][0]['action'], 'refuse')
+
+    def test_hash_block_prefix_ids_and_trailing_end_garbage(self):
+        config_toml = self.home / '.codex/config.toml'
+        src_long = self.base / 'long.toml'
+        src_short = self.base / 'short.toml'
+        src_long.write_text("[mcp_servers.a]\ncommand = 'a'\n", encoding='utf-8')
+        src_short.write_text("[mcp_servers.b]\ncommand = 'b'\n", encoding='utf-8')
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "mcp-codex"\nkind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\nsource = {json.dumps(str(src_long))}\n\n'
+            '[[item]]\nid = "mcp"\nkind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\nsource = {json.dumps(str(src_short))}\n',
+            'prefix-ids.toml',
+        )
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([s['action'] for s in plan['steps']], ['create_file', 'append_block'])
+        self.assertEqual(self.apply(spec, plan['plan_hash']).returncode, 0)
+        parsed = tomllib.loads(config_toml.read_text(encoding='utf-8'))
+        self.assertEqual(sorted(parsed['mcp_servers']), ['a', 'b'])
+
+        # Trailing garbage on # END line is treated as tampered/malformed
+        tampered = config_toml.read_text(encoding='utf-8').replace('# END uzime-brain:mcp\n', '# END uzime-brain:mcp extra\n')
+        config_toml.write_text(tampered, encoding='utf-8')
+        self.assertEqual(self.plan(spec)[1]['steps'][1]['action'], 'refuse')
+        self.assertTrue(self.status(check_drift=True)['has_drift'])
+
+    def test_stray_marker_alongside_valid_block_is_refused(self):
+        config_toml = self.home / '.codex/config.toml'
+        src = self.base / 'mcp.toml'
+        src.write_text("[mcp_servers.a]\ncommand = 'a'\n", encoding='utf-8')
+        spec = self.write_spec(
+            'schema_version = 2\n\n[[item]]\nid = "mcp"\nkind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\nsource = {json.dumps(str(src))}\n',
+            'stray-alongside.toml',
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+        valid_text = config_toml.read_text(encoding='utf-8')
+        # Add stray # BEGIN marker for the same id outside the valid block
+        config_toml.write_text(valid_text + '# BEGIN uzime-brain:mcp sha256=deadbeef\n', encoding='utf-8')
+        src.write_text("[mcp_servers.a]\ncommand = 'b'\n", encoding='utf-8')
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(plan['steps'][0]['action'], 'refuse')
+        self.assertIn('malformed or duplicate', plan['steps'][0]['reason'])
+        self.assertTrue(self.status(check_drift=True)['has_drift'])
+        self.assertFalse(self.status(check_drift=False)['runs'][-1]['items'][0]['present_and_unmodified'])
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 1)
+
+    def test_check_drift_detects_broken_link_and_modified_html_block(self):
+        skill_src = self.base / 'my-skill'
+        skill_src.mkdir()
+        (skill_src / 'SKILL.md').write_text('hello\n', encoding='utf-8')
+        skills_dir = self.home / '.claude/skills'
+        skills_dir.mkdir()
+        link_target = skills_dir / 'my-skill'
+
+        md_src = self.base / 'rules.md'
+        md_src.write_text('rule one\n', encoding='utf-8')
+        md_target = self.home / '.claude/CLAUDE.md'
+
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "sk"\nkind = "link"\n'
+            f'target = {json.dumps(str(link_target))}\nsource = {json.dumps(str(skill_src))}\n\n'
+            '[[item]]\nid = "rl"\nkind = "block"\n'
+            f'target = {json.dumps(str(md_target))}\nsource = {json.dumps(str(md_src))}\n'
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+        self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+        # Break link by removing source dir and edit HTML managed block
+        shutil.rmtree(skill_src)
+        md_target.write_text(md_target.read_text(encoding='utf-8').replace('rule one', 'rule TWO'), encoding='utf-8')
+
+        st = self.status(check_drift=True)
+        self.assertTrue(st['has_drift'])
+        by_target = {item['target']: item for item in st['runs'][-1]['items']}
+        self.assertTrue(by_target[str(link_target)]['drifted'])
+        self.assertIn('broken_link', by_target[str(link_target)]['drift_reasons'])
+        self.assertTrue(by_target[str(md_target)]['drifted'])
+        self.assertIn('target_modified', by_target[str(md_target)]['drift_reasons'])
+
+    def test_json_string_list_allowed_in_v2_and_rolls_back(self):
+        mcp_json = self.home / '.claude/mcp.json'
+        mcp_json.write_text(json.dumps({'mcpServers': {'existing': {'command': 'x'}}}, indent=2) + '\n', encoding='utf-8')
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "mcp-claude"\nkind = "json"\n'
+            f'target = {json.dumps(str(mcp_json))}\n'
+            '[item.set]\n'
+            '"mcpServers.uzime-brain.command" = "C:\\\\Python312\\\\python.exe"\n'
+            '"mcpServers.uzime-brain.args" = ["-B", "C:\\\\brain\\\\core\\\\scripts\\\\mcp.py"]\n'
+        )
+        self.assertEqual(self.apply(spec).returncode, 0)
+        data = json.loads(mcp_json.read_text(encoding='utf-8'))
+        self.assertIn('existing', data['mcpServers'])
+        self.assertEqual(data['mcpServers']['uzime-brain']['args'], ['-B', 'C:\\brain\\core\\scripts\\mcp.py'])
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(json.loads(mcp_json.read_text(encoding='utf-8')), {'mcpServers': {'existing': {'command': 'x'}}})
+
+        bad = self.write_spec(
+            'schema_version = 2\n\n[[item]]\nid = "bad"\nkind = "json"\n'
+            f'target = {json.dumps(str(mcp_json))}\n[item.set]\n"a" = [1, 2]\n',
+            'bad-list.toml',
+        )
+        self.assertEqual(self.run_install('plan', bad).returncode, 1)
+
+
+class WindowsTimeZoneTests(unittest.TestCase):
+    def test_cldr_mapping_covers_common_zones_and_valid_iana_names(self):
+        self.assertEqual(_tz_win.WINDOWS_TO_IANA['Turkey Standard Time'], 'Europe/Istanbul')
+        self.assertEqual(_tz_win.WINDOWS_TO_IANA['UTC'], 'UTC')
+        self.assertEqual(_tz_win.WINDOWS_TO_IANA['Coordinated Universal Time'], 'UTC')
+        self.assertEqual(_tz_win.WINDOWS_TO_IANA['Pacific Standard Time'], 'America/Los_Angeles')
+        for win_name, iana in _tz_win.WINDOWS_TO_IANA.items():
+            self.assertRegex(iana, setup_mod.TIME_ZONE, f'{win_name} -> {iana}')
+
+    def test_detect_windows_time_zone_reads_registry_and_handles_errors(self):
+        class FakeKey:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        fake_winreg = types.SimpleNamespace(
+            HKEY_LOCAL_MACHINE=1,
+            OpenKey=lambda root, subkey: FakeKey(),
+            QueryValueEx=lambda key, name: ('Turkey Standard Time', 1),
+        )
+        with patch.dict(sys.modules, {'winreg': fake_winreg}):
+            self.assertEqual(_tz_win.detect_windows_time_zone(), 'Europe/Istanbul')
+
+        fake_unknown = types.SimpleNamespace(
+            HKEY_LOCAL_MACHINE=1,
+            OpenKey=lambda root, subkey: FakeKey(),
+            QueryValueEx=lambda key, name: ('Mars Standard Time', 1),
+        )
+        with patch.dict(sys.modules, {'winreg': fake_unknown}):
+            self.assertIsNone(_tz_win.detect_windows_time_zone())
+
+        result = setup_mod.detect_time_zone({}, '/nonexistent/localtime', '/nonexistent/timezone', fallback=lambda: 'Europe/Istanbul')
+        self.assertEqual(result, {'value': 'Europe/Istanbul', 'source': 'Windows registry (TimeZoneKeyName)'})
+
+
+if __name__ == '__main__':
+    unittest.main()
