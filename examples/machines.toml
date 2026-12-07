@@ -1,0 +1,14 @@
+# Fictional machine-local repository mapping (schema v1).
+# Pass explicitly with --machines path/to/machines.toml (conventional location: ~/.config/uzime-brain/machines.toml).
+schema_version = 1
+
+[workspace]
+project_root = "repos"
+
+[repos.demo]
+path = "demo"
+
+# Optional per-vault override applied only when brain.toml sets vault.id = "fictional-studio".
+# Repositories declared in brain.toml (such as `ledger`) that are omitted here stay in `unmapped_repos`.
+[vaults.fictional-studio.repos.demo]
+path = "demo"
