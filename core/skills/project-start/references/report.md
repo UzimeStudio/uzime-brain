@@ -16,8 +16,8 @@ answers given before the write gate; it asks nothing new except whether to accep
 7. **First work:** link `docs/implementation-plan.md` and name the first work package and its backlog id; its spec is created later through ANALYZE. For an empty folder it starts the walking skeleton: a thin slice through every layer that sets up the tools and makes the planned verification steps real. For existing code it is the first change the developer named, or a question about it.
 8. **Phases:** link `docs/roadmap.md` and list all accepted phase ids in dependency order, including the first work, each with its `B-n` entry in `specs/backlog.md`. Link significant decision records; do not duplicate the roadmap or implementation plan.
 9. **Next:** one line with the command that starts that work in the chosen mode:
-   - lite: `Next: /new-feature "<first work>"`
-   - strict: `Next: /feature-analyze "<first work>"` in an Analyst session
+   - lite: `Next: /build-feature "<first work>"`
+   - strict: `Next: /build-feature "<first work>"` in an Analyst session
    - Codex uses the same names with `$` instead of `/`.
 
 ## The report gate

@@ -189,10 +189,10 @@ class SpecTests(SetupBase):
 
     def test_process_skills_are_linked_together_or_not_at_all(self):
         folder = f'claude={self.home / ".claude/skills"}'
-        partial = self.run_setup('skills', '--skill', 'new-feature', '--folder', folder, '--output', self.base / 'partial.toml')
+        partial = self.run_setup('skills', '--skill', 'build-feature', '--folder', folder, '--output', self.base / 'partial.toml')
         self.assertEqual(partial.returncode, 2)
         self.assertIn('process skills', partial.stderr)
-        family = ['new-feature', 'feature-analyze', 'feature-plan', 'feature-build', 'feature-review', 'feature-verify', 'change-request', 'fix-bug']
+        family = ['build-feature', 'brain-review', 'fix-bug']
         args = [arg for name in family for arg in ('--skill', name)]
         self.assertEqual(self.run_setup('skills', *args, '--folder', folder, '--output', self.base / 'all.toml').returncode, 0)
 

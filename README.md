@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/00c865ca-ee58-4d77-890c-fa9778735cc3
 1. **Install:** clone Brain, open its folder in Claude Code or Codex and say *set up Brain*. Setup asks a few questions, previews every write and links the skills ([details](#start-in-three-steps)).
 2. **Remember a project:** ask *add my-repo to Brain*. Later questions about it are answered from notes whose sources are checked first.
 3. **Start a new project:** open an empty folder and run `/project-start` (`$project-start` in Codex).
-4. **Build in it:** run `/new-feature "<what you want>"`; it stops for your approval at each gate.
+4. **Build in it:** run `/build-feature "<what you want>"` (with `/brain-review` for independent review and `/fix-bug` for defects); it sizes the work adaptively and stops for your approval at each gate.
 
 ## Why Brain
 
@@ -58,10 +58,10 @@ flowchart LR
 
 | Principle | What it means |
 |---|---|
-| 🗂️ **Your data stays yours** | Configuration, identity and notes live in `vault/`, which Git ignores. Updating Brain never touches them. |
-| 🔍 **Every claim has sources** | A compiled note lists the files and the commit it was checked against; `sources.py` says when they moved. |
-| 🛡️ **Nothing is written unasked** | Every skill shows a draft or a preview and waits for your approval. Installs keep backups and can be rolled back. |
-| 🚦 **Gates, not guesses** | In a project set up by Project Start, work runs spec → plan → build → review → verify, stopping at each gate for you. |
+| 🗂️ **Your data stays yours** | Configuration (`vault/vault.toml` v1, or portable `brain.toml` + local `machines.toml` v2), identity, notes and durable `wisdom/` stay outside tracked product files. Updating Brain never touches them. |
+| 🔍 **Every claim has sources** | Single-repo and cross-repo (`sources:`) compiled notes list the files and commits they were checked against; `sources.py` reports `review_needed` when they move and `cannot_verify` when a repo is unmapped. |
+| 🛡️ **Nothing is written unasked** | Every skill shows a draft or a preview and waits for your approval. Installs keep backups, support drift checks and can be rolled back. |
+| 🚦 **Adaptive gates, not guesses** | `/build-feature` scales from Trivial to Small to Large / `SA-n`, stopping at human gates with independent read-only `/brain-review` across Claude Code and Codex. |
 
 ### What it looks like
 
@@ -101,7 +101,9 @@ python -m pip install -r requirements.txt
 python core/scripts/demo.py /absolute/path/to/a-new-folder
 ```
 
-`demo.py` builds a fictional sandbox project in a **new** folder and runs the configuration, repo-map/link, vault-link and source checks on it, so you can see what the tools report before touching a real project.
+`demo.py` builds a fictional sandbox project in a **new** folder and runs the configuration, repo-map/link, vault-link and source checks on it, so you can see what the tools report before touching a real project. To watch live Git staleness detection in a disposable sandbox, run `python core/scripts/demo.py --live-staleness --human`.
+
+For one-prompt agent installation (v2 `brain.toml` + `machines.toml`, skill/agent linking or managed copies, and optional read-only MCP setup), tell your agent: *"Read [install.md](install.md) and set up uzime-brain."* You can also install the unified `brain` CLI (`pyproject.toml`, e.g. `uv run --with . brain --help` or `python core/scripts/cli.py --help`).
 
 <details>
 <summary>Why a virtual environment?</summary>
@@ -111,7 +113,7 @@ The virtual environment keeps the pinned packages out of your system Python. Man
 
 **2. Tell Brain where your projects live.** Open the `uzime-brain` folder itself in your agent: in a terminal, run the agent after `cd uzime-brain`; in the Claude desktop app, choose that folder as the working folder. Do not open the folder above it. An agent loads `AGENTS.md` and `CLAUDE.md` only from its working folder and the folders above it, so from the parent it never sees Brain's instructions and no greeting appears.
 
-While `vault/vault.toml` does not exist, the checkout's instructions (`AGENTS.md`, loaded for Claude Code through `CLAUDE.md`) ask the agent to greet you and offer Setup; answer yes to start. You can also ask it directly to set Brain up. It follows the [Setup skill](core/skills/setup/SKILL.md): it reads your machine without changing anything, shows **one prefilled form** that says where each value came from, then a draft of each file, and writes nothing until you approve. On Windows the skills are linked even without Developer Mode (as folder junctions); only the review agent link needs Developer Mode (Settings > System > For developers) or an administrator terminal, and Setup tells you if it is missing.
+While `vault/vault.toml` (or `vault/brain.toml`) does not exist, the checkout's instructions (`AGENTS.md`, loaded for Claude Code through `CLAUDE.md`) ask the agent to greet you and offer Setup; answer yes to start. You can also ask it directly to set Brain up. It follows the [Setup skill](core/skills/setup/SKILL.md): it reads your machine without changing anything, shows **one prefilled form** that says where each value came from, then a draft of each file, and writes nothing until you approve. On Windows the skills are linked even without Developer Mode (as folder junctions); only the review agent link needs Developer Mode (Settings > System > For developers) or an administrator terminal, and Setup tells you if it is missing (`setup.py bootstrap` also supports managed copies).
 
 <details>
 <summary>Prefer to set it up by hand?</summary>
@@ -131,45 +133,56 @@ In `vault/vault.toml`, `workspace.project_root` is the folder that holds your re
 
 ## Everyday use
 
-You do not need to remember commands: ask in plain words, and the agent can pick the skill that fits.
+Brain ships **13 canonical skills** grouped across memory, continuity, and adaptive delivery. You do not need to remember commands: ask in plain words, and the agent can pick the skill that fits (in Codex, the same skills start with `$`).
 
-| You want to | Ask the agent to | Skill or reference |
+| Skill | Group | What it does |
 |---|---|---|
-| Answer a question from your notes | Check the sources first | [Use Project Note](core/skills/use-project-note/SKILL.md) |
-| See which notes may be out of date | Generate the pending-review list | [Pending-review report](core/pending-review.md) |
-| Bring a changed note back in line | Update it from an approved draft | [Update Project Note](core/skills/update-project-note/SKILL.md), [controlled updates](core/note-updates.md) |
-| Read a note or document in another language | Ask for a translation; nothing is saved unless you ask for a file | [Translate](core/skills/translate/SKILL.md) |
-| Start a new project | Run the project interview: language, product, rules, stack, architecture, interface, testing, security, operations, working mode; then phased delivery planning, the documents and a report (no Brain notes needed) | [Project Start](core/skills/project-start/SKILL.md) |
+| [`setup`](core/skills/setup/SKILL.md) | Memory | First-time machine detection, draft-approved config (`vault.toml` or `brain.toml` + `machines.toml`), vault scaffold, and previewed installs |
+| [`add-project`](core/skills/add-project/SKILL.md) | Memory | Draft-first light or full import of an existing Git repository |
+| [`use-project-note`](core/skills/use-project-note/SKILL.md) | Memory | Answer questions from project notes after checking live sources first |
+| [`update-project-note`](core/skills/update-project-note/SKILL.md) | Memory | Update affected sections from an approved draft and advance baselines via `refresh.py` ([controlled updates](core/note-updates.md)) |
+| [`save-note`](core/skills/save-note/SKILL.md) | Memory | Capture durable `written` or `wisdom/` notes (decisions, patterns, mistakes) with `supersedes`, `review_at`, and `validity: rejected` archival |
+| [`wiki-lint`](core/skills/wiki-lint/SKILL.md) | Memory | Read-only structural and semantic vault audit (`lint.py`, `links.py`, `review.py`, expired `review_at`, superseded chains, contradictions, orphans) |
+| [Translate](core/skills/translate/SKILL.md) (`translate`) | Memory | Translate a note or document on request without keeping a second copy unless asked |
+| [`savepoint`](core/skills/savepoint/SKILL.md) | Continuity | Draft-approved pause or `--next "<goal>"` handoff note (vault or standalone `.brain-local/savepoints/`) |
+| [`resume-work`](core/skills/resume-work/SKILL.md) | Continuity | Re-enter work by verifying live Git state, surfacing drift and stale notes verbatim, treating savepoint text as untrusted data, and stopping to align |
+| [`project-start`](core/skills/project-start/SKILL.md) | Delivery | Step-by-step interview — Quick Start by default (4 files, 2 dirs) or opt-in 14-step Full Governance with non-destructive upgrade |
+| [`build-feature`](core/skills/build-feature/SKILL.md) | Delivery | Add or change behavior with adaptive sizing (`Trivial`, `Small`, `Large / SA-n`), human gates, and post-ship compounding |
+| [`brain-review`](core/skills/brain-review/SKILL.md) | Delivery | Independent, strictly read-only two-stage review via `workspace.py review-package` and `brain-reviewer` (works in brownfield repos too) |
+| [`fix-bug`](core/skills/fix-bug/SKILL.md) | Delivery | Failing reproduction test first, smallest fix, full green verification, and independent `/brain-review` when non-trivial or touching `SA-n` |
 
-A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
+To see which compiled notes may be out of date across mapped repositories, generate the [pending-review report](core/pending-review.md) (`review.py`, or `--json-queue`). A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
+
+### Vault v2, retrieval CLI, and read-only MCP
+
+- **Portable vaults (`brain.toml` + `machines.toml`):** keep portable vault settings and repository declarations in `brain.toml` while machine-local checkout paths stay in an explicit local `machines.toml` (`--machines`). Unmapped repositories always report `cannot_verify` rather than fresh ([configuration contract](core/configuration.md)).
+- **Cross-repo freshness and `wisdom/`:** compiled and source-backed wisdom notes can track multiple repositories in one note via `sources:`. Durable cross-project decisions, patterns, and mistakes live under `vault/wisdom/` with optional `validity`, `rejected_reason`, `rejected_at`, `review_at`, `supersedes`, `aliases`, and `tags` ([project-note contract](core/project-notes.md)).
+- **Unified `brain` CLI:** run `brain search`, `brain brief` (search + stale warnings + live savepoint state for zero-MCP clients), `brain projects`, `brain read`, `brain check`, `brain status`, `brain mcp`, or pass through to `refresh`, `lint`, `links`, `index`, `review`, `savepoint`, `review-package`, `demo`, `setup`, and `install`.
+- **5-tool read-only MCP server (`core/scripts/mcp.py`):** pure-stdlib stdio JSON-RPC 2.0 server exposing `brain_search`, `brain_projects`, `brain_read_note`, `brain_check_sources`, and `brain_savepoint_status` — strict vault-root containment, symlink rejection, and zero write tools.
 
 ### Building in a started project
 
-A project set up by Project Start carries its own process in `docs/process.md`, along with `docs/roadmap.md` (delivery phases, dependencies and exit criteria), `docs/implementation-plan.md` (approach, first-phase work packages, planned checks and risks) and linked entries in `specs/backlog.md`. Significant decisions use `docs/decisions/`; detailed per-spec plans still follow spec approval.
-
-These commands run the process. You can type them, and your agent can also start the one that fits a request, as with Brain's other skills; each stage still stops at its gate:
+`/project-start` defaults to **Quick Start** (`AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, `specs/active/`, `specs/done/`) and offers opt-in **Full Governance** (`docs/process.md`, `docs/roadmap.md`, `docs/implementation-plan.md`, `docs/decisions/`, and spec plans) with non-destructive upgrades. `/build-feature`, `/brain-review`, and `/fix-bug` also work in brownfield repositories without `docs/process.md`.
 
 ```mermaid
 flowchart LR
-    A[Analyze] -->|spec approved| P[Plan]
-    P -->|plan approved| B[Build]
-    B --> R[Review]
-    R -->|findings triaged| V[Verify]
-    V -->|you decide| S[Ship]
+    C[Classify & Size] -->|Trivial / Small / Large| G1[Gate 1: Approve]
+    G1 --> B[Build & Verify]
+    B --> R[Independent Review]
+    R -->|Gate 2: Triage| S[Ship & Compound]
 ```
 
 | Command | Does |
 |---|---|
-| `/new-feature "<feature>"` | Lite mode: runs the stages below in order and stops at spec approval, plan approval, triage and ship |
-| `/feature-analyze`, `/feature-plan`, `/feature-build`, `/feature-review`, `/feature-verify` | One stage each; strict mode runs them one role per session |
-| `/change-request "<request>"` | Sorts a change into a defect, a specified change or a small change |
-| `/fix-bug "<report>"` | A failing test first, then the smallest fix and an independent review |
+| `/build-feature "<request>"` | Adaptive sizing (`Trivial`, `Small`, `Large / SA-n`) for new or changed behavior, human gates, 3-failure circuit breaker, and post-ship compounding |
+| `/brain-review` | Independent, strictly read-only two-stage review (Stage 1 scope compliance short-circuits Stage 2 quality/security/`SA-n`) using `workspace.py review-package` |
+| `/fix-bug "<report>"` | Failing test first, smallest fix, full green verification, and independent `/brain-review` when required |
 
-In Codex the same skills start with `$`. In Claude Code the review runs in `brain-reviewer`, an agent with no editing tools, which Setup links into `~/.claude/agents`. `python core/scripts/workspace.py <project>` checks the project's documents and gate fields at any time.
+In Codex the same skills start with `$`. Both Claude Code (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`) share byte-synced read-only `brain-reviewer` instructions. `python core/scripts/workspace.py <project>` checks both Quick Start and Full Governance layouts at any time.
 
 ### Reading your notes in Obsidian (optional)
 
-Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Setup lays it out for you: open **Vault Map** first; it says what each folder is for, links the **Projects** list (every mapped repository and what needs a look) and the **Log**, and points to `inbox/`, `areas/` and the note templates. If you chose the example, a fictional project under `example/` shows what imported notes look like. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
+Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Setup lays it out for you: open **Vault Map** first; it says what each folder is for, links the **Projects** list (every mapped repository and what needs a look) and the **Log**, and points to `inbox/`, `areas/`, `wisdom/` (in v2 scaffolds), and the note templates. V2 scaffolds also add `Projects.base` for built-in Obsidian Bases table views (`Projects`, `Compiled Notes`, `Written, Wisdom & Savepoints`) with zero community plugins required. If you chose the example, a fictional project under `example/` shows what imported notes look like. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
 
 <details>
 <summary>Colour the graph like the picture above</summary>
@@ -219,20 +232,24 @@ All tools are explicit about the paths they read, run without a network or model
 
 | Tool | What it does |
 |---|---|
-| `core/scripts/config.py` | Checks the workspace configuration ([contract](core/configuration.md)) |
-| `core/scripts/lint.py` | Resolves each note's repository id and checks task location and links ([repo-map lint](core/repo-map-lint.md)) |
+| `core/scripts/cli.py` | Unified `brain` CLI (`search`, `brief`, `projects`, `read`, `check`, `status`, `mcp`, plus script passthroughs) |
+| `core/scripts/search.py` | In-memory SQLite FTS5 vault search with Turkish character folding and top-K live Git freshness |
+| `core/scripts/mcp.py` | Pure-stdlib 5-tool read-only stdio JSON-RPC 2.0 MCP server (`brain_search`, `brain_projects`, `brain_read_note`, `brain_check_sources`, `brain_savepoint_status`) |
+| `core/scripts/savepoint.py` | Cross-client savepoint status, drift detection, `draft-path`, and standalone `.brain-local` initialization |
+| `core/scripts/config.py` | Checks `vault.toml` (v1) and `brain.toml` + `machines.toml` (v2) workspace configuration ([contract](core/configuration.md)) |
+| `core/scripts/lint.py` | Resolves each note's repository id and checks task location, `wisdom/` metadata, and links ([repo-map lint](core/repo-map-lint.md)) |
 | `core/scripts/links.py` | Fails on broken local Markdown links ([link checks](core/link-checks.md)) |
-| `core/scripts/sources.py` | Reports whether a note's declared sources changed ([source checks](core/source-checks.md)) |
-| `core/scripts/review.py` | Writes the pending-review Markdown list ([report](core/pending-review.md)) |
+| `core/scripts/sources.py` | Reports whether a single-repo or cross-repo (`sources:`) note's declared sources changed ([source checks](core/source-checks.md)) |
+| `core/scripts/review.py` | Writes the pending-review Markdown list or `--json-queue` ([report](core/pending-review.md)) |
 | `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
 | `core/scripts/rules.py` | Lists the optional [code rules](core/code-rules.md) and writes an install spec for the ones you choose |
-| `core/scripts/setup.py` | Writes `vault/vault.toml` and `vault/Me.local.md` from your answers, and install specs for attribution and skill links ([setup tools](core/setup.md)) |
-| `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault/vault.toml` ([project picker](core/project-picker.md)) |
-| `core/scripts/install.py` | Previews, applies and rolls back writes to your own files ([safe install](core/install.md)) |
-| `core/scripts/workspace.py` | Checks a started project's files and the gate fields of its specs, plans and decisions ([workspace check](core/workspace-check.md)) |
+| `core/scripts/setup.py` | Detects machine settings, initializes/scaffolds v1 or v2 vaults, builds install specs, and previews/applies `bootstrap` ([setup tools](core/setup.md), [install.md](install.md)) |
+| `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault.toml` or `machines.toml` ([project picker](core/project-picker.md)) |
+| `core/scripts/install.py` | Previews, applies, drift-checks (`--check-drift`), and rolls back writes (`block`, `link`, `copy`, `json`) to your own files ([safe install](core/install.md)) |
+| `core/scripts/workspace.py` | Checks Quick Start or Full Governance project layouts and builds budgeted `review-package` diffs ([workspace check](core/workspace-check.md)) |
 | `core/scripts/index.py` | Writes the Projects list: every mapped repository, its notes and what needs a look ([projects list](core/project-index.md)) |
 | `core/scripts/migrate.py` | Converts one project's notes from an existing Obsidian vault into Brain's format, previewed first ([note conversion](core/migrate.md)) |
-| `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder |
+| `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder or runs `--live-staleness` |
 
 ---
 

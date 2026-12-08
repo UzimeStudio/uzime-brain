@@ -281,8 +281,14 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(check_payload["summary"]["no_tracked_source_change_detected"], 1)
 
         self.assertTrue(frames[8]["result"]["isError"])
+        self.assertFalse(frames[9]["result"]["isError"])
         sp_payload = json.loads(frames[9]["result"]["content"][0]["text"])
-        self.assertIn("error", sp_payload)
+        self.assertEqual(sp_payload["storage_mode"], "vault")
+        self.assertEqual(sp_payload["repo_id"], "demo")
+        self.assertEqual(sp_payload["savepoint_count"], 1)
+        self.assertEqual(sp_payload["latest_savepoint"]["filename"], "2026-03-01-auth.md")
+        self.assertEqual(sp_payload["git"]["head"], self.commit)
+        self.assertEqual(sp_payload["stale_notes"]["state"], "checked")
         self.assertTrue(frames[10]["result"]["isError"])
         self.assertEqual(frames[11]["result"], {})
 
@@ -402,6 +408,13 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(payload["branch"], "main")
         self.assertEqual(captured["project_path"], self.repo)
         self.assertTrue(captured["brief"])
+
+    def test_savepoint_status_reports_missing_module_gracefully(self):
+        with mock.patch.dict(sys.modules, {"savepoint": None}):
+            payload, is_error = mcp.savepoint_status(self.vault, "demo", brief=True)
+        self.assertTrue(is_error)
+        self.assertFalse(payload["available"])
+        self.assertIn("error", payload)
 
 
 if __name__ == "__main__":

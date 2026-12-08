@@ -4,8 +4,18 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Portable v2 vault configuration (`brain.toml` + explicit local `machines.toml` via `--machines`), durable `wisdom/` note layer with optional lifecycle metadata (`validity`, `rejected_reason`, `rejected_at`, `review_at`, `supersedes`, `aliases`, `tags`), and cross-repo contract freshness (`sources:`) where unmapped repositories report `cannot_verify`.
+- Pure-stdlib retrieval and interface layer: Turkish-folded in-memory SQLite FTS5 search (`core/scripts/search.py`) with top-K live Git freshness, 5-tool strictly read-only stdio JSON-RPC 2.0 MCP server (`core/scripts/mcp.py`), and unified `brain` CLI (`core/scripts/cli.py`, `pyproject.toml`) including `brain brief` for zero-MCP clients.
+- Cross-client continuity and dual-client review: `core/scripts/savepoint.py`, `/savepoint` and `/resume-work` skills (named to avoid colliding with built-in `/resume`), and byte-synced read-only `brain-reviewer` definitions for Claude Code (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`).
+- Adaptive delivery and wiki skills: `/build-feature` (Trivial, Small, Large / `SA-n` lanes with 3-failure circuit breaker), `/brain-review` (two-stage short-circuit review, named to avoid built-in `/review`), `/save-note`, and `/wiki-lint`, plus Quick Start / Full Governance modes and `workspace.py review-package`.
+- Safe installer v2 (`kind = "copy"`, `--check-drift`, managed TOML comment blocks for Codex MCP), `setup.py bootstrap`, one-prompt root `install.md`, `.claude-plugin` manifest, Obsidian `Projects.base` views (v2 scaffold), and `demo.py --live-staleness`.
+- Shared stdlib helper module (`core/scripts/_common.py`) and per-repository Git check caching in `core/scripts/sources.py`.
+
 ### Changed
 
+- Intentionally consolidated the `v0.1.0` 8-skill gated delivery workflow (removing the 7 fixed micro-step stage, chain, and change-request skills while keeping `/fix-bug`) together with `/project-start` into 4 adaptive delivery skills (`/project-start`, `/build-feature`, `/brain-review`, `/fix-bug`), establishing the canonical 13-skill v2 catalog and updating `setup.py`'s linked process-skill group (`build-feature`, `brain-review`, `fix-bug`), `AGENTS.md`, `README.md`, and `project-start` templates.
 - Cleaned up stale pre-implementation clauses, undefined internal roadmap references, link targets and changelog ordering across `CHANGELOG.md`, `README.md` and `core/*.md` so published documentation matches shipped tools and behavior.
 - Hardened CI triggers so `v*` release tags and Markdown/documentation updates run link and test checks, upgraded `tests/run_parallel.py`, and added real Windows NTFS junction test coverage.
 

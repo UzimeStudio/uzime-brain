@@ -39,13 +39,8 @@ EXAMPLE_INTRO = TEMPLATES / "example-vault"
 SCAFFOLD_FOLDERS = ("inbox", "areas")
 SCAFFOLD_FOLDERS_V2 = ("inbox", "areas", "wisdom")
 PROCESS_SKILLS = (
-    "new-feature",
-    "feature-analyze",
-    "feature-plan",
-    "feature-build",
-    "feature-review",
-    "feature-verify",
-    "change-request",
+    "build-feature",
+    "brain-review",
     "fix-bug",
 )
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")

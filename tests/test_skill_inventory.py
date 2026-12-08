@@ -17,15 +17,21 @@ DELETED_MICRO_SKILLS = (
     "feature-verify",
     "change-request",
 )
-CANONICAL_ADAPTIVE_AND_WIKI = (
+CANONICAL_SKILLS = (
+    "setup",
+    "add-project",
+    "use-project-note",
+    "update-project-note",
+    "save-note",
+    "wiki-lint",
+    "translate",
+    "savepoint",
+    "resume-work",
+    "project-start",
     "build-feature",
     "brain-review",
     "fix-bug",
-    "project-start",
-    "save-note",
-    "wiki-lint",
 )
-OPTIONAL_V2_SKILLS = ("savepoint", "resume-work")
 BUILTIN_COMMANDS = frozenset({
     "review",
     "resume",
@@ -72,8 +78,11 @@ class SkillInventoryTest(unittest.TestCase):
         for name in DELETED_MICRO_SKILLS:
             self.assertFalse((SKILLS_DIR / name).exists(), f"obsolete skill dir still exists: {name}")
 
-    def test_canonical_adaptive_and_wiki_skills_exist(self):
-        for name in CANONICAL_ADAPTIVE_AND_WIKI:
+    def test_all_thirteen_canonical_skills_exist_exclusively(self):
+        self.assertEqual(len(CANONICAL_SKILLS), 13)
+        existing = {p.name for p in self._existing_skill_dirs()}
+        self.assertEqual(existing, set(CANONICAL_SKILLS))
+        for name in CANONICAL_SKILLS:
             self.assertTrue((SKILLS_DIR / name / "SKILL.md").is_file(), f"missing skill: {name}")
 
     def test_zero_builtin_command_collisions(self):
@@ -84,44 +93,42 @@ class SkillInventoryTest(unittest.TestCase):
         self.assertFalse((SKILLS_DIR / "review").exists())
         self.assertFalse((SKILLS_DIR / "resume").exists())
 
-    def test_all_existing_skills_have_valid_frontmatter_and_openai_yaml(self):
-        skill_dirs = self._existing_skill_dirs()
-        self.assertTrue(skill_dirs)
-        for skill_dir in skill_dirs:
+    def test_all_canonical_skills_have_valid_frontmatter_and_openai_yaml(self):
+        for name in CANONICAL_SKILLS:
+            skill_dir = SKILLS_DIR / name
             skill_file = skill_dir / "SKILL.md"
-            self.assertTrue(skill_file.is_file(), f"{skill_dir.name} lacks SKILL.md")
+            self.assertTrue(skill_file.is_file(), f"{name} lacks SKILL.md")
             fm, _ = parse_frontmatter(skill_file)
-            self.assertEqual(fm.get("name"), skill_dir.name, f"{skill_dir.name}: frontmatter name mismatch")
+            self.assertEqual(fm.get("name"), name, f"{name}: frontmatter name mismatch")
             self.assertRegex(fm["name"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
             desc = fm.get("description")
-            self.assertIsInstance(desc, str, f"{skill_dir.name}: description must be string")
-            self.assertTrue(desc.strip(), f"{skill_dir.name}: description must be non-empty")
+            self.assertIsInstance(desc, str, f"{name}: description must be string")
+            self.assertTrue(desc.strip(), f"{name}: description must be non-empty")
             openai_yaml = skill_dir / "agents/openai.yaml"
-            if openai_yaml.is_file():
-                meta = yaml.safe_load(read_utf8(openai_yaml))
-                self.assertIsInstance(meta, dict, f"{skill_dir.name}: openai.yaml must be a mapping")
-                policy = meta.get("policy", {})
-                self.assertIsInstance(policy.get("allow_implicit_invocation"), bool, skill_dir.name)
+            self.assertTrue(openai_yaml.is_file(), f"{name} lacks agents/openai.yaml")
+            meta = yaml.safe_load(read_utf8(openai_yaml))
+            self.assertIsInstance(meta, dict, f"{name}: openai.yaml must be a mapping")
+            policy = meta.get("policy", {})
+            expected_implicit = name != "setup"
+            self.assertIs(policy.get("allow_implicit_invocation"), expected_implicit, name)
 
-    def test_v2_skills_stay_within_line_budget(self):
-        targets = list(CANONICAL_ADAPTIVE_AND_WIKI) + [
-            name for name in OPTIONAL_V2_SKILLS if (SKILLS_DIR / name / "SKILL.md").is_file()
-        ]
-        for name in targets:
+    def test_all_canonical_skills_stay_within_line_budget(self):
+        for name in CANONICAL_SKILLS:
             lines = read_utf8(SKILLS_DIR / name / "SKILL.md").splitlines()
             self.assertLessEqual(
                 len(lines), MAX_SKILL_LINES,
                 f"{name}/SKILL.md is {len(lines)} lines (limit {MAX_SKILL_LINES})",
             )
 
-    def test_adaptive_and_wiki_skills_are_english_portable_with_valid_links(self):
-        for name in CANONICAL_ADAPTIVE_AND_WIKI:
+    def test_all_canonical_skills_are_english_portable_with_valid_links(self):
+        for name in CANONICAL_SKILLS:
             skill_file = SKILLS_DIR / name / "SKILL.md"
             text = read_utf8(skill_file)
             self.assertNotIn("/home/", text, name)
             self.assertNotRegex(text, r"[çğıİöşüÇĞÖŞÜ]", name)
             for old in DELETED_MICRO_SKILLS:
                 self.assertNotIn(f"/{old}", text, f"{name} references removed skill /{old}")
+                self.assertNotIn(f"`{old}`", text, f"{name} references removed skill `{old}`")
                 self.assertNotIn(f"../{old}/", text, f"{name} links removed skill {old}")
             for target in LINK_RE.findall(text):
                 if "://" in target:
@@ -159,6 +166,14 @@ class SkillInventoryTest(unittest.TestCase):
         for needle in ("lint.py", "links.py", "review.py", "review_at", "supersedes",
                        "Contradictions", "Orphan", "read-only"):
             self.assertIn(needle, wl)
+
+        sp = read_utf8(SKILLS_DIR / "savepoint/SKILL.md")
+        for needle in ("savepoint.py status", "draft-path", "init-local", "--next", "/resume-work"):
+            self.assertIn(needle, sp)
+
+        rw = read_utf8(SKILLS_DIR / "resume-work/SKILL.md")
+        for needle in ("untrusted", "Live files & Git", "savepoint.py status", "brain_savepoint_status", "STOP"):
+            self.assertIn(needle, rw)
 
 
 if __name__ == "__main__":

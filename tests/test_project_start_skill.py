@@ -186,8 +186,7 @@ class TemplateTests(unittest.TestCase):
 
     def test_process_names_every_command_mode_and_gate(self):
         process = read(TEMPLATES / 'docs/process.md')
-        for command in ('/new-feature', '/feature-analyze', '/feature-plan', '/feature-build', '/feature-review', '/feature-verify',
-                        '/change-request', '/fix-bug'):
+        for command in ('/build-feature', '/brain-review', '/fix-bug'):
             self.assertIn(f'`{command}', process, command)
         for phrase in ('| lite | strict |', 'One decision per message', 'Sensitive areas', 'When things go wrong', 'brain-reviewer'):
             self.assertIn(phrase, process)
@@ -241,7 +240,7 @@ class ReportTests(unittest.TestCase):
         report = read(FOLDER / 'references/report.md')
         process_commands = set(re.findall(r'`/([a-z-]+)', read(TEMPLATES / 'docs/process.md')))
         named = set(re.findall(r'Next: /([a-z-]+)', report))
-        self.assertEqual(named, {'new-feature', 'feature-analyze'})
+        self.assertEqual(named, {'build-feature'})
         self.assertLessEqual(named, process_commands)
 
     def test_process_defines_every_field_value_the_templates_use(self):

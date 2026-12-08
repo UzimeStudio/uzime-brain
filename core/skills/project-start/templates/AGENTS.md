@@ -5,7 +5,7 @@ PROJECT_SUMMARY
 ## Working mode
 
 Mode: MODE — the process and its gates are in [docs/process.md](docs/process.md).
-Start new behavior with `/new-feature` (lite) or `/feature-analyze` (strict); change existing behavior with `/change-request`; repair a defect with `/fix-bug`. In Codex the same skills start with `$`.
+Start new or changed behavior with `/build-feature`; review independently with `/brain-review`; repair a defect with `/fix-bug`. In Codex the same skills start with `$`.
 Language: chat=CHAT_LANGUAGE · docs=DOCS_LANGUAGE — headings, field names and Status values stay English.
 
 ## Rules that always hold
