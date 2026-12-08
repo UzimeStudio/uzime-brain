@@ -50,7 +50,7 @@ the files it wrote, by name, on that branch when its gate closes, so the next se
 | REVIEW | `/brain-review` | Commits exist for an `In progress` spec | none; findings go to triage | A findings report; changes nothing |
 | TRIAGE | the person | A findings report exists | Each finding: real, noise, defer or investigate | `Triage` table in the plan |
 | FIX | `/build-feature <number>` (FIX) | Triage marked at least one finding real | none | One commit per finding, tagged `[plan <number>/fix-<round>]`; Build evidence |
-| VERIFY | `/brain-review`, never in the session that built or fixed the change | The last required review round is triaged and no real finding is open | none | The Proven by column of the plan's Criterion ↔ proof map |
+| VERIFY | `/brain-review`, never in the session that built or fixed the change | The last required review round is triaged and no real finding is open | none | Proof report; `/build-feature` copies it into the Proven by column of the plan's Criterion ↔ proof map after triage |
 | SHIP | the person | Every criterion proven or moved out | Ship decision: the person ticks the proven criteria | Spec moved to `specs/done/` with `Status: Shipped` |
 
 `/build-feature "<request>"` classifies the change (Trivial, Small, or Large / SA-n) and chains these stages in lite mode, stopping at the human gates. In strict mode each role runs in its own session and stops after its stage gate. If no mode is set, it runs adaptively or points to Project Start.
