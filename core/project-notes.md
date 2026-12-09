@@ -35,8 +35,8 @@ Any note may include these optional frontmatter fields; when present, `core/scri
 | `validity` | `"current"` or `"rejected"` |
 | `rejected_reason` | Non-empty string; required when `validity` is `"rejected"`, rejected otherwise (unless `null`) |
 | `rejected_at` | Valid ISO calendar date `YYYY-MM-DD`; required when `validity` is `"rejected"`, rejected otherwise (unless `null`) |
-| `review_at` | Optional valid ISO calendar date `YYYY-MM-DD` (or `null`) marking a reminder date for human review |
-| `supersedes` | Optional non-empty string or non-empty list of non-empty strings (or `null`) identifying replaced note(s) |
+| `review_at` | Optional valid ISO calendar date `YYYY-MM-DD` (or `null`) marking a reminder date for human review; active notes (`validity != "rejected"`) with `review_at <= today` surface in `lint.py` and `review.py` |
+| `supersedes` | Optional non-empty string or non-empty list of non-empty strings (or `null`) identifying replaced note(s); `lint.py` flags missing local note targets and `supersedes` cycles, and reports active notes superseded by another current note |
 | `aliases` | Optional list of non-empty strings (may be empty `[]`) |
 | `tags` | Optional list of non-empty strings (may be empty `[]`) |
 

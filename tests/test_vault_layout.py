@@ -3,16 +3,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import argparse
 import importlib.util
 import io
 import os
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / 'core/scripts'
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import index as index_mod  # noqa: E402
+import links as links_mod  # noqa: E402
+
 SETUP = ROOT / 'core/scripts/setup.py'
 INDEX = ROOT / 'core/scripts/index.py'
 LINKS = ROOT / 'core/scripts/links.py'
@@ -37,10 +44,19 @@ class ScaffoldTests(unittest.TestCase):
         self.vault.mkdir()
         shutil.copy(ROOT / 'core/templates/vault.toml', self.vault / 'vault.toml')
 
-    def scaffold(self, *extra):
-        result = run(SETUP, 'scaffold', '--vault', self.vault, *extra)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)
+    def scaffold(self, *extra, cli=False):
+        if cli:
+            result = run(SETUP, 'scaffold', '--vault', self.vault, *extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+        spec = importlib.util.spec_from_file_location('setup_scaffold_fast', SETUP)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), patch.object(sys, 'argv', ['setup.py', 'scaffold', '--vault', str(self.vault), *map(str, extra)]):
+            code = module.main()
+        self.assertEqual(code, 0, err.getvalue())
+        return json.loads(out.getvalue())
 
     def test_the_preview_writes_nothing_and_lists_what_it_would_create(self):
         before = files(self.vault)
@@ -50,13 +66,12 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(report['kept'], [])
 
     def test_apply_creates_the_layout_and_its_links_resolve(self):
-        self.scaffold('--apply')
+        self.scaffold('--apply', cli=True)
         for name in SCAFFOLD:
             self.assertTrue((self.vault / name).is_file(), name)
         self.assertTrue((self.vault / 'inbox').is_dir() and (self.vault / 'areas').is_dir())
         self.assertFalse((self.vault / 'example').exists())
-        result = run(LINKS, self.vault)
-        self.assertEqual(json.loads(result.stdout)['findings'], [])
+        self.assertEqual(links_mod.check_links(self.vault)['findings'], [])
         self.assertIn('[Projects](Projects.md)', (self.vault / 'Vault Map.md').read_text(encoding='utf-8'))
         self.assertIn('{{date:YYYY-MM-DD}}', (self.vault / 'templates/Daily note.md').read_text(encoding='utf-8'))
 
@@ -85,7 +100,7 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(len(example), 6)
         self.assertFalse((self.vault / 'projects').exists())
         self.assertIn('fictional', (self.vault / 'example/About this example.md').read_text(encoding='utf-8'))
-        self.assertEqual(json.loads(run(LINKS, self.vault).stdout)['findings'], [])
+        self.assertEqual(links_mod.check_links(self.vault)['findings'], [])
 
     def test_a_file_that_appears_after_the_preview_is_never_overwritten_and_nothing_is_left_half_done(self):
         spec = importlib.util.spec_from_file_location('setup_scaffold_under_test', SETUP)
@@ -130,16 +145,51 @@ class ScaffoldTests(unittest.TestCase):
 
 
 class ProjectIndexTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import datetime
+        import yaml
+        from _common import split_frontmatter_raw
+
+        cls._tpl_temp = tempfile.TemporaryDirectory()
+        cls._tpl_demo = Path(cls._tpl_temp.name) / 'demo'
+        repo = cls._tpl_demo / 'repos/demo'
+        repo.mkdir(parents=True)
+        for name in ('README.md', 'app.py'):
+            shutil.copyfile(ROOT / 'examples/repos/demo' / name, repo / name)
+        git_cmd = ['git', '-c', 'user.name=Brain Demo', '-c', 'user.email=demo@example.invalid', '-c', 'commit.gpgsign=false']
+        subprocess.run([*git_cmd, 'init', '--quiet', '--template=', str(repo)], check=True, capture_output=True)
+        subprocess.run([*git_cmd, '-C', str(repo), 'add', '--', 'README.md', 'app.py'], check=True, capture_output=True)
+        subprocess.run([*git_cmd, '-C', str(repo), 'commit', '--quiet', '-m', 'Fictional demo baseline'], check=True, capture_output=True)
+        baseline = subprocess.run([*git_cmd, '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        shutil.copyfile(ROOT / 'examples/vault.toml', cls._tpl_demo / 'vault.toml')
+        shutil.copytree(ROOT / 'examples/vault', cls._tpl_demo / 'vault')
+        overview = cls._tpl_demo / 'vault/projects/demo/compiled/Demo - Overview.md'
+        text = overview.read_text(encoding='utf-8')
+        header, body, _ = split_frontmatter_raw(text, strict=True)
+        fields = yaml.safe_load(header)
+        fields.update(source_commit=baseline, verified_on=datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+        overview.write_text('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---\n' + body, encoding='utf-8')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name) / 'demo'
-        result = run(DEMO, self.base)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        shutil.copytree(self._tpl_demo, self.base)
         self.config, self.projects, self.output = self.base / 'vault.toml', self.base / 'vault/projects', self.base / 'vault/Projects.md'
 
-    def index(self, output=None):
-        return run(INDEX, self.config, self.projects, output or self.output)
+    def index(self, output=None, *, cli=False):
+        target = output or self.output
+        if cli:
+            return run(INDEX, self.config, self.projects, target)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = index_mod.main([str(self.config), str(self.projects), str(target)])
+        return types.SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
 
     def rows(self):
         return [line for line in self.output.read_text(encoding='utf-8').splitlines() if line.startswith('| ') and not line.startswith('| Project')]
@@ -152,7 +202,7 @@ class ProjectIndexTests(unittest.TestCase):
         self.assertEqual(sibling.read_text(encoding='utf-8'), 'Unrelated project draft')
 
     def test_an_imported_project_is_listed_with_its_counts_and_verification(self):
-        result = self.index()
+        result = self.index(cli=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         self.assertEqual((summary['projects'], summary['imported'], summary['review_needed']), (1, 1, 0))
@@ -198,7 +248,7 @@ class ProjectIndexTests(unittest.TestCase):
         (self.output.parent / 'Vault Map.md').write_text('# map\n', encoding='utf-8')
         self.index()
         self.assertIn('[Vault Map](Vault%20Map.md)', self.output.read_text(encoding='utf-8'))
-        self.assertEqual(json.loads(run(LINKS, self.output.parent).stdout)['findings'], [])
+        self.assertEqual(links_mod.check_links(self.output.parent)['findings'], [])
 
     def test_it_never_replaces_another_file_or_writes_inside_the_projects_folder(self):
         foreign = self.output.parent / 'Notes.md'

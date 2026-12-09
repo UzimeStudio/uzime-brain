@@ -4,10 +4,10 @@ Check only the notes needed for the current task. This command does not crawl th
 
 ```bash
 python core/scripts/sources.py /path/to/vault/vault.toml /path/to/selected-note.md
-python core/scripts/sources.py /path/to/vault/brain.toml --machines /path/to/machines.toml /path/to/selected-note.md
+python core/scripts/sources.py /path/to/vault/brain.toml [--machines /path/to/machines.toml] /path/to/selected-note.md
 ```
 
-More explicit note paths may follow the first, or pass `--projects DIR` (optionally narrowed with `--repo ID`, which matches both single-repo notes and cross-repo notes referencing `ID` in `sources`). JSON output has a UTC `checked_at` timestamp, `results` and `skipped` notes. Each result records the state, reason, available repository/baseline/HEAD evidence, declared scope and affected paths grouped by change kind. Exit `0`: all checked notes have no detected change (or only skipped notes); `1`: at least one review-needed/unverifiable note; `2`: unusable configuration. Missing or malformed notes become individual unverifiable results rather than hiding the other selected notes.
+More explicit note paths may follow the first, or pass `--projects DIR` (optionally narrowed with `--repo ID`, which uses `note_repo_ids()` to match single-repo `repo` notes, cross-repo `sources` notes, and malformed notes inside `projects/<id>/`). For v2 `brain.toml`, `--machines` is optional when `UZIME_BRAIN_MACHINES` or `~/.config/uzime-brain/machines.toml` exists. JSON output has a UTC `checked_at` timestamp, `results` and `skipped` notes. Each result records the state, reason, available repository/baseline/HEAD evidence, declared scope and affected paths grouped by change kind. Exit `0`: all checked notes have no detected change (or only skipped notes); `1`: at least one review-needed/unverifiable note; `2`: unusable configuration. Missing or malformed notes become individual unverifiable results rather than hiding the other selected notes.
 
 | State | Meaning |
 |---|---|

@@ -1,6 +1,8 @@
 import argparse
 import json
+import os
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -10,15 +12,19 @@ if _SCRIPTS not in sys.path:
 
 from _common import (
     ID_RE as ID,
-    LABEL_RE as LABEL,
     PRODUCT,
+    configure_utf8_stdio,
     format_install_spec,
+    is_link,
     make_item_id,
     parse_targets,
     write_new_file,
 )
 
 RULES = PRODUCT / "core/rules"
+_ENV_LINKS = frozenset(
+    anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
+)
 
 
 def load_catalog():
@@ -50,10 +56,6 @@ def build_spec(rules, chosen, targets):
     return format_install_spec(items)
 
 
-def parse_target(value):
-    return parse_targets([value])[0]
-
-
 def cmd_list(args):
     print(json.dumps({"rules": list(load_catalog().values())}, indent=2))
     return 0
@@ -70,13 +72,17 @@ def cmd_spec(args):
     if unknown:
         raise ValueError("unknown rule: " + ", ".join(unknown))
     targets = parse_targets(args.target)
-    output = write_new_file(args.output, build_spec(rules, chosen, targets))
+    raw_out = Path(os.path.abspath(Path(args.output).expanduser()))
+    if any(cand not in _ENV_LINKS and is_link(cand) for cand in (raw_out, *raw_out.parents)):
+        raise ValueError("output path must not traverse a symbolic link")
+    output = write_new_file(raw_out, build_spec(rules, chosen, targets))
     print(json.dumps({"spec": str(output), "rules": chosen, "targets": [str(path) for _, path in targets],
                       "next": "preview it with core/scripts/install.py plan; nothing has been installed"}, indent=2))
     return 0
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="List the shared code rules and write an install spec for the ones you choose")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="show the rules, their defaults and sizes")
@@ -85,7 +91,7 @@ def main():
     spec.add_argument("--defaults", action="store_true", help="also include the rules the catalog pre-selects")
     spec.add_argument("--target", action="append", default=[], help="label=absolute path of an agent instruction file; repeatable")
     spec.add_argument("--output", required=True, help="new spec file to write")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         return {"list": cmd_list, "spec": cmd_spec}[args.command](args)
     except (OSError, ValueError) as error:

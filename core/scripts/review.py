@@ -8,9 +8,9 @@ from urllib.parse import quote
 
 import yaml
 
-from _common import atomic_write, is_link, iter_markdown_notes, read_frontmatter
+from _common import atomic_write, configure_utf8_stdio, is_link, iter_markdown_notes, read_frontmatter
 from config import load_config
-from sources import check_note, finalize_repo_cache
+from sources import check_note, finalize_repo_cache, has_user_link, is_iso_date, sibling_wisdom
 
 MARKER = "pending-review"
 LIMIT = 8
@@ -55,20 +55,50 @@ def verified_text(item):
     return cell(verified)
 
 
-def collect(config, projects):
-    results, skipped = [], 0
+def _collect_all(config, projects, *, today=None):
+    results, skipped, expired = [], 0, []
     repo_cache = {}
-    for note in iter_markdown_notes(projects):
-        result, _ = check_note(config, note.absolute(), repo_cache=repo_cache)
+    today_str = (
+        today.isoformat()
+        if isinstance(today, datetime.date)
+        else (str(today) if today is not None else datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+    )
+    notes = list(iter_markdown_notes(projects))
+    wisdom = sibling_wisdom(projects)
+    if wisdom is not None:
+        notes.extend(iter_markdown_notes(wisdom))
+    for note in notes:
+        note_abs = note.absolute()
+        result, _ = check_note(config, note_abs, repo_cache=repo_cache)
         if result is None:
             skipped += 1
         else:
             results.append(result)
+        if not is_link(note):
+            try:
+                meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
+            except (OSError, ValueError, yaml.YAMLError):
+                meta = None
+            if isinstance(meta, dict) and meta.get("validity") != "rejected" and is_iso_date(meta.get("review_at")):
+                rev_str = str(meta["review_at"])
+                if rev_str <= today_str:
+                    expired.append({
+                        "note": str(note_abs),
+                        "title": str(meta.get("title") or note.stem),
+                        "type": str(meta.get("type") or "note"),
+                        "review_at": rev_str,
+                    })
     finalize_repo_cache(repo_cache, results)
+    expired.sort(key=lambda item: (item["review_at"], item["note"]))
+    return results, skipped, expired
+
+
+def collect(config, projects):
+    results, skipped, _ = _collect_all(config, projects)
     return results, skipped
 
 
-def render(results, skipped, projects, output, now):
+def render(results, skipped, projects, output, now, *, expired_review_at=()):
     pending = sorted((item for item in results if item["state"] in ORDER), key=lambda item: (ORDER[item["state"]], item["note"]))
     clean = [item for item in results if item["state"] == "no_tracked_source_change_detected"]
     counts = {state: sum(1 for item in results if item["state"] == state) for state in ORDER}
@@ -94,14 +124,24 @@ def render(results, skipped, projects, output, now):
             lines.append(f"| {note_link(note, output)} | {item['state']} | {cell('; '.join(item['reasons']))} | "
                          f"{affected_text(item['affected_paths'])} | {verified_text(item)} |")
         lines.append("")
+    if expired_review_at:
+        lines += ["## Scheduled review due", "", "| Note | Type | Review date |", "|---|---|---|"]
+        for item in expired_review_at:
+            note = Path(item["note"])
+            lines.append(f"| {note_link(note, output)} | {cell(item.get('type') or 'note')} | {cell(item['review_at'])} |")
+        lines.append("")
     return "\n".join(lines)
 
 
 def check_output(projects, output, marker=MARKER):
-    if is_link(output):
+    if is_link(output) or has_user_link(output):
         raise ValueError("output must not be a symbolic link")
-    if output.resolve().is_relative_to(projects):
+    resolved_out = output.resolve()
+    if resolved_out.is_relative_to(projects):
         raise ValueError("output must be outside the project-note folder so it is not treated as a project note")
+    wisdom = sibling_wisdom(projects)
+    if wisdom is not None and resolved_out.is_relative_to(wisdom):
+        raise ValueError("output must be outside the wisdom-note folder so it is not treated as a wisdom note")
     if not output.parent.is_dir():
         raise ValueError("output folder does not exist")
     if output.exists():
@@ -116,13 +156,13 @@ def read_marker(path):
         return None
 
 
-def queue_report(config_path, projects_path, *, machines_path=None):
-    config = load_config(config_path) if machines_path is None else load_config(config_path, machines_path=machines_path)
+def queue_report(config_path, projects_path, *, machines_path=None, today=None):
+    config = load_config(config_path, machines_path=machines_path)
     projects = Path(projects_path).resolve()
     if not projects.is_dir():
         raise ValueError("projects directory is missing or inaccessible")
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    results, skipped = collect(config, projects)
+    results, skipped, expired = _collect_all(config, projects, today=today)
     pending = sorted((item for item in results if item["state"] in ORDER), key=lambda item: (ORDER[item["state"]], item["note"]))
     return {
         "generated_at": now,
@@ -130,27 +170,37 @@ def queue_report(config_path, projects_path, *, machines_path=None):
         "skipped": skipped,
         "review_needed": sum(1 for item in results if item["state"] == "review_needed"),
         "cannot_verify": sum(1 for item in results if item["state"] == "cannot_verify"),
+        "expired_review_at": expired,
         "pending": pending,
     }
 
 
-def write_report(config_path, projects_path, output_path, *, machines_path=None):
-    config = load_config(config_path) if machines_path is None else load_config(config_path, machines_path=machines_path)
+def write_report(config_path, projects_path, output_path, *, machines_path=None, today=None):
+    config = load_config(config_path, machines_path=machines_path)
     projects = Path(projects_path).resolve()
     if not projects.is_dir():
         raise ValueError("projects directory is missing or inaccessible")
     output = Path(output_path).absolute()
     check_output(projects, output)
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    results, skipped = collect(config, projects)
-    text = render(results, skipped, projects, output, now)
+    results, skipped, expired = _collect_all(config, projects, today=today)
+    text = render(results, skipped, projects, output, now, expired_review_at=expired)
     atomic_write(output, text.encode("utf-8"))
-    return {"output": str(output), "generated_at": now, "checked": len(results), "skipped": skipped,
-            "review_needed": sum(1 for item in results if item["state"] == "review_needed"),
-            "cannot_verify": sum(1 for item in results if item["state"] == "cannot_verify")}
+    report = {
+        "output": str(output),
+        "generated_at": now,
+        "checked": len(results),
+        "skipped": skipped,
+        "review_needed": sum(1 for item in results if item["state"] == "review_needed"),
+        "cannot_verify": sum(1 for item in results if item["state"] == "cannot_verify"),
+    }
+    if expired:
+        report["expired_review_at"] = len(expired)
+    return report
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Write a Markdown pending-review report from the source checker")
     parser.add_argument("config", type=Path)
     parser.add_argument("projects", type=Path, help="Project-note folder to inspect")
@@ -158,7 +208,7 @@ def main():
     parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
     parser.add_argument("--json-queue", action="store_true",
                         help="Emit the pending-review queue as JSON to stdout without writing any file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.json_queue:
             if args.output is not None:

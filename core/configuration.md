@@ -1,11 +1,11 @@
 # Configuration (v1 and v2)
 
-Read a configuration by explicit path; never assume a user's home directory or current working folder. Brain supports two schema versions:
+Read a configuration by explicit path or resolved runtime context. Brain supports two schema versions:
 
 - **v1 (`vault.toml`)**: single-machine configuration that combines preferences and machine-local repository paths. See the fictional [example](../examples/vault.toml).
-- **v2 (`brain.toml` + optional `machines.toml`)**: portable vault configuration designed to live in an independent Git repository or synced folder without machine-local paths. Machine-local checkout paths stay outside the vault in a separate `machines.toml` file (conventional default path constant: `DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")`, always passed explicitly via `--machines PATH` rather than read implicitly). See the fictional [brain.toml](../examples/brain.toml) and [machines.toml](../examples/machines.toml) examples.
+- **v2 (`brain.toml` + `machines.toml`)**: portable vault configuration designed to live in an independent Git repository or synced folder without machine-local paths. Machine-local checkout and vault paths stay outside the vault in `machines.toml` (`DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")`, overridable via `--machines PATH` or `UZIME_BRAIN_MACHINES`). See the fictional [brain.toml](../examples/brain.toml) and [machines.toml](../examples/machines.toml) examples.
 
-When given a vault directory, `resolve_vault_config()` prefers `brain.toml` and falls back to `vault.toml`. Loading `brain.toml` without `--machines` never crashes: all declared repositories are listed in `unmapped_repos`, `repos` is empty, and `project_root` is `None`.
+When given a vault directory, `resolve_vault_config()` prefers `brain.toml` and falls back to `vault.toml`. When loading a v2 `brain.toml` without `--machines`, `load_config()` checks `UZIME_BRAIN_MACHINES` and then `~/.config/uzime-brain/machines.toml` if it exists (`UZIME_BRAIN_MACHINES=""` or `machines_path=False` disables auto-discovery; v1 `vault.toml` never reads `machines.toml`). If no `machines.toml` is present, loading `brain.toml` still succeeds: declared repositories are listed in `unmapped_repos`, `repos` is empty, and `project_root` is `None`.
 
 ## Schema v1 (`vault.toml`)
 
@@ -38,19 +38,21 @@ To keep vaults portable across machines, `brain.toml` rejects `[workspace]` and 
 
 ## Machine mappings (`machines.toml`)
 
-Passed explicitly via `--machines PATH` (supported on `config.py`, `sources.py`, `lint.py`, `refresh.py`, `review.py`, `index.py`, and `pick.py`):
+Passed via `--machines PATH` (supported on `config.py`, `sources.py`, `lint.py`, `refresh.py`, `review.py`, `index.py`, `pick.py`, and `migrate.py`) or auto-discovered for v2 `brain.toml` from `UZIME_BRAIN_MACHINES` / `~/.config/uzime-brain/machines.toml`:
 
 | Field | Contract |
 |---|---|
 | `schema_version` | Integer `1` |
+| `default_vault` | Optional non-empty path to the default Brain vault on this machine |
 | `workspace.project_root` | Optional non-empty base folder; relative paths resolve from `machines.toml`'s directory |
 | `repos.<id>.path` | Non-empty path; relative paths resolve from `workspace.project_root` if set, otherwise from `machines.toml`'s directory |
+| `vaults.<vault-id>.path` | Optional non-empty path locating vault `<vault-id>` on this machine for zero-flag runtime resolution |
 | `vaults.<vault-id>.workspace.project_root` | Optional per-vault `project_root` override applied when `brain.toml`'s `vault.id` matches |
 | `vaults.<vault-id>.repos.<id>.path` | Optional per-vault repository path override applied when `brain.toml`'s `vault.id` matches |
 
 Repositories declared in `brain.toml` without a mapping on the current machine remain in `unmapped_repos` (sorted list). They are excluded from `repos` and are never treated as fresh during source checks. Passing `--machines` with a v1 `vault.toml` is rejected.
 
-`pick.py map` appends to `vault.toml` for v1 configurations; for v2 `brain.toml`, it writes to the explicit `--machines PATH` target (creating a new `schema_version = 1` file if absent) and refuses cleanly if `--machines` is omitted.
+`pick.py map` appends to `vault.toml` for v1 configurations; for v2 `brain.toml`, it writes machine-local paths to `--machines PATH` (or `UZIME_BRAIN_MACHINES` / `~/.config/uzime-brain/machines.toml` when `--machines` is omitted, recording `default_vault` and `[vaults.<id>].path` on new files) and ensures `[repos.<id>]` is declared in `brain.toml` with atomic dual-file rollback.
 
 ## Path resolution and validation
 

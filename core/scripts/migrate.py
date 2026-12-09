@@ -9,8 +9,18 @@ from pathlib import Path
 
 import yaml
 
-from _common import ID_RE as SAFE_ID, is_link, parse_frontmatter, run_git, split_frontmatter_raw
+from _common import (
+    ID_RE as SAFE_ID,
+    configure_utf8_stdio,
+    has_symlink_ancestor,
+    is_link,
+    iter_markdown_notes,
+    parse_frontmatter,
+    run_git,
+    split_frontmatter_raw,
+)
 from config import load_config
+from sources import has_user_link
 
 SOURCE_PATHS = ("source_paths", "kaynak_yollar", "sources", "source_files")
 COMMIT = ("source_commit", "kaynak_commit", "commit")
@@ -62,7 +72,10 @@ def iso_date(value):
 
 def choose_card(notes, folder, card):
     if card:
-        chosen = (folder / card).resolve()
+        candidate = folder / card
+        if is_link(candidate) or has_symlink_ancestor(candidate, folder):
+            raise ValueError("--card must name a Markdown note inside the source folder")
+        chosen = candidate.resolve()
         if chosen not in notes:
             raise ValueError("--card must name a Markdown note inside the source folder")
         return chosen
@@ -185,19 +198,27 @@ def rewrite_links(body, renamed, imported, outside):
 
 def plan(config, source, repo_id, projects, card):
     if repo_id not in config["repos"]:
-        raise ValueError(f"repository id {repo_id!r} is not mapped in vault.toml; map it first")
+        raise ValueError(f"repository id {repo_id!r} is not mapped in configuration; map it first")
     if not SAFE_ID.fullmatch(repo_id):
         raise ValueError("repository id must be lowercase letters, digits and hyphens")
-    folder = Path(source).resolve()
+    raw_source = Path(source).expanduser()
+    if is_link(raw_source) or has_user_link(raw_source):
+        raise ValueError("source folder must not be a symbolic link")
+    folder = raw_source.resolve()
     if not folder.is_dir():
         raise ValueError("source folder is missing")
-    destination = Path(projects).absolute() / repo_id
+    raw_projects = Path(projects).expanduser()
+    if is_link(raw_projects) or has_user_link(raw_projects):
+        raise ValueError("projects folder must not be a symbolic link")
+    destination = raw_projects.absolute() / repo_id
     if destination.exists() or is_link(destination):
         raise ValueError(f"{destination} already exists; nothing is merged into an existing project")
     notes = sorted(
         path.resolve()
-        for path in folder.rglob("*.md")
-        if not is_link(path) and not any(part.startswith(".") for part in path.relative_to(folder).parts)
+        for path in iter_markdown_notes(folder)
+        if not is_link(path)
+        and not has_symlink_ancestor(path, folder)
+        and path.resolve().is_relative_to(folder)
     )
     if not notes:
         raise ValueError("the source folder has no Markdown notes")
@@ -260,17 +281,20 @@ def apply(destination, items):
         raise
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Convert one project's notes from an existing Obsidian vault into Brain's project-note format; preview unless --apply")
-    parser.add_argument("config", type=Path, help="vault/vault.toml; the repository must already be mapped")
+    parser.add_argument("config", type=Path, help="Path to vault.toml, brain.toml, or a vault directory; the repository must already be mapped")
     parser.add_argument("source", type=Path, help="the folder that holds this project's notes in the old vault; it is only read")
-    parser.add_argument("--repo", required=True, help="the repository id from vault.toml")
+    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    parser.add_argument("--repo", required=True, help="the repository id from the configuration")
     parser.add_argument("--projects", type=Path, required=True, help="Brain's project-note folder, such as vault/projects")
     parser.add_argument("--card", help="the old note to use as the project card, relative to the source folder")
     parser.add_argument("--apply", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        destination, items = plan(load_config(args.config), args.source, args.repo, args.projects, args.card)
+        config = load_config(args.config, machines_path=args.machines)
+        destination, items = plan(config, args.source, args.repo, args.projects, args.card)
         if args.apply:
             apply(destination, items)
     except (OSError, ValueError, subprocess.TimeoutExpired, yaml.YAMLError) as error:

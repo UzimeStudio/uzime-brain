@@ -11,6 +11,7 @@ import yaml
 
 from _common import (
     check_repository,
+    configure_utf8_stdio,
     get_unique_safe_loader,
     has_symlink_ancestor,
     is_link,
@@ -22,37 +23,10 @@ from _common import (
 )
 from config import load_config
 from links import check_links
+from sources import is_iso_date as _is_iso_date, sibling_wisdom, unmapped_repo_message as _unmapped_message
 
 UniqueSafeLoader = get_unique_safe_loader()
 ALLOWED_TYPES = ("project", "compiled", "written", "savepoint", "wisdom")
-ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-
-
-def _unmapped_message(repo_id):
-    return f"repository {repo_id!r} is declared in brain.toml but not mapped/cloned on this machine"
-
-
-def _is_iso_date(value):
-    if isinstance(value, datetime.datetime) or not isinstance(value, (str, datetime.date)):
-        return False
-    text = str(value)
-    if not ISO_DATE_RE.fullmatch(text):
-        return False
-    try:
-        datetime.date.fromisoformat(text)
-    except ValueError:
-        return False
-    return True
-
-
-def read_repo_id(path):
-    data = read_frontmatter(path)
-    repo = data.get("repo")
-    if not isinstance(repo, str) or not repo.strip():
-        raise ValueError("repo must be a non-empty string")
-    return repo
-
-
 CHECKLIST = re.compile(r"^\s*[-*+]\s+\[[ xX]\]", re.MULTILINE)
 TASK_PREFIXES = ("issues:", "repo-file:", "vault-note:")
 
@@ -204,25 +178,25 @@ def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, re
         data = parse_frontmatter(raw_yaml, raw_string_keys=("source_commit", "commit"))
     except (OSError, ValueError, yaml.YAMLError, subprocess.TimeoutExpired) as error:
         findings.append({**record, "reason": str(error)})
-        return
+        return None
     meta_issues = metadata_findings(data)
     kind = data.get("type")
     if "sources" in data and data["sources"] is not None:
         _lint_multi_repo_sources(record, data, config, checked, resolved, findings, unmapped)
         for reason in meta_issues:
             findings.append({**record, "reason": reason})
-        return
+        return data
     if "sources" in data and data["sources"] is None:
         if "source_paths" in data or "source_commit" in data:
             findings.append({**record, "reason": "cannot mix multi-repo 'sources' with single-repo 'source_paths' or 'source_commit'"})
             for reason in meta_issues:
                 findings.append({**record, "reason": reason})
-            return
+            return data
         if kind != "wisdom":
             findings.append({**record, "reason": "sources must be a non-empty list"})
             for reason in meta_issues:
                 findings.append({**record, "reason": reason})
-            return
+            return data
     has_single_sources = data.get("source_paths") is not None
     repo_optional = (
         ((not require_repo) or kind in ("savepoint", "wisdom"))
@@ -236,7 +210,7 @@ def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, re
         resolved.append(entry)
         for reason in meta_issues:
             findings.append({**record, "reason": reason})
-        return
+        return data
     try:
         repo = data.get("repo")
         if not isinstance(repo, str) or not repo.strip():
@@ -247,7 +221,7 @@ def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, re
                 findings.append({**record, "repo": repo, "reason": reason})
             for reason in meta_issues:
                 findings.append({**record, "repo": repo, "reason": reason})
-            return
+            return data
         if repo not in config["repos"]:
             raise ValueError(f"repo id {repo!r} is not configured")
         path = config["repos"][repo]
@@ -260,6 +234,30 @@ def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, re
         findings.append({**record, "reason": str(error)})
     for reason in meta_issues:
         findings.append({**record, "reason": reason})
+    return data
+
+
+def _walk_safe_relative(start_dir: Path, rel_target: str, *, require_file: bool = False) -> Path | None:
+    if not rel_target or rel_target.startswith("/") or "\\" in rel_target or "\0" in rel_target:
+        return None
+    current = start_dir
+    if is_link(current):
+        return None
+    for part in PurePosixPath(rel_target).parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            parent = current.parent
+            if parent == current or is_link(parent):
+                return None
+            current = parent
+        else:
+            current = current / part
+            if is_link(current) or not current.exists():
+                return None
+    if is_link(current) or (require_file and not current.is_file()):
+        return None
+    return current.resolve() if current.exists() else None
 
 
 def _cross_link_into_root(source_root, target_root, finding):
@@ -268,51 +266,171 @@ def _cross_link_into_root(source_root, target_root, finding):
     target = finding.get("target")
     if not isinstance(target, str) or not target:
         return False
-    rel_target = unquote(urlsplit(target).path)
-    if not rel_target or rel_target.startswith("/") or "\\" in rel_target or "\0" in rel_target:
-        return False
     note_path = source_root / finding["note"]
     if has_symlink_ancestor(note_path, source_root):
         return False
-    current = note_path.parent
-    if is_link(current):
-        return False
-    for part in PurePosixPath(rel_target).parts:
-        if part in ("", "."):
-            continue
-        if part == "..":
-            parent = current.parent
-            if parent == current or is_link(parent):
-                return False
-            current = parent
-        else:
-            current = current / part
-            if is_link(current) or not current.exists():
-                return False
-    if not current.is_relative_to(target_root):
-        return False
-    if has_symlink_ancestor(current, target_root) or is_link(current):
-        return False
-    candidate = current.resolve()
-    return candidate.is_relative_to(target_root) and candidate.exists()
+    resolved = _walk_safe_relative(note_path.parent, unquote(urlsplit(target).path))
+    return (
+        resolved is not None
+        and resolved.is_relative_to(target_root)
+        and not has_symlink_ancestor(resolved, target_root)
+    )
 
 
-def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path=None):
-    config = load_config(config_path) if machines_path is None else load_config(config_path, machines_path=machines_path)
-    projects = Path(projects_path).resolve()
+def _supersedes_values(data: dict) -> list[str]:
+    sup = data.get("supersedes")
+    if isinstance(sup, str) and sup.strip():
+        return [sup.strip()]
+    if isinstance(sup, list) and sup and all(isinstance(x, str) and x.strip() for x in sup):
+        return [x.strip() for x in sup]
+    return []
+
+
+def _resolve_supersedes_entry(item, raw_target, by_abs_path, by_key):
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw_target):
+        return set(), False
+    is_wiki = raw_target.startswith("[[") and raw_target.endswith("]]")
+    inner = (raw_target[2:-2] if is_wiki else raw_target).split("|", 1)[0].split("#", 1)[0].strip()
+    if not inner:
+        return set(), True
+    looks_local = (
+        is_wiki
+        or inner.lower().endswith(".md")
+        or "/" in inner
+        or "\\" in inner
+        or bool(re.fullmatch(r"[\w.-]+", inner))
+        or inner in by_key
+    )
+    if "\\" not in inner and "\0" not in inner and not inner.startswith("/"):
+        probes = [inner] if inner.lower().endswith(".md") else [inner, f"{inner}.md"]
+        for probe in probes:
+            walked = _walk_safe_relative(item["path"].parent, probe, require_file=True)
+            if walked is not None and walked in by_abs_path:
+                return {by_abs_path[walked]}, True
+    normalized = inner.replace("\\", "/").lstrip("./")
+    for key in (inner, normalized):
+        if key in by_key:
+            return set(by_key[key]), True
+    return set(), looks_local
+
+
+def _lifecycle_checks(inspected_notes, projects, wisdom, findings, today_str):
+    by_abs_path = {item["path"]: item["label"] for item in inspected_notes}
+    by_key: dict[str, set[str]] = {}
+    vault_parent = projects.parent
+    shared_vault = wisdom is None or wisdom.parent == vault_parent
+    for item in inspected_notes:
+        path, label, root, data = item["path"], item["label"], item["root"], item["data"]
+        keys = {label, path.name, path.stem, path.relative_to(root).as_posix()}
+        if shared_vault and path.is_relative_to(vault_parent):
+            keys.add(path.relative_to(vault_parent).as_posix())
+        for key in list(keys):
+            by_key.setdefault(key, set()).add(label)
+            if key.lower().endswith(".md"):
+                by_key.setdefault(key[:-3], set()).add(label)
+        title = data.get("title")
+        if isinstance(title, str) and title.strip():
+            by_key.setdefault(title.strip(), set()).add(label)
+
+    edges: dict[str, list[str]] = {}
+    for item in inspected_notes:
+        targets = set()
+        for raw_target in _supersedes_values(item["data"]):
+            matched, looks_local = _resolve_supersedes_entry(item, raw_target, by_abs_path, by_key)
+            if matched:
+                targets.update(matched)
+            elif looks_local:
+                findings.append({
+                    "note": item["label"],
+                    "target": raw_target,
+                    "reason": f"supersedes target {raw_target!r} does not match any inspected note",
+                })
+        if targets:
+            edges[item["label"]] = sorted(targets)
+
+    state: dict[str, int] = {}
+    stack: list[str] = []
+    reported_cycles: set[tuple[str, ...]] = set()
+
+    def dfs(node: str):
+        state[node] = 1
+        stack.append(node)
+        for nxt in edges.get(node, ()):
+            nxt_state = state.get(nxt, 0)
+            if nxt_state == 0:
+                dfs(nxt)
+            elif nxt_state == 1:
+                cycle = stack[stack.index(nxt):]
+                min_idx = min(range(len(cycle)), key=lambda idx: cycle[idx])
+                canonical = tuple(cycle[min_idx:] + cycle[:min_idx])
+                if canonical not in reported_cycles:
+                    reported_cycles.add(canonical)
+                    chain = " -> ".join([*canonical, canonical[0]])
+                    findings.append({"note": canonical[0], "reason": f"supersedes cycle detected: {chain}"})
+        stack.pop()
+        state[node] = 2
+
+    for node in sorted(edges):
+        if state.get(node, 0) == 0:
+            dfs(node)
+
+    expired_review_at = []
+    superseded_by: dict[str, set[str]] = {}
+    for item in inspected_notes:
+        data = item["data"]
+        validity = data.get("validity")
+        if validity != "rejected" and _is_iso_date(data.get("review_at")):
+            rev_str = str(data["review_at"])
+            if rev_str <= today_str:
+                entry = {
+                    "note": item["label"],
+                    "review_at": rev_str,
+                    "title": str(data.get("title") or item["path"].stem),
+                }
+                if isinstance(data.get("type"), str):
+                    entry["type"] = data["type"]
+                expired_review_at.append(entry)
+        if validity in (None, "current"):
+            for tgt in edges.get(item["label"], ()):
+                if tgt != item["label"]:
+                    superseded_by.setdefault(tgt, set()).add(item["label"])
+
+    superseded_active = []
+    for item in inspected_notes:
+        label = item["label"]
+        if label in superseded_by and item["data"].get("validity") != "rejected":
+            superseded_active.append({"note": label, "superseded_by": sorted(superseded_by[label])})
+    return expired_review_at, superseded_active
+
+
+def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path=None, today=None):
+    config = load_config(config_path, machines_path=machines_path)
+    projects_raw = Path(projects_path).expanduser()
+    if is_link(projects_raw):
+        raise ValueError("symlinked projects directory is not inspected")
+    projects = projects_raw.resolve()
     if not projects.is_dir():
         raise ValueError("projects directory is missing or inaccessible")
     wisdom = None
     if wisdom_path is not None:
-        wisdom = Path(wisdom_path).resolve()
+        wisdom_raw = Path(wisdom_path).expanduser()
+        if is_link(wisdom_raw):
+            raise ValueError("symlinked wisdom directory is not inspected")
+        wisdom = wisdom_raw.resolve()
         if not wisdom.is_dir():
             raise ValueError("wisdom directory is missing or inaccessible")
+    else:
+        wisdom = sibling_wisdom(projects)
     findings = []
     resolved = []
     unmapped = []
     checked = {}
+    inspected_notes = []
     for note in iter_markdown_notes(projects):
-        _lint_note(note, note.relative_to(projects).as_posix(), config, checked, resolved, findings, unmapped, require_repo=True)
+        label = note.relative_to(projects).as_posix()
+        data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=True)
+        if isinstance(data, dict):
+            inspected_notes.append({"path": note.resolve(), "label": label, "root": projects, "data": data})
     for finding in check_links(projects)["findings"]:
         if wisdom is not None and _cross_link_into_root(projects, wisdom, finding):
             continue
@@ -320,24 +438,37 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
     if wisdom is not None:
         for note in iter_markdown_notes(wisdom):
             label = f"wisdom/{note.relative_to(wisdom).as_posix()}"
-            _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=False)
+            data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=False)
+            if isinstance(data, dict):
+                inspected_notes.append({"path": note.resolve(), "label": label, "root": wisdom, "data": data})
         for finding in check_links(wisdom)["findings"]:
             if _cross_link_into_root(wisdom, projects, finding):
                 continue
             findings.append({**finding, "note": f"wisdom/{finding['note']}"})
+    today_str = (
+        today.isoformat()
+        if isinstance(today, datetime.date)
+        else (str(today) if today is not None else datetime.datetime.now(datetime.timezone.utc).date().isoformat())
+    )
+    expired_review_at, superseded_active = _lifecycle_checks(inspected_notes, projects, wisdom, findings, today_str)
     report = {"resolved": resolved, "findings": findings}
     if unmapped:
         report["unmapped"] = unmapped
+    if expired_review_at:
+        report["expired_review_at"] = expired_review_at
+    if superseded_active:
+        report["superseded_active"] = superseded_active
     return report
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Resolve project notes through an explicit local or portable repository map")
     parser.add_argument("config", type=Path)
     parser.add_argument("projects", type=Path, help="Project-note directory; only its Markdown files are inspected")
     parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
-    parser.add_argument("--wisdom", type=Path, default=None, help="Optional wisdom-note directory to lint alongside projects")
-    args = parser.parse_args()
+    parser.add_argument("--wisdom", type=Path, default=None, help="Optional wisdom-note directory to lint alongside projects (auto-discovered at <vault>/wisdom when omitted)")
+    args = parser.parse_args(argv)
     try:
         report = lint_projects(args.config, args.projects, wisdom_path=args.wisdom, machines_path=args.machines)
     except (OSError, ValueError) as error:

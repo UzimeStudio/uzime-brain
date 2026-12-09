@@ -12,7 +12,7 @@ PICK = ROOT / 'core/scripts/pick.py'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
-from config import load_config  # noqa: E402
+from config import load_config, load_machines  # noqa: E402
 
 
 class PickerTests(unittest.TestCase):
@@ -172,6 +172,116 @@ sys.exit(pick.main())
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.config.read_bytes(), original)
+
+    def test_v2_map_auto_discovers_default_machines_declares_in_brain_toml_and_rolls_back_both(self):
+        fake_home = self.base / 'fake-home'
+        fake_home.mkdir()
+        env = dict(os.environ, HOME=str(fake_home), USERPROFILE=str(fake_home))
+        env.pop('UZIME_BRAIN_MACHINES', None)
+
+        brain = self.vault / 'brain.toml'
+        brain.write_text(
+            'schema_version = 2\n\n[vault]\nname = "Studio"\nid = "studio-main"\n\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n\n'
+            '[repos.existing]\ndescription = "Already declared"\n',
+            encoding='utf-8',
+        )
+        default_machines = fake_home / '.config/uzime-brain/machines.toml'
+
+        # 1) Dry run without --machines writes nothing and does NOT create ~/.config/uzime-brain
+        dry = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'my-app', '--path', str(self.app)],
+            cwd=self.base, capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        dry_payload = json.loads(dry.stdout)
+        self.assertFalse(dry_payload['applied'])
+        self.assertEqual(Path(dry_payload['machines']), default_machines.resolve())
+        self.assertIn('default_vault =', dry_payload['would_append'])
+        self.assertIn('[vaults.studio-main]', dry_payload['would_append'])
+        self.assertEqual(dry_payload['would_append_brain'], '[repos.my-app]')
+        self.assertFalse((fake_home / '.config').exists())
+
+        # 2) --apply creates ~/.config/uzime-brain/machines.toml with default_vault + vaults.studio-main AND appends [repos.my-app] to brain.toml
+        applied = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'my-app', '--path', str(self.app), '--apply'],
+            cwd=self.base, capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue(default_machines.is_file())
+        m_info = load_machines(default_machines)
+        self.assertEqual(m_info['default_vault'], self.vault)
+        self.assertEqual(m_info['vault_paths']['studio-main'], self.vault)
+        cfg = load_config(brain, machines_path=default_machines)
+        self.assertEqual(cfg['repos']['my-app'], self.app)
+        self.assertIn('my-app', cfg['declared_repos'])
+
+        # 3) Mapping a repo already declared in brain.toml leaves brain.toml untouched
+        brain_bytes = brain.read_bytes()
+        existing_res = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'existing', '--path', str(self.nested), '--apply'],
+            cwd=self.base, capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(existing_res.returncode, 0, existing_res.stderr)
+        self.assertEqual(brain.read_bytes(), brain_bytes)
+        self.assertEqual(load_config(brain, machines_path=default_machines)['repos']['existing'], self.nested)
+
+        # 4) UZIME_BRAIN_MACHINES env var overrides default path
+        env_machines = self.base / 'env-dir/machines.toml'
+        env_custom = dict(env, UZIME_BRAIN_MACHINES=str(env_machines))
+        third_repo = self.make_repo(self.projects / 'Şahin Ödeme')
+        env_res = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'sahin-odeme', '--path', str(third_repo), '--apply'],
+            cwd=self.base, capture_output=True, text=True, env=env_custom,
+        )
+        self.assertEqual(env_res.returncode, 0, env_res.stderr)
+        self.assertTrue(env_machines.is_file())
+        self.assertIn('sahin-odeme', load_config(brain, machines_path=env_machines)['declared_repos'])
+
+        # 5) Rollback restores BOTH brain.toml and machines.toml when reload validation fails
+        fourth_repo = self.make_repo(self.projects / 'fourth')
+        before_b = brain.read_bytes()
+        before_m = default_machines.read_bytes()
+        runner = self.base / 'rollback_v2.py'
+        runner.write_text(
+            f'import sys\nsys.path.insert(0, {str(ROOT / "core/scripts")!r})\nimport pick\n'
+            'real = pick.load_config\ncalls = []\n'
+            'def fake(path, *, machines_path=None):\n'
+            '    calls.append(machines_path)\n'
+            '    if len(calls) >= 3:\n'
+            '        raise ValueError("simulated reload failure")\n'
+            '    return real(path, machines_path=machines_path)\n'
+            'pick.load_config = fake\nsys.exit(pick.main())\n',
+            encoding='utf-8',
+        )
+        failed = subprocess.run(
+            [sys.executable, '-B', str(runner), 'map', str(brain), '--id', 'fourth', '--path', str(fourth_repo), '--apply'],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(failed.returncode, 2)
+        self.assertEqual(brain.read_bytes(), before_b)
+        self.assertEqual(default_machines.read_bytes(), before_m)
+
+        # 6) Junctioned ~/.config/uzime-brain refused without writing outside
+        if os.name == 'nt':
+            import _winapi
+
+            junc_home = self.base / 'junc-home'
+            (junc_home / '.config').mkdir(parents=True)
+            outside_dir = self.base / 'outside-machines'
+            outside_dir.mkdir()
+            junc_target = junc_home / '.config/uzime-brain'
+            _winapi.CreateJunction(str(outside_dir), str(junc_target))
+            self.addCleanup(lambda: os.rmdir(junc_target) if os.path.lexists(junc_target) else None)
+            junc_env = dict(os.environ, HOME=str(junc_home), USERPROFILE=str(junc_home))
+            junc_env.pop('UZIME_BRAIN_MACHINES', None)
+            refused = subprocess.run(
+                [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'fourth', '--path', str(fourth_repo), '--apply'],
+                capture_output=True, text=True, env=junc_env,
+            )
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn('symbolic link', refused.stderr)
+            self.assertEqual(list(outside_dir.iterdir()), [])
 
 
 if __name__ == '__main__':

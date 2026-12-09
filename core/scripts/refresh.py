@@ -1,15 +1,17 @@
 import argparse
 import datetime
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-from _common import Refusal, atomic_write, emit_refusal
+from _common import Refusal, atomic_write, configure_utf8_stdio, emit_refusal, is_link, split_frontmatter_raw
 from config import load_config
-from sources import check_note
+from sources import check_note, has_user_link
 
 WORKING_TREE = {"staged", "unstaged", "untracked"}
+_DEFAULT_CHECK_NOTE = check_note
 
 
 def inspection_date(value):
@@ -42,27 +44,25 @@ def _plain_line_pattern(key):
     return re.compile(rf"^({key}:[ \t]*)([\"']?)([^\s\"']*)(\2)([ \t]*)$")
 
 
-def frontmatter_span(text):
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].lstrip("\ufeff").rstrip(" \t\r\n") != "---":
+def _split_frontmatter_parts(text):
+    try:
+        raw_yaml, body, end = split_frontmatter_raw(text, strict=True)
+    except ValueError as error:
+        raise Refusal(str(error)) from error
+    if raw_yaml is None:
         raise Refusal("note has no YAML frontmatter")
-    offset = len(lines[0])
-    for line in lines[1:]:
-        if line.rstrip(" \t\r\n") == "---":
-            return len(lines[0]), offset
-        offset += len(line)
-    raise Refusal("frontmatter is not closed")
+    lines = text.splitlines(keepends=True)
+    return lines[0], raw_yaml, lines[end - 1] + body
 
 
 def rewritten(text, commit, date):
-    start, end = frontmatter_span(text)
-    head = text[start:end]
+    open_fence, head, tail = _split_frontmatter_parts(text)
     for key, value in (("source_commit", commit), ("verified_on", date)):
         pattern = field_pattern(key)
         if len(pattern.findall(head)) != 1:
             raise Refusal(f"{key} must be one plain 'key: value' line to be edited safely")
         head = pattern.sub(lambda match: f"{match.group(1)}{match.group(2)}{value}{match.group(4)}{match.group(5)}", head)
-    return text[:start] + head + text[end:]
+    return open_fence + head + tail
 
 
 def _split_line(line):
@@ -102,8 +102,8 @@ def _extract_item_mapping_lines(lines, item_start, item_end, dash_indent):
 
 
 def rewritten_source_entry(text, repo_id, commit, date):
-    start, end = frontmatter_span(text)
-    lines = text[start:end].splitlines(keepends=True)
+    open_fence, head, tail = _split_frontmatter_parts(text)
+    lines = head.splitlines(keepends=True)
     header_indices = [
         idx for idx, line in enumerate(lines)
         if re.fullmatch(r"sources:[ \t]*", _split_line(line)[0])
@@ -163,7 +163,7 @@ def rewritten_source_entry(text, repo_id, commit, date):
         idx, prefix, match = hits[0]
         _, eol = _split_line(lines[idx])
         lines[idx] = f"{prefix}{match.group(1)}{match.group(2)}{value}{match.group(4)}{match.group(5)}{eol}"
-    return text[:start] + "".join(lines) + text[end:]
+    return open_fence + "".join(lines) + tail
 
 
 def _check_affected(affected_paths, inspected):
@@ -185,8 +185,20 @@ def _other_entries_signature(result, skip_repo):
     ]
 
 
-def plan(config, note, inspected, date, *, repo_id=None):
-    result, skipped = check_note(config, note)
+def _call_check_note(config, note, *, repo_id=None, toplevel_cache=None):
+    if check_note is _DEFAULT_CHECK_NOTE:
+        return check_note(
+            config,
+            note,
+            only_repo=(False if repo_id is None else repo_id),
+            toplevel_cache=toplevel_cache,
+        )
+    return check_note(config, note)
+
+
+def plan(config, note, inspected, date, *, repo_id=None, toplevel_cache=None):
+    resolved_date = inspection_date(date)
+    result, skipped = _call_check_note(config, note, repo_id=repo_id, toplevel_cache=toplevel_cache)
     if result is None:
         raise Refusal(skipped["reason"] + "; there is no source baseline to refresh")
     if "sources" in result:
@@ -207,7 +219,7 @@ def plan(config, note, inspected, date, *, repo_id=None):
             "repo": repo_id,
             "entry": entry,
             "source_commit": entry["head"],
-            "verified_on": inspection_date(date),
+            "verified_on": resolved_date,
         }
     if result["state"] == "cannot_verify":
         raise Refusal("the checker cannot establish the comparison: " + "; ".join(result["reasons"]))
@@ -216,14 +228,17 @@ def plan(config, note, inspected, date, *, repo_id=None):
     if result["state"] == "no_tracked_source_change_detected":
         return result, None
     _check_affected(result["affected_paths"], inspected)
-    return result, {"source_commit": result["head"], "verified_on": inspection_date(date)}
+    return result, {"source_commit": result["head"], "verified_on": resolved_date}
 
 
 def refresh(config_path, note_path, inspected, date, apply, *, repo_id=None, machines_path=None):
-    config = load_config(config_path) if machines_path is None else load_config(config_path, machines_path=machines_path)
-    note = Path(note_path).absolute()
+    config = load_config(config_path, machines_path=machines_path)
+    note = Path(os.path.abspath(Path(note_path).expanduser()))
+    if is_link(note) or has_user_link(note):
+        raise Refusal("target note or parent folder is a symbolic link; refusing to modify it")
     inspected_set = inspected_paths(inspected)
-    result, change = plan(config, note, inspected_set, date, repo_id=repo_id)
+    toplevel_cache = {}
+    result, change = plan(config, note, inspected_set, date, repo_id=repo_id, toplevel_cache=toplevel_cache)
     is_multi = "sources" in result
     report = {"note": str(note), "applied": False}
     if is_multi:
@@ -254,7 +269,7 @@ def refresh(config_path, note_path, inspected, date, apply, *, repo_id=None, mac
     if not apply:
         return report
     atomic_write(note, updated.encode("utf-8"))
-    after, _ = check_note(config, note)
+    after, _ = _call_check_note(config, note, repo_id=repo_id, toplevel_cache=toplevel_cache)
     if is_multi:
         after_entry = (
             next((sub for sub in after.get("sources", []) if sub["repo"] == repo_id), None)
@@ -275,7 +290,8 @@ def refresh(config_path, note_path, inspected, date, apply, *, repo_id=None, mac
     return report
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Advance a note's verification baseline after its changed sources were inspected")
     parser.add_argument("config", type=Path)
     parser.add_argument("note", type=Path)
@@ -285,7 +301,7 @@ def main():
                         help="every affected repository-relative source path you actually inspected")
     parser.add_argument("--date", help="ISO inspection date; defaults to today (UTC)")
     parser.add_argument("--apply", action="store_true", help="write the two frontmatter fields; without it nothing changes")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         report = refresh(args.config, args.note, args.inspected, args.date, args.apply,
                          repo_id=args.repo, machines_path=args.machines)

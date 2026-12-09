@@ -6,11 +6,11 @@ Controlled note updates keep a compiled note aligned with its sources without re
 - `refresh.py` is the one deterministic step that moves a note's verification baseline.
 
 ```bash
-python core/scripts/refresh.py /path/to/vault/vault.toml /path/to/note.md --inspected path/one path/two
-python core/scripts/refresh.py /path/to/vault/vault.toml /path/to/note.md --inspected path/one path/two --apply
+python core/scripts/refresh.py /path/to/vault/vault.toml /path/to/note.md --inspected path/one path/two [--apply]
+python core/scripts/refresh.py /path/to/vault/brain.toml /path/to/contract.md [--machines /path/to/machines.toml] --repo alpha --inspected path/one [--apply]
 ```
 
-Without `--apply` nothing is written; the command prints the change it would make. `--date` sets the inspection date (ISO, not in the future); the default is today in UTC.
+Without `--apply` nothing is written; the command prints the change it would make. `--date` sets the inspection date (ISO, not in the future); the default is today in UTC. For multi-repo `sources:` contract or wisdom notes, `--repo <id>` is required and refreshes one repository baseline at a time (even when other repositories in `sources:` are unmapped on the current machine).
 
 ## What the baseline step requires
 
@@ -28,7 +28,7 @@ Listing the paths is the caller's statement that they were inspected; the tool c
 
 ## What it writes
 
-Only the `source_commit` and `verified_on` lines of the frontmatter, each of which must be one plain `key: value` line; any other shape is refused. Quotes, trailing spaces, line endings, the body and every other note are left byte for byte. Writing uses a temporary file replaced in one step. After writing, the checker runs again; if it does not report no tracked-source change (for example, HEAD moved meanwhile), the original bytes are restored and the command fails. It never commits, stashes, fetches or changes a source repository or the Git index, and it does not touch `updated`.
+Only the `source_commit` and `verified_on` lines of a single-repo frontmatter (or the selected repository's `commit` and `verified_on` lines inside a plain block `sources:` list when `--repo` is passed), each of which must be one plain `key: value` line; any other shape is refused. Quotes, trailing spaces, line endings, other `sources:` entries, the body and every other note are left byte for byte. Writing uses a temporary file replaced in one step. After writing, the checker runs again; if it does not confirm the refreshed baseline (or if any sibling `sources:` entry changed), the original bytes are restored and the command fails. It never commits, stashes, fetches or changes a source repository or the Git index, and it does not touch `updated`.
 
 Exit status: `0` success (including dry run and nothing to refresh), `1` refused with a reason, `2` usage or configuration error.
 

@@ -1,15 +1,28 @@
 import datetime
 import hashlib
+import io
 import json
+import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / 'core/scripts'
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import config as config_mod  # noqa: E402
+import refresh as refresh_mod  # noqa: E402
+import sources as sources_mod  # noqa: E402
+
 REFRESH = ROOT / 'core/scripts/refresh.py'
 SOURCES = ROOT / 'core/scripts/sources.py'
 
@@ -17,21 +30,45 @@ BODY = '# Flow\n\nRequest handled in alpha.txt.\n\n## Other\n\nUnrelated section
 
 
 class RefreshTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_temp = tempfile.TemporaryDirectory()
+        tpl_root = Path(cls._tpl_temp.name).resolve()
+        cls._tpl_repo = tpl_root / 'source'
+        cls._tpl_repo.mkdir()
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'init', '--quiet', '--template='], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'user.name', 'Fixture'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'user.email', 'test@example.invalid'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'commit.gpgsign', 'false'], check=True, capture_output=True)
+        (cls._tpl_repo / 'src').mkdir()
+        for name in ('src/alpha.txt', 'src/beta.txt', 'other.txt'):
+            (cls._tpl_repo / name).write_text(f'{name}\n', encoding='utf-8')
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'add', '.'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'commit', '--quiet', '-m', 'fixture'], check=True, capture_output=True)
+        cls._tpl_baseline = subprocess.run(
+            ['git', '-C', str(cls._tpl_repo), 'rev-parse', 'HEAD'],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        cls._tpl_changed_repo = tpl_root / 'source_changed'
+        shutil.copytree(cls._tpl_repo, cls._tpl_changed_repo)
+        (cls._tpl_changed_repo / 'src/alpha.txt').write_text('changed\n', encoding='utf-8')
+        subprocess.run(['git', '-C', str(cls._tpl_changed_repo), 'commit', '--quiet', '-am', 'change'], check=True, capture_output=True)
+        for root_dir in (cls._tpl_repo, cls._tpl_changed_repo):
+            for obj in (root_dir / '.git/objects').rglob('*'):
+                if obj.is_file():
+                    os.chmod(obj, stat.S_IWRITE | stat.S_IREAD)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.repo = self.base / 'source'
-        self.repo.mkdir()
-        self.git('init', '--quiet')
-        self.git('config', 'user.name', 'Fixture')
-        self.git('config', 'user.email', 'test@example.invalid')
-        (self.repo / 'src').mkdir()
-        for name in ('src/alpha.txt', 'src/beta.txt', 'other.txt'):
-            (self.repo / name).write_text(f'{name}\n', encoding='utf-8')
-        self.git('add', '.')
-        self.git('commit', '--quiet', '-m', 'fixture')
-        self.baseline = self.git('rev-parse', 'HEAD').stdout.strip()
+        shutil.copytree(self._tpl_repo, self.repo)
+        self.baseline = self._tpl_baseline
         self.vault = self.base / 'vault'
         self.project = self.vault / 'projects/demo'
         (self.project / 'compiled').mkdir(parents=True)
@@ -48,6 +85,8 @@ time_zone = "UTC"
 path = "source"
 ''', encoding='utf-8')
         self.note = self.project / 'compiled/Demo - Flow.md'
+        self._clean_baseline_repo = True
+        self._tl_cache = {}
         self.write_note()
 
     def git(self, *args):
@@ -60,21 +99,35 @@ path = "source"
         self.note.write_bytes(text.encode('utf-8'))
 
     def change(self, name='src/alpha.txt', commit=True):
+        if name == 'src/alpha.txt' and commit and self._clean_baseline_repo:
+            shutil.copytree(self._tpl_changed_repo, self.repo, dirs_exist_ok=True)
+            self._clean_baseline_repo = False
+            return
+        self._clean_baseline_repo = False
         (self.repo / name).write_text('changed\n', encoding='utf-8')
         if commit:
             self.git('commit', '--quiet', '-am', 'change')
 
-    def run_refresh(self, *args, note=None):
-        return subprocess.run([sys.executable, '-B', str(REFRESH), str(self.config), str(note or self.note), *map(str, args)],
-                              cwd=self.base, capture_output=True, text=True)
+    def run_refresh(self, *args, note=None, cli=False):
+        target = note or self.note
+        if cli:
+            return subprocess.run([sys.executable, '-B', str(REFRESH), str(self.config), str(target), *map(str, args)],
+                                  cwd=self.base, capture_output=True, text=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = refresh_mod.main([str(self.config), str(target), *map(str, args)])
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 2
+        return types.SimpleNamespace(returncode=code, stdout=out.getvalue(), stderr=err.getvalue())
 
     def digest(self):
         return hashlib.sha256(self.note.read_bytes()).hexdigest()
 
     def state(self):
-        out = subprocess.run([sys.executable, '-B', str(SOURCES), str(self.config), str(self.note)],
-                             capture_output=True, text=True)
-        return json.loads(out.stdout)['results'][0]['state']
+        cfg = config_mod.load_config(self.config)
+        res, _ = sources_mod.check_note(cfg, self.note, toplevel_cache=self._tl_cache)
+        return res['state']
 
     def test_dry_run_reports_the_change_and_writes_nothing(self):
         self.change()
@@ -101,7 +154,7 @@ path = "source"
         self.change()
         new_head = self.git('rev-parse', 'HEAD').stdout.strip()
         original = self.note.read_text(encoding='utf-8')
-        result = self.run_refresh('--inspected', 'src/alpha.txt', '--date', '2026-11-05', '--apply')
+        result = self.run_refresh('--inspected', 'src/alpha.txt', '--date', '2026-11-05', '--apply', cli=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['status'], 'refreshed')
         expected = original.replace(self.baseline, new_head).replace('2026-11-01', '2026-11-05')

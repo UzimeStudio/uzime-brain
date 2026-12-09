@@ -4,15 +4,16 @@ The pending-review report gives the developer a plain Markdown list of notes who
 
 ```bash
 python core/scripts/review.py /path/to/vault/vault.toml /path/to/vault/projects "/path/to/vault/Pending review.md"
+python core/scripts/review.py /path/to/vault/brain.toml /path/to/vault/projects [--machines /path/to/machines.toml] --json-queue
 ```
 
-All three paths are explicit. The report path must be outside the project-note folder, so a report is never mistaken for a project note, and its folder must already exist. The command refuses to overwrite a symbolic link or any existing file that is not a previous pending-review report (frontmatter `type: pending-review`); the file is written to a temporary name and replaced in one step. Exit status: `0` report written, `2` configuration, path or output problem. A report that lists pending notes is still a success; the list is the result.
+Pass `--machines PATH` when overriding machine mappings for `brain.toml`. With `--json-queue`, `review.py` prints the JSON queue (`pending` and `expired_review_at`) to stdout without taking an output file or writing to disk. Otherwise the report path is explicit and must sit outside `projects/` (and sibling `wisdom/`), and its folder must already exist. The command refuses to overwrite a symbolic link or any existing file that is not a previous pending-review report (frontmatter `type: pending-review`); the file is written to a temporary name and replaced in one step. Exit status: `0` report written or queue emitted, `2` configuration, path or output problem. A report that lists pending notes is still a success; the list is the result.
 
 ## What it does
 
-It runs the [source checker](source-checks.md) on every Markdown file under the project folder and lists the notes whose state is `review_needed` or `cannot_verify`. It does not define staleness itself, so it agrees with the check an agent runs before relying on a note. Each row has a link to the note, the state, the reason, the affected source paths with their change kinds (committed, staged, unstaged, untracked), and the last verification date with a shortened baseline commit, or "never". Long path lists are cut after eight entries.
+It runs the [source checker](source-checks.md) on every Markdown file under `projects/` (plus sibling `<projects.parent>/wisdom/` when present as a non-link folder) and lists the notes whose state is `review_needed` or `cannot_verify`. It does not define staleness itself, so it agrees with the check an agent runs before relying on a note. Each row has a link to the note, the state, the reason, the affected source paths with their change kinds (committed, staged, unstaged, untracked; prefixed with `<repo>:` on cross-repo notes), and the last verification date with a shortened baseline commit, or "never". Long path lists are cut after eight entries. When any active note (`validity != "rejected"`) has `review_at <= today` (UTC), a `## Scheduled review due` table is appended.
 
-The summary counts review needed, cannot verify, no tracked-source change detected and skipped. Written notes (including any translation kept as a written note) and navigation-only cards are skipped, so they never raise the count. Notes with no detected change are only counted, not listed. If the folder holds no source-backed notes the report says so instead of calling the project clean.
+The summary counts review needed, cannot verify, no tracked-source change detected and skipped. Written notes (including any translation kept as a written note), savepoint notes, unbacked wisdom notes and navigation-only cards are skipped, so they never raise the source-check count. Notes with no detected change are only counted, not listed. If the folder holds no source-backed notes the report says so instead of calling the project clean.
 
 ## What it does not do
 

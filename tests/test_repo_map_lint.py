@@ -145,6 +145,34 @@ path = {json.dumps(repo)}
         self.assertEqual(result.returncode, 1)
         self.assertIn('symlinked', report['findings'][0]['reason'])
 
+    def test_auto_discovers_sibling_wisdom_and_checks_supersedes_and_review_at(self):
+        sys.path.insert(0, str(ROOT / 'core/scripts'))
+        import lint as lint_mod
+
+        vault_dir = self.base / 'v2-vault'
+        proj_dir = vault_dir / 'projects'
+        wis_dir = vault_dir / 'wisdom'
+        (proj_dir / 'stable-id/compiled').mkdir(parents=True)
+        wis_dir.mkdir(parents=True)
+        doc = proj_dir / 'stable-id/compiled/Doc.md'
+        doc.write_text(
+            '---\ntitle: Doc\ntype: compiled\nrepo: stable-id\n---\nSee [Old](../../../wisdom/Old.md).\n',
+            encoding='utf-8',
+        )
+        (wis_dir / 'Old.md').write_text(
+            '---\ntitle: Old\ntype: wisdom\nvalidity: current\nreview_at: 2025-01-01\n---\n'
+            'See [Doc](../projects/stable-id/compiled/Doc.md).\n',
+            encoding='utf-8',
+        )
+        (wis_dir / 'New.md').write_text(
+            '---\ntitle: New\ntype: wisdom\nvalidity: current\nsupersedes: Old.md\n---\nReplacement.\n',
+            encoding='utf-8',
+        )
+        report = lint_mod.lint_projects(self.config, proj_dir, today='2026-12-09')
+        self.assertEqual(report['findings'], [])
+        self.assertEqual([x['note'] for x in report['expired_review_at']], ['wisdom/Old.md'])
+        self.assertEqual(report['superseded_active'], [{'note': 'wisdom/Old.md', 'superseded_by': ['wisdom/New.md']}])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -205,6 +205,29 @@ path = "source"
         self.assertEqual(self.run_review().returncode, 2)
         self.assertEqual(target.read_text(encoding='utf-8'), '---\ntype: pending-review\n---\n')
 
+    def test_sibling_wisdom_and_scheduled_review_due_are_included(self):
+        sys.path.insert(0, str(ROOT / 'core/scripts'))
+        import links as links_mod
+        import review as review_mod
+
+        wisdom = self.vault / 'wisdom'
+        wisdom.mkdir()
+        (wisdom / 'DueRule.md').write_text(
+            f'---\ntitle: DueRule\ntype: wisdom\nvalidity: current\nreview_at: 2025-05-01\n'
+            f'repo: demo\nsource_paths: [alpha.txt]\nsource_commit: {self.baseline}\nverified_on: 2026-11-01\n---\nBody.\n',
+            encoding='utf-8',
+        )
+        (self.repo / 'alpha.txt').write_text('edited\n', encoding='utf-8')
+        q = review_mod.queue_report(self.config, self.projects, today='2026-12-09')
+        self.assertEqual(q['review_needed'], 1)
+        self.assertEqual(len(q['expired_review_at']), 1)
+        summary = review_mod.write_report(self.config, self.projects, self.output, today='2026-12-09')
+        self.assertEqual(summary['expired_review_at'], 1)
+        text = self.output.read_text(encoding='utf-8')
+        self.assertIn('## Scheduled review due', text)
+        self.assertIn('(wisdom/DueRule.md)', text)
+        self.assertEqual(links_mod.check_links(self.vault)['findings'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

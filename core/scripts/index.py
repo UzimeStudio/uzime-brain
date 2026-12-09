@@ -1,18 +1,83 @@
 import argparse
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 
-from _common import atomic_write, has_symlink_ancestor, is_link
+import yaml
+
+from _common import (
+    atomic_write,
+    configure_utf8_stdio,
+    has_symlink_ancestor,
+    is_link,
+    iter_markdown_notes,
+    read_frontmatter,
+)
 from config import load_config
 from review import cell, check_output, note_link
-from sources import check_note, finalize_repo_cache
+from sources import check_note, finalize_repo_cache, is_iso_date, note_repo_ids, sibling_wisdom
 
 MARKER = "project-index"
 
 
-def _collect_project(config, projects, repo_id, repo_cache):
+def _scan_cross_repo_notes(projects: Path) -> dict[str, list[Path]]:
+    if not projects.exists() or is_link(projects) or not projects.is_dir():
+        return {}
+    by_repo: dict[str, list[Path]] = {}
+    for note in iter_markdown_notes(projects):
+        if is_link(note) or has_symlink_ancestor(note, projects):
+            continue
+        try:
+            meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        if not isinstance(meta, dict) or "sources" not in meta:
+            continue
+        if meta.get("type") in ("written", "savepoint", "project"):
+            continue
+        resolved = note.resolve()
+        for rid in note_repo_ids(meta):
+            by_repo.setdefault(rid, []).append(resolved)
+    return by_repo
+
+
+def _check_note_cached(config, note: Path, repo_cache, check_cache):
+    key = Path(os.path.abspath(note))
+    if check_cache is not None and key in check_cache:
+        return check_cache[key]
+    outcome = check_note(config, key, repo_cache=repo_cache)
+    if check_cache is not None:
+        check_cache[key] = outcome
+    return outcome
+
+
+def _summarize_wisdom(projects: Path, *, today: str | None = None) -> dict | None:
+    wisdom_dir = sibling_wisdom(projects)
+    if wisdom_dir is None:
+        return None
+    today_str = today or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    total = current = rejected = expired = 0
+    for note in iter_markdown_notes(wisdom_dir):
+        if is_link(note) or has_symlink_ancestor(note, wisdom_dir):
+            continue
+        total += 1
+        try:
+            meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
+        except (OSError, ValueError, yaml.YAMLError):
+            current += 1
+            continue
+        if isinstance(meta, dict) and meta.get("validity") == "rejected":
+            rejected += 1
+        else:
+            current += 1
+            if isinstance(meta, dict) and is_iso_date(meta.get("review_at")) and str(meta["review_at"]) <= today_str:
+                expired += 1
+    return {"total": total, "current": current, "rejected": rejected, "expired_review_at": expired}
+
+
+def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=(), check_cache=None):
     mapped = repo_id in config["repos"]
     folder = projects / repo_id
     if folder.exists() or is_link(folder):
@@ -36,8 +101,19 @@ def _collect_project(config, projects, repo_id, repo_cache):
     notes_dir = folder / "notes"
     compiled_symlink = (compiled_dir.exists() or is_link(compiled_dir)) and has_symlink_ancestor(compiled_dir, projects)
     notes_symlink = (notes_dir.exists() or is_link(notes_dir)) and has_symlink_ancestor(notes_dir, projects)
-    compiled = sorted(compiled_dir.glob("*.md")) if (compiled_dir.is_dir() and not compiled_symlink) else []
-    written = sorted(notes_dir.glob("*.md")) if (notes_dir.is_dir() and not notes_symlink) else []
+    if compiled_dir.is_dir() and not compiled_symlink:
+        all_compiled = iter_markdown_notes(compiled_dir)
+        safe_compiled = [p.resolve() for p in all_compiled if not is_link(p) and not has_symlink_ancestor(p, projects)]
+        linked_compiled = [p for p in all_compiled if is_link(p) or has_symlink_ancestor(p, projects)]
+    else:
+        safe_compiled = []
+        linked_compiled = []
+    compiled = sorted(set(safe_compiled) | set(extra_compiled))
+    written = (
+        [p.resolve() for p in iter_markdown_notes(notes_dir) if not is_link(p) and not has_symlink_ancestor(p, projects)]
+        if (notes_dir.is_dir() and not notes_symlink)
+        else []
+    )
     row = {
         "id": repo_id,
         "mapped": mapped,
@@ -52,8 +128,10 @@ def _collect_project(config, projects, repo_id, repo_cache):
     note_results = []
     if compiled_symlink:
         note_results.append({"state": "cannot_verify"})
+    for _ in linked_compiled:
+        note_results.append({"state": "cannot_verify"})
     for note in ([card] if (card_ok or card_symlink) else []) + compiled:
-        result, _ = check_note(config, note.absolute(), repo_cache=repo_cache)
+        result, _ = _check_note_cached(config, note, repo_cache, check_cache)
         if result is not None:
             note_results.append(result)
     return row, note_results
@@ -75,11 +153,18 @@ def _apply_counts(row, note_results):
 
 
 def summarize(config, projects, repo_id, *, repo_cache=None):
-    row, note_results = _collect_project(config, projects, repo_id, repo_cache)
+    cross = _scan_cross_repo_notes(Path(projects))
+    row, note_results = _collect_project(
+        config,
+        Path(projects),
+        repo_id,
+        repo_cache,
+        extra_compiled=cross.get(repo_id, ()),
+    )
     return _apply_counts(row, note_results)
 
 
-def render(rows, output, now, *, config_name="vault.toml"):
+def render(rows, output, now, *, config_name="vault.toml", wisdom=None):
     lines = ["---", "title: Projects", f"type: {MARKER}", f"generated_at: {now}", "---", "", "# Projects", "",
              f"Generated at {now}. A snapshot of the repositories configured in `{config_name}`; regenerate it after you add or update a project:", "",
              "```bash", f"python core/scripts/index.py vault/{config_name} vault/projects vault/Projects.md", "```", ""]
@@ -100,19 +185,26 @@ def render(rows, output, now, *, config_name="vault.toml"):
                 elif not mapped:
                     status = look if (row["review_needed"] or row["cannot_verify"]) else "not mapped on this machine"
                     lines.append(f"| {cell(row['id'])} | not mapped on this machine | – | – | {status} |")
+                elif row["compiled"] or row["written"] or row["review_needed"] or row["cannot_verify"]:
+                    lines.append(f"| {cell(row['id'])} | {row['compiled']} | {row['written']} | {row['oldest'] or 'never'} | {look} |")
                 else:
                     lines.append(f"| {cell(row['id'])} | not imported yet: ask your agent to add `{cell(row['id'])}` | – | – | – |")
                 continue
             lines.append(f"| {note_link(row['card'], output)} | {row['compiled']} | {row['written']} | {row['oldest'] or 'never'} | {look} |")
         lines += ["", "\"Changed\" means a source behind a note moved since it was checked; the details are in `Pending review.md`. "
                   "It is a signal to look again, not proof that the note is wrong.", ""]
+    if wisdom is not None:
+        detail = f"{wisdom['current']} active, {wisdom['rejected']} archived"
+        if wisdom.get("expired_review_at"):
+            detail += f", {wisdom['expired_review_at']} due for scheduled review"
+        lines += ["## Wisdom", "", f"Durable wisdom notes in `wisdom/`: {wisdom['total']} total ({detail}).", ""]
     if (output.parent / "Vault Map.md").is_file():
         lines += ["Back to the [Vault Map](Vault%20Map.md).", ""]
     return "\n".join(lines)
 
 
 def write_index(config_path, projects_path, output_path, *, machines_path=None):
-    config = load_config(config_path) if machines_path is None else load_config(config_path, machines_path=machines_path)
+    config = load_config(config_path, machines_path=machines_path)
     projects_raw = Path(projects_path).absolute()
     output = Path(output_path).absolute()
     if projects_raw.exists() and not projects_raw.is_dir():
@@ -121,34 +213,52 @@ def write_index(config_path, projects_path, output_path, *, machines_path=None):
     check_output(projects, output, MARKER)
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     repo_cache = {}
+    check_cache = {}
+    cross_by_repo = _scan_cross_repo_notes(projects)
     repo_ids = sorted(set(config["repos"]) | set(config.get("declared_repos", {})))
-    collected = [_collect_project(config, projects, repo_id, repo_cache) for repo_id in repo_ids]
-    all_results = [result for _, note_results in collected for result in note_results]
-    finalize_repo_cache(repo_cache, all_results)
+    collected = [
+        _collect_project(
+            config,
+            projects,
+            repo_id,
+            repo_cache,
+            extra_compiled=cross_by_repo.get(repo_id, ()),
+            check_cache=check_cache,
+        )
+        for repo_id in repo_ids
+    ]
+    unique_real = list({id(res): res for _, nrs in collected for res in nrs if "note" in res}.values())
+    synthetic = [res for _, nrs in collected for res in nrs if "note" not in res]
+    finalize_repo_cache(repo_cache, unique_real)
     rows = [_apply_counts(row, note_results) for row, note_results in collected]
+    wisdom_info = _summarize_wisdom(projects)
     config_name = "brain.toml" if config.get("schema_version") == 2 else "vault.toml"
-    atomic_write(output, render(rows, output, now, config_name=config_name).encode("utf-8"))
+    atomic_write(output, render(rows, output, now, config_name=config_name, wisdom=wisdom_info).encode("utf-8"))
+    all_unique = unique_real + synthetic
     summary = {
         "output": str(output),
         "generated_at": now,
         "projects": len(rows),
         "imported": sum(1 for row in rows if row["card"] is not None),
-        "review_needed": sum(row["review_needed"] for row in rows),
-        "cannot_verify": sum(row["cannot_verify"] for row in rows),
+        "review_needed": sum(1 for res in all_unique if res["state"] == "review_needed"),
+        "cannot_verify": sum(1 for res in all_unique if res["state"] == "cannot_verify"),
     }
     unmapped = config.get("unmapped_repos", [])
     if unmapped:
         summary["unmapped"] = list(unmapped)
+    if wisdom_info is not None:
+        summary["wisdom"] = wisdom_info
     return summary
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Write the Projects list: every configured repository, its notes and what needs a look")
     parser.add_argument("config", type=Path)
     parser.add_argument("projects", type=Path, help="Project-note folder")
     parser.add_argument("output", type=Path, help="List file, outside the project-note folder")
     parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         summary = write_index(args.config, args.projects, args.output, machines_path=args.machines)
     except (OSError, ValueError) as error:

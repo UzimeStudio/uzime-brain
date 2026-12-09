@@ -12,7 +12,7 @@ _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-from _common import SKIP_DIRS, is_link, split_frontmatter_raw
+from _common import SKIP_DIRS, _scan_error, configure_utf8_stdio, is_link, split_frontmatter_raw
 
 WIKI = re.compile(r'!?\[\[([^\]\n]+)\]\]')
 
@@ -27,13 +27,9 @@ def _build_parser():
 _PARSER = _build_parser()
 
 
-def scan_error(error):
-    raise error
-
-
 def files_in(root):
     files = []
-    for directory, dirs, names in os.walk(root, onerror=scan_error):
+    for directory, dirs, names in os.walk(root, onerror=_scan_error):
         current = Path(directory)
         dirs[:] = sorted(
             name for name in dirs
@@ -132,10 +128,11 @@ def check_links(root):
     return {'checked_notes': len(notes), 'findings': findings}
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Read-only local Markdown and Obsidian target checks')
     parser.add_argument('root', type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         report = check_links(args.root)
     except (OSError, ValueError) as error:

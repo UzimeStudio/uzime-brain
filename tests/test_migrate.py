@@ -2,6 +2,7 @@ import builtins
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,68 @@ class MigrateTests(unittest.TestCase):
         report = self.report('--card', 'Overview.md', '--apply')
         self.assertEqual(report['summary']['project'], 1)
         self.assertEqual(frontmatter(self.target / 'demo.md')['title'], 'Demo')
+
+    def test_v2_brain_toml_with_machines_flag_and_configuration_error_message(self):
+        brain = self.vault / 'brain.toml'
+        brain.write_text(
+            'schema_version = 2\n\n[vault]\nname = "Demo Vault"\nid = "demo-vault"\n\n'
+            '[preferences]\nreading_language = "tr"\nreply_language = "tr"\ntime_zone = "Europe/Istanbul"\n\n'
+            '[repos.demo]\ndescription = "Demo"\n',
+            encoding='utf-8',
+        )
+        machines = self.vault.parent / 'machines.toml'
+        machines.write_text(
+            'schema_version = 1\n\n[workspace]\nproject_root = "repos"\n\n[repos.demo]\npath = "demo"\n',
+            encoding='utf-8',
+        )
+        env = dict(os.environ, UZIME_BRAIN_MACHINES='')
+        unmapped = subprocess.run(
+            [sys.executable, '-B', str(MIGRATE), str(brain), str(self.old), '--repo', 'demo', '--projects', str(self.projects)],
+            capture_output=True, text=True, encoding='utf-8', env=env,
+        )
+        self.assertEqual(unmapped.returncode, 2)
+        self.assertIn('not mapped in configuration', unmapped.stderr)
+
+        mapped = run(MIGRATE, brain, self.old, '--machines', machines, '--repo', 'demo', '--projects', self.projects, '--apply')
+        self.assertEqual(mapped.returncode, 0, mapped.stderr)
+        self.assertEqual(json.loads(run(LINT, brain, self.projects, '--machines', machines).stdout)['findings'], [])
+
+    def test_junction_and_symlink_subfolders_inside_old_vault_never_leak_outside_files(self):
+        outside = self.old.parent / 'outside_secret'
+        outside.mkdir(parents=True)
+        (outside / 'secret.md').write_text('---\ntitle: Secret\n---\nTop secret outside vault.\n', encoding='utf-8')
+        if os.name == 'nt':
+            import _winapi
+
+            junc = self.old / 'junc_sub'
+            _winapi.CreateJunction(str(outside), str(junc))
+            self.addCleanup(lambda: os.rmdir(junc) if junc.exists() or os.path.lexists(junc) else None)
+            card_escape = self.migrate('--card', 'junc_sub/secret.md')
+            self.assertEqual(card_escape.returncode, 2)
+            report = self.report('--apply')
+            sources = [Path(item['source']).name for item in report['notes']]
+            self.assertNotIn('secret.md', sources)
+            self.assertEqual(list(self.target.rglob('*secret*')), [])
+
+            root_junc = self.old.parent / 'junc_root'
+            _winapi.CreateJunction(str(self.old), str(root_junc))
+            self.addCleanup(lambda: os.rmdir(root_junc) if root_junc.exists() or os.path.lexists(root_junc) else None)
+            root_res = self.migrate(source=root_junc)
+            self.assertEqual(root_res.returncode, 2)
+            self.assertIn('symbolic link', root_res.stderr)
+        else:
+            sys.path.insert(0, str(ROOT / 'core/scripts'))
+            import _common
+            import migrate as migrate_mod
+
+            linked_sub = self.old / 'linked_sub'
+            linked_sub.mkdir()
+            (linked_sub / 'secret.md').write_text('---\ntitle: Secret\n---\nSecret.\n', encoding='utf-8')
+            real_is_link = _common.is_link
+            fake_is_link = lambda p: Path(p) == linked_sub or real_is_link(p)
+            with patch.object(_common, 'is_link', fake_is_link), patch.object(migrate_mod, 'is_link', fake_is_link):
+                _, items = migrate_mod.plan(migrate_mod.load_config(self.config), self.old, 'demo', self.projects, None)
+            self.assertNotIn('secret.md', [Path(item['source']).name for item in items])
 
 
 class MigrateWiringTests(unittest.TestCase):
