@@ -37,6 +37,11 @@ class ObsidianBaseTests(unittest.TestCase):
         self.assertIn('type == "written"', other_filters)
         self.assertIn('type == "wisdom"', other_filters)
         self.assertIn('type == "savepoint"', other_filters)
+        self.assertIn('!file.inFolder("example")', data['filters']['and'])
+        self.assertTrue(any('file.inFolder(this.file.folder)' in expr for expr in data['filters']['and']))
+        self.assertIn('formulas', data)
+        self.assertIn('repo_display', data['formulas'])
+        self.assertIn('sources', data['formulas']['repo_display'])
         # Zero community plugins (no Dataview queries)
         self.assertNotIn('dataview', raw.lower())
 
@@ -90,6 +95,11 @@ class InstallOnboardingDocTests(unittest.TestCase):
             'WindowsApps',
             'Projects.base',
             '--live-staleness',
+            'Claude Code',
+            'Codex',
+            'Cursor',
+            'OpenCode',
+            'Pi',
         ):
             self.assertIn(needle, text, needle)
         self.assertLessEqual(len(text.splitlines()), 140)

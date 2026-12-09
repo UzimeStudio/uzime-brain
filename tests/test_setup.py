@@ -235,7 +235,7 @@ class DetectTests(SetupBase):
         gitconfig.write_text('[user]\n\tname = Ada Lovelace\n\temail = ada@example.invalid\n', encoding='utf-8')
         self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), GIT_CONFIG_GLOBAL=str(gitconfig),
                         LANG='tr_TR.UTF-8', TZ='Europe/Istanbul')
-        for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'CODEX_HOME'):
+        for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'CODEX_HOME', 'XDG_CONFIG_HOME'):
             self.env.pop(key, None)
 
     def detect(self, **overrides):
@@ -300,6 +300,9 @@ class DetectTests(SetupBase):
         (self.home / '.claude/settings.json').write_text('{"secret": "%s"}' % self.SECRET, encoding='utf-8')
         (self.home / '.codex').mkdir()
         (self.home / '.codex/AGENTS.override.md').write_text(self.SECRET, encoding='utf-8')
+        (self.home / '.cursor/skills').mkdir(parents=True)
+        (self.home / '.config/opencode/skills').mkdir(parents=True)
+        (self.home / '.pi/agent/skills').mkdir(parents=True)
         report, raw = self.detect()
         self.assertNotIn(self.SECRET, raw)
         claude, codex = report['agents']['claude'], report['agents']['codex']
@@ -307,6 +310,29 @@ class DetectTests(SetupBase):
         self.assertTrue(codex['home']['exists'])
         self.assertTrue(codex['override_file']['exists'])
         self.assertFalse(codex['instruction_file']['exists'])
+        self.assertTrue(report['agents']['cursor']['home']['exists'] and report['agents']['cursor']['skills_folder']['exists'])
+        self.assertTrue(report['agents']['opencode']['home']['exists'] and report['agents']['opencode']['skills_folder']['exists'])
+        self.assertTrue(report['agents']['pi']['home']['exists'] and report['agents']['pi']['skills_folder']['exists'])
+
+    def test_xdg_config_home_moves_opencode_and_cursor_agents_spec_works(self):
+        xdg = self.base / 'custom-xdg'
+        (xdg / 'opencode').mkdir(parents=True)
+        report, _ = self.detect(XDG_CONFIG_HOME=str(xdg))
+        self.assertEqual(Path(report['agents']['opencode']['home']['path']), xdg / 'opencode')
+        self.assertTrue(report['agents']['opencode']['home']['exists'])
+
+        cursor_spec = self.base / 'cursor-agents.toml'
+        res = self.run_setup('agents', '--client', 'cursor', '--mode', 'copy', '--folder', f'cursor={self.home / ".cursor/agents"}', '--output', cursor_spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        parsed = tomllib.loads(cursor_spec.read_text(encoding='utf-8'))
+        self.assertEqual(parsed['item'][0]['id'], 'agent-brain-reviewer-cursor')
+        self.assertTrue(parsed['item'][0]['target'].endswith('brain-reviewer.md'))
+
+        # Non-existent POSIX-style Git Bash HOME falls back to valid USERPROFILE on Windows
+        (self.home / '.cursor').mkdir(parents=True)
+        report_win, _ = self.detect(HOME='/c/nonexistent-gitbash-home', USERPROFILE=str(self.home))
+        if os.name == 'nt':
+            self.assertTrue(report_win['agents']['cursor']['home']['exists'])
 
     def test_empty_codex_override_does_not_count(self):
         (self.home / '.codex').mkdir()

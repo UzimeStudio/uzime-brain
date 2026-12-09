@@ -19,13 +19,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / 'tests'
 HEAVY_MODULES = (
-    'test_measurement.py',
-    'test_refresh.py',
-    'test_sources.py',
+    'test_cross_repo_sources.py',
     'test_vault_layout.py',
-    'test_migrate.py',
+    'test_measurement.py',
+    'test_sources.py',
+    'test_refresh.py',
+    'test_savepoint.py',
+    'test_common_and_scripts.py',
+    'test_workspace_v2.py',
     'test_workspace_check.py',
     'test_install.py',
+    'test_cli.py',
+    'test_bootstrap.py',
+    'test_v2_integration.py',
+    'test_install_v2.py',
+    'test_search.py',
+    'test_mcp.py',
+    'test_setup.py',
 )
 DEFAULT_TIMEOUT = 180
 MAX_DEFAULT_JOBS = 8

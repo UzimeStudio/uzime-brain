@@ -1,7 +1,12 @@
 filters:
   and:
     - 'file.ext == "md"'
+    - 'this.file.folder == "" || file.inFolder(this.file.folder)'
     - '!file.inFolder("templates")'
+    - '!file.inFolder("example")'
+
+formulas:
+  repo_display: 'if(repo, repo, if(sources, sources.map(value.repo).join(", "), ""))'
 
 properties:
   title:
@@ -9,6 +14,8 @@ properties:
   type:
     displayName: Type
   repo:
+    displayName: Repo
+  formula.repo_display:
     displayName: Repo
   verified_on:
     displayName: Verified On
@@ -30,7 +37,7 @@ views:
     order:
       - file.name
       - title
-      - repo
+      - formula.repo_display
       - verified_on
       - task_source
       - file.mtime
@@ -44,7 +51,7 @@ views:
     order:
       - file.name
       - title
-      - repo
+      - formula.repo_display
       - verified_on
       - review_at
       - validity
@@ -61,7 +68,7 @@ views:
       - file.name
       - title
       - type
-      - repo
+      - formula.repo_display
       - validity
       - review_at
       - file.mtime

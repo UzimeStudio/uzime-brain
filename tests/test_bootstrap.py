@@ -7,7 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,10 +15,28 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'core/scripts'
 SETUP = SCRIPTS / 'setup.py'
 INSTALL = SCRIPTS / 'install.py'
+LINT = SCRIPTS / 'lint.py'
 DEMO = SCRIPTS / 'demo.py'
 
 sys.path.insert(0, str(SCRIPTS))
+import demo as demo_mod  # noqa: E402
+import install as install_mod  # noqa: E402
 import setup as setup_mod  # noqa: E402
+
+
+def _run_in_process(module, argv, cwd):
+    stdout, stderr = io.StringIO(), io.StringIO()
+    prev_cwd = os.getcwd()
+    os.chdir(cwd)
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                code = module.main([str(a) for a in argv])
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 2
+    finally:
+        os.chdir(prev_cwd)
+    return subprocess.CompletedProcess(args=[str(a) for a in argv], returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
 
 
 class BootstrapTests(unittest.TestCase):
@@ -32,28 +50,18 @@ class BootstrapTests(unittest.TestCase):
         self.claude = self.base / 'claude'
         self.codex = self.base / 'codex'
         self.agents = self.base / 'agents'
-        self.claude.mkdir()
-        self.codex.mkdir()
-        self.agents.mkdir()
+        self.cursor = self.base / 'cursor'
+        self.opencode = self.base / 'opencode'
+        self.pi = self.base / 'pi-agent'
+        for folder in (self.claude, self.codex, self.agents, self.cursor, self.opencode, self.pi):
+            folder.mkdir()
         self.state = self.base / 'state'
 
     def run_setup(self, *args):
-        return subprocess.run(
-            [sys.executable, '-B', str(SETUP), *map(str, args)],
-            cwd=self.base,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
+        return _run_in_process(setup_mod, args, self.base)
 
     def run_install(self, *args):
-        return subprocess.run(
-            [sys.executable, '-B', str(INSTALL), *map(str, args)],
-            cwd=self.base,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
+        return _run_in_process(install_mod, args, self.base)
 
     def test_windows_store_python_detection_and_refusal(self):
         aliases = (
@@ -84,13 +92,8 @@ class BootstrapTests(unittest.TestCase):
                 self.assertFalse(setup_mod.is_windows_store_python(candidate))
 
         result = self.run_setup(
-            'bootstrap',
-            '--vault', self.vault,
-            '--claude-dir', self.claude,
-            '--codex-dir', self.codex,
-            '--with-mcp',
-            '--state', self.state,
-            '--python', r'C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe',
+            'bootstrap', '--vault', self.vault, '--claude-dir', self.claude, '--codex-dir', self.codex,
+            '--with-mcp', '--state', self.state, '--python', r'C:\Users\alice\AppData\Local\Microsoft\WindowsApps\python.exe',
         )
         self.assertEqual(result.returncode, 1)
         refusal = json.loads(result.stderr)
@@ -118,7 +121,6 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(srv['args'], ['-B', mcp, '--vault', vault, '--machines', machines])
 
     def test_toml_string_edge_cases_non_bmp_del_and_single_quotes(self):
-        # Non-BMP emoji and DEL must produce valid TOML 1.0.0 without UTF-16 surrogates
         brain = setup_mod.render_brain_config('Brain \U0001f600', 'brain', 'en', 'tr', 'Europe/Istanbul')
         self.assertNotIn('\\ud83d', brain.lower())
         self.assertEqual(tomllib.loads(brain)['vault']['name'], 'Brain \U0001f600')
@@ -126,18 +128,17 @@ class BootstrapTests(unittest.TestCase):
         machines = setup_mod.render_machines_config('C:\\Users\\ada\\Projects \U0001f680')
         self.assertEqual(tomllib.loads(machines)['workspace']['project_root'], 'C:\\Users\\ada\\Projects \U0001f680')
 
-        spec_text = setup_mod._format_install_spec_v2([
-            {'id': 'emoji', 'kind': 'json', 'target': Path('/tmp/\U0001f600.json'), 'set': {'k': 'v \U0001f600\x7f'}},
-        ])
+        spec_text = setup_mod.format_install_spec(
+            [{'id': 'emoji', 'kind': 'json', 'target': Path('/tmp/\U0001f600.json'), 'set': {'k': 'v \U0001f600\x7f'}}],
+            schema_version=2,
+        )
         self.assertEqual(tomllib.loads(spec_text)['item'][0]['set']['k'], 'v \U0001f600\x7f')
 
-        # DEL (0x7F), control chars, lone surrogates, and triple single quotes rejected in literal strings
         for bad in ('has\x7fdel', 'line\nbreak', 'nul\x00byte', '\ud800', "C:\\a'''b"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     setup_mod.toml_literal_string(bad)
 
-        # Single quotes including leading and 1-2 trailing single quotes round-trip via '''...'''
         for good in (r"C:\Users\O'Brien\vault", r"C:\a''b", r"'leading", r"C:\Users\trailing'", r"C:\Users\two''"):
             with self.subTest(good=good):
                 lit = setup_mod.toml_literal_string(good)
@@ -148,13 +149,10 @@ class BootstrapTests(unittest.TestCase):
         (fake_home / '.codex').mkdir(parents=True)
         env = dict(os.environ, HOME=str(fake_home), USERPROFILE=str(fake_home))
         env.pop('CODEX_HOME', None)
+        env.pop('XDG_CONFIG_HOME', None)
         result = subprocess.run(
             [sys.executable, '-B', str(SETUP), 'bootstrap', '--vault', str(self.vault), '--with-mcp', '--state', str(self.state)],
-            cwd=self.base,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
+            cwd=self.base, env=env, capture_output=True, text=True, encoding='utf-8',
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(result.stdout)
@@ -166,58 +164,49 @@ class BootstrapTests(unittest.TestCase):
 
     def test_bootstrap_preview_is_read_only_deterministic_and_requires_matching_hash(self):
         common = [
-            'bootstrap',
-            '--vault', self.vault,
-            '--machines', self.machines,
-            '--claude-dir', self.claude,
-            '--codex-dir', self.codex,
-            '--agents-dir', self.agents,
-            '--with-mcp',
-            '--copy',
-            '--state', self.state,
+            'bootstrap', '--vault', self.vault, '--machines', self.machines,
+            '--claude-dir', self.claude, '--codex-dir', self.codex, '--agents-dir', self.agents,
+            '--cursor-dir', self.cursor, '--opencode-dir', self.opencode, '--pi-dir', self.pi,
+            '--with-mcp', '--copy', '--state', self.state,
         ]
         first = self.run_setup(*common)
         self.assertEqual(first.returncode, 0, first.stderr)
         second = self.run_setup(*common)
         self.assertEqual(second.returncode, 0, second.stderr)
-        p1 = json.loads(first.stdout)
-        p2 = json.loads(second.stdout)
+        p1, p2 = json.loads(first.stdout), json.loads(second.stdout)
         self.assertFalse(p1['applied'])
         self.assertEqual(p1['status'], 'preview')
         self.assertEqual(p1['plan_hash'], p2['plan_hash'])
         self.assertFalse(self.state.exists())
-        self.assertEqual(list(self.claude.iterdir()), [])
-        self.assertEqual(list(self.codex.iterdir()), [])
-        self.assertEqual(list(self.agents.iterdir()), [])
+        for folder in (self.claude, self.codex, self.agents, self.cursor, self.opencode, self.pi):
+            self.assertEqual(list(folder.iterdir()), [])
 
-        # Missing --plan-hash refused
         missing_hash = self.run_setup(*common, '--apply')
         self.assertEqual(missing_hash.returncode, 2)
         self.assertIn('--plan-hash', missing_hash.stderr)
         self.assertFalse(self.state.exists())
 
-        # Wrong --plan-hash refused
         wrong_hash = self.run_setup(*common, '--apply', '--plan-hash', '0' * 64)
         self.assertEqual(wrong_hash.returncode, 1)
         self.assertIn('plan hash', wrong_hash.stderr)
         self.assertFalse(self.state.exists())
 
-    def test_bootstrap_apply_verify_idempotent_and_rollback_with_mcp(self):
+    def test_bootstrap_apply_verify_idempotent_and_rollback_across_five_clients_with_mcp(self):
         user_codex = '# My Codex config\nmodel = "gpt-5"\n\n[mcp_servers.keep]\ncommand = \'keep-me\'\n'
         (self.codex / 'config.toml').write_text(user_codex, encoding='utf-8', newline='\n')
+        claude_mcp_path = self.claude.parent / '.claude.json'
         user_claude_mcp = json.dumps({'mcpServers': {'keep': {'command': 'other'}}}, indent=2) + '\n'
-        (self.claude / 'mcp.json').write_text(user_claude_mcp, encoding='utf-8', newline='\n')
+        claude_mcp_path.write_text(user_claude_mcp, encoding='utf-8', newline='\n')
+        user_cursor_mcp = json.dumps({'mcpServers': {'keep_cursor': {'command': 'cur'}}}, indent=2) + '\n'
+        (self.cursor / 'mcp.json').write_text(user_cursor_mcp, encoding='utf-8', newline='\n')
+        user_opencode_mcp = json.dumps({'mcp': {'keep_oc': {'type': 'local', 'command': ['oc'], 'enabled': True}}}, indent=2) + '\n'
+        (self.opencode / 'opencode.json').write_text(user_opencode_mcp, encoding='utf-8', newline='\n')
 
         common = [
-            'bootstrap',
-            '--vault', self.vault,
-            '--machines', self.machines,
-            '--claude-dir', self.claude,
-            '--codex-dir', self.codex,
-            '--agents-dir', self.agents,
-            '--with-mcp',
-            '--copy',
-            '--state', self.state,
+            'bootstrap', '--vault', self.vault, '--machines', self.machines,
+            '--claude-dir', self.claude, '--codex-dir', self.codex, '--agents-dir', self.agents,
+            '--cursor-dir', self.cursor, '--opencode-dir', self.opencode, '--pi-dir', self.pi,
+            '--with-mcp', '--copy', '--state', self.state,
         ]
         preview = json.loads(self.run_setup(*common).stdout)
         applied = self.run_setup(*common, '--apply', '--plan-hash', preview['plan_hash'])
@@ -225,23 +214,23 @@ class BootstrapTests(unittest.TestCase):
         report = json.loads(applied.stdout)
         self.assertEqual(report['status'], 'applied')
 
-        # Claude skills, reviewer agent, and MCP JSON installed without ${CLAUDE_PLUGIN_ROOT}
+        # 1. Claude Code: skills, brain-reviewer.md, and <claude.parent>/.claude.json
         self.assertTrue((self.claude / 'skills/setup/SKILL.md').is_file())
         self.assertTrue((self.claude / 'agents/brain-reviewer.md').is_file())
-        self.assertTrue((self.agents / 'skills/setup/SKILL.md').is_file())
-        claude_mcp_text = (self.claude / 'mcp.json').read_text(encoding='utf-8')
+        claude_mcp_text = claude_mcp_path.read_text(encoding='utf-8')
         self.assertNotIn('${CLAUDE_PLUGIN_ROOT}', claude_mcp_text)
         claude_mcp = json.loads(claude_mcp_text)
         self.assertIn('keep', claude_mcp['mcpServers'])
         srv = claude_mcp['mcpServers']['uzime-brain']
         self.assertTrue(Path(srv['command']).is_absolute())
         self.assertEqual(srv['args'][0], '-B')
-        self.assertTrue(Path(srv['args'][1]).is_absolute())
-        self.assertTrue(srv['args'][1].endswith('mcp.py'))
+        self.assertTrue(Path(srv['args'][1]).is_absolute() and srv['args'][1].endswith('mcp.py'))
         self.assertIn('--vault', srv['args'])
         self.assertIn('--machines', srv['args'])
 
-        # Codex config.toml preserves user config and embeds hash-managed single-quoted block
+        # 2. Codex: ~/.agents/skills, brain-reviewer.toml, and hash-managed config.toml block
+        self.assertTrue((self.agents / 'skills/setup/SKILL.md').is_file())
+        self.assertTrue((self.codex / 'agents/brain-reviewer.toml').is_file())
         codex_text = (self.codex / 'config.toml').read_text(encoding='utf-8')
         self.assertIn('# BEGIN uzime-brain:mcp-codex sha256=', codex_text)
         self.assertIn('# END uzime-brain:mcp-codex', codex_text)
@@ -250,7 +239,28 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(parsed_codex['mcp_servers']['keep']['command'], 'keep-me')
         self.assertEqual(parsed_codex['mcp_servers']['uzime-brain']['args'][0], '-B')
 
-        # install.py status --check-drift confirms zero drift
+        # 3. Cursor: skills, brain-reviewer.md, and <cursor>/mcp.json
+        self.assertTrue((self.cursor / 'skills/setup/SKILL.md').is_file())
+        self.assertTrue((self.cursor / 'agents/brain-reviewer.md').is_file())
+        cursor_mcp = json.loads((self.cursor / 'mcp.json').read_text(encoding='utf-8'))
+        self.assertIn('keep_cursor', cursor_mcp['mcpServers'])
+        self.assertEqual(cursor_mcp['mcpServers']['uzime-brain']['command'], srv['command'])
+        self.assertEqual(cursor_mcp['mcpServers']['uzime-brain']['args'], srv['args'])
+
+        # 4. OpenCode: skills and <opencode>/opencode.json nested mcp.uzime-brain object
+        self.assertTrue((self.opencode / 'skills/setup/SKILL.md').is_file())
+        opencode_mcp = json.loads((self.opencode / 'opencode.json').read_text(encoding='utf-8'))
+        self.assertIn('keep_oc', opencode_mcp['mcp'])
+        oc_srv = opencode_mcp['mcp']['uzime-brain']
+        self.assertEqual(oc_srv['type'], 'local')
+        self.assertIs(oc_srv['enabled'], True)
+        self.assertEqual(oc_srv['command'], [srv['command'], *srv['args']])
+
+        # 5. Pi: skills only (CLI-first via brain brief, zero MCP files)
+        self.assertTrue((self.pi / 'skills/setup/SKILL.md').is_file())
+        self.assertEqual([p.name for p in self.pi.iterdir()], ['skills'])
+
+        # install.py status --check-drift confirms zero drift across all 5 clients
         status_res = self.run_install('status', '--state', self.state, '--check-drift')
         self.assertEqual(status_res.returncode, 0, status_res.stderr)
         status_data = json.loads(status_res.stdout)
@@ -262,34 +272,158 @@ class BootstrapTests(unittest.TestCase):
         again = json.loads(self.run_setup(*common, '--apply', '--plan-hash', preview2['plan_hash']).stdout)
         self.assertEqual(again['status'], 'nothing_to_do')
 
-        # Rollback restores exact pre-install bytes and removes copied skills/agents
+        # Rollback restores exact pre-install bytes and removes copied skills/agents across all 5 clients
         rb = self.run_install('rollback', '--state', self.state)
         self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
         self.assertEqual((self.codex / 'config.toml').read_text(encoding='utf-8'), user_codex)
-        self.assertEqual((self.claude / 'mcp.json').read_text(encoding='utf-8'), user_claude_mcp)
-        self.assertFalse((self.claude / 'skills').exists())
+        self.assertEqual(claude_mcp_path.read_text(encoding='utf-8'), user_claude_mcp)
+        self.assertEqual((self.cursor / 'mcp.json').read_text(encoding='utf-8'), user_cursor_mcp)
+        self.assertEqual((self.opencode / 'opencode.json').read_text(encoding='utf-8'), user_opencode_mcp)
+        for folder in (self.claude, self.agents, self.cursor, self.opencode, self.pi):
+            self.assertFalse((folder / 'skills').exists())
         self.assertFalse((self.claude / 'agents').exists())
-        self.assertFalse((self.agents / 'skills').exists())
+        self.assertFalse((self.codex / 'agents').exists())
+        self.assertFalse((self.cursor / 'agents').exists())
 
-    def test_windows_symlink_fallback_auto_copies_claude_and_codex_agents(self):
+    def test_autodetect_discovers_all_five_real_clients_and_skips_junction_client_dir(self):
+        fake_home = self.base / 'auto-home'
+        for rel in ('.claude', '.codex', '.agents', '.config/opencode', '.pi/agent'):
+            (fake_home / rel).mkdir(parents=True)
+        outside_cursor = self.base / 'outside-cursor'
+        outside_cursor.mkdir()
+        junc_cursor = fake_home / '.cursor'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside_cursor), str(junc_cursor))
+            self.addCleanup(lambda: os.rmdir(junc_cursor) if junc_cursor.is_junction() else None)
+        else:
+            with patch('os.name', os.name):
+                try:
+                    junc_cursor.symlink_to(outside_cursor, target_is_directory=True)
+                except (OSError, NotImplementedError):
+                    pass
+
+        env = dict(os.environ, HOME=str(fake_home), USERPROFILE=str(fake_home))
+        env.pop('CODEX_HOME', None)
+        env.pop('XDG_CONFIG_HOME', None)
+        with patch.dict(os.environ, env, clear=True):
+            res = self.run_setup('bootstrap', '--vault', self.vault, '--with-mcp', '--copy', '--state', self.state)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        report = json.loads(res.stdout)
+        targets = report['targets']
+        self.assertEqual(Path(targets['claude_dir']), (fake_home / '.claude').resolve())
+        self.assertEqual(Path(targets['codex_dir']), (fake_home / '.codex').resolve())
+        self.assertEqual(Path(targets['agents_dir']), (fake_home / '.agents').resolve())
+        self.assertEqual(Path(targets['opencode_dir']), (fake_home / '.config/opencode').resolve())
+        self.assertEqual(Path(targets['pi_dir']), (fake_home / '.pi/agent').resolve())
+        if os.path.lexists(junc_cursor):
+            self.assertIsNone(targets['cursor_dir'], 'junction/symlink client dir must not be auto-detected')
+
+    def test_bootstrap_refuses_state_sources_junction_without_writing_outside(self):
+        outside = self.base / 'outside-sources'
+        outside.mkdir()
+        self.state.mkdir(parents=True)
+        sources_link = self.state / 'sources'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(sources_link))
+            self.addCleanup(lambda: os.rmdir(sources_link) if sources_link.is_junction() else None)
+        else:
+            try:
+                sources_link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+
+        res = subprocess.run(
+            [
+                sys.executable, '-B', str(SETUP), 'bootstrap',
+                '--vault', str(self.vault), '--codex-dir', str(self.codex),
+                '--with-mcp', '--copy', '--state', str(self.state),
+                '--apply', '--plan-hash', 'a' * 64,
+            ],
+            cwd=self.base, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stderr)['status'], 'refused')
+        self.assertEqual(list(outside.iterdir()), [], 'must never write mcp-codex.toml outside state/')
+
+    def _make_dir_link_or_skip(self, target_dir: Path, link_path: Path):
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(target_dir), str(link_path))
+            self.addCleanup(lambda p=link_path: os.rmdir(p) if p.is_junction() else None)
+        else:
+            try:
+                link_path.symlink_to(target_dir, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+
+    def test_junction_ancestors_refused_for_claude_mcp_explicit_client_dir_vault_and_env_homes(self):
+        outside = self.base / 'outside-targets'
+        (outside / 'cursor').mkdir(parents=True)
+        (outside / 'opencode').mkdir(parents=True)
+        (outside / 'nested_codex').mkdir(parents=True)
+        (outside / 'vault').mkdir(parents=True)
+        secret_json = outside / 'secret.json'
+        secret_json.write_text('{"secret": true}\n', encoding='utf-8')
+
+        junc = self.base / 'junc-parent'
+        self._make_dir_link_or_skip(outside, junc)
+
+        # 1. --claude-mcp through junction directory must refuse without modifying secret.json
+        r_cmcp = self.run_setup(
+            'bootstrap', '--vault', self.vault, '--claude-dir', self.claude,
+            '--claude-mcp', junc / 'secret.json', '--with-mcp', '--copy', '--state', self.state,
+        )
+        self.assertEqual(r_cmcp.returncode, 1)
+        self.assertEqual(json.loads(r_cmcp.stderr)['status'], 'refused')
+        self.assertEqual(secret_json.read_text(encoding='utf-8'), '{"secret": true}\n')
+
+        # 2a. --cursor-dir under junction ancestor must refuse
+        r_cdir = self.run_setup(
+            'bootstrap', '--vault', self.vault, '--cursor-dir', junc / 'cursor',
+            '--with-mcp', '--copy', '--state', self.state,
+        )
+        self.assertEqual(r_cdir.returncode, 1)
+        self.assertEqual(json.loads(r_cdir.stderr)['status'], 'refused')
+        self.assertEqual(list((outside / 'cursor').iterdir()), [])
+
+        # 2b. --vault under junction ancestor must refuse
+        r_vault = self.run_setup(
+            'bootstrap', '--vault', junc / 'vault', '--pi-dir', self.pi, '--copy', '--state', self.state,
+        )
+        self.assertEqual(r_vault.returncode, 1)
+        self.assertEqual(json.loads(r_vault.stderr)['status'], 'refused')
+
+        # 4. Junctioned XDG_CONFIG_HOME and CODEX_HOME skipped in both detect and bootstrap auto-detect
+        clean_home = self.base / 'clean-home'
+        clean_home.mkdir()
+        env = dict(
+            os.environ,
+            HOME=str(clean_home),
+            USERPROFILE=str(clean_home),
+            XDG_CONFIG_HOME=str(junc),
+            CODEX_HOME=str(junc / 'nested_codex'),
+        )
+        with patch.dict(os.environ, env, clear=True):
+            det = json.loads(self.run_setup('detect').stdout)
+            self.assertFalse(det['agents']['opencode']['home']['exists'])
+            self.assertFalse(det['agents']['codex']['home']['exists'])
+            boot = json.loads(self.run_setup('bootstrap', '--vault', self.vault, '--state', self.state).stdout)
+            self.assertIsNone(boot['targets']['opencode_dir'])
+            self.assertIsNone(boot['targets']['codex_dir'])
+
+    def test_windows_symlink_fallback_auto_copies_claude_codex_and_cursor_agents(self):
         fake_agents = self.base / 'fake-agents'
         (fake_agents / 'codex').mkdir(parents=True)
         (fake_agents / 'brain-reviewer.md').write_text('---\nname: brain-reviewer\n---\nbody\n', encoding='utf-8')
         (fake_agents / 'codex/brain-reviewer.toml').write_text('sandbox_mode = "read-only"\n', encoding='utf-8')
 
         args = argparse.Namespace(
-            vault=self.vault,
-            machines=None,
-            claude_dir=self.claude,
-            codex_dir=self.codex,
-            agents_dir=None,
-            claude_mcp=None,
-            with_mcp=False,
-            copy=False,
-            state=self.state,
-            python=None,
-            apply=False,
-            plan_hash=None,
+            vault=self.vault, machines=None, claude_dir=self.claude, codex_dir=self.codex,
+            agents_dir=None, cursor_dir=self.cursor, opencode_dir=None, pi_dir=None,
+            claude_mcp=None, with_mcp=False, copy=False, state=self.state,
+            python=None, apply=False, plan_hash=None,
         )
         buf = io.StringIO()
         with patch.object(setup_mod, 'AGENTS', fake_agents), \
@@ -298,31 +432,23 @@ class BootstrapTests(unittest.TestCase):
             code = setup_mod.cmd_bootstrap(args)
         self.assertEqual(code, 0)
         preview = json.loads(buf.getvalue())
-        self.assertEqual(preview['modes']['skills'], 'link')
-        self.assertEqual(preview['modes']['agents'], 'copy')
-        self.assertEqual(preview['modes']['agent_mode_reason'], 'windows_symlink_fallback')
+        self.assertEqual(preview['modes'], {'skills': 'link', 'agents': 'copy', 'agent_mode_reason': 'windows_symlink_fallback'})
 
         by_id = {step['id']: step for step in preview['steps']}
-        self.assertEqual(by_id['agent-brain-reviewer-claude']['kind'], 'copy')
-        self.assertEqual(by_id['agent-brain-reviewer-claude']['action'], 'create_copy')
-        self.assertEqual(by_id['agent-brain-reviewer-codex']['kind'], 'copy')
-        self.assertEqual(by_id['agent-brain-reviewer-codex']['action'], 'create_copy')
+        for agent_id in ('agent-brain-reviewer-claude', 'agent-brain-reviewer-codex', 'agent-brain-reviewer-cursor'):
+            self.assertEqual(by_id[agent_id]['kind'], 'copy')
+            self.assertEqual(by_id[agent_id]['action'], 'create_copy')
 
-        # Apply the auto-copy agents (also verify skill dir links work on Windows via junction/symlink)
         args.apply = True
         args.plan_hash = preview['plan_hash']
-        buf2 = io.StringIO()
         with patch.object(setup_mod, 'AGENTS', fake_agents), \
                 patch.object(setup_mod, 'supports_file_symlinks', return_value=False), \
-                redirect_stdout(buf2):
-            code2 = setup_mod.cmd_bootstrap(args)
-        self.assertEqual(code2, 0)
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(setup_mod.cmd_bootstrap(args), 0)
         self.assertTrue((self.claude / 'agents/brain-reviewer.md').is_file())
         self.assertFalse((self.claude / 'agents/brain-reviewer.md').is_symlink())
-        self.assertTrue((self.codex / 'agents/brain-reviewer.toml').is_file())
+        self.assertTrue((self.cursor / 'agents/brain-reviewer.md').is_file())
         self.assertEqual((self.codex / 'agents/brain-reviewer.toml').read_text(encoding='utf-8'), 'sandbox_mode = "read-only"\n')
-
-        # Clean up junctions/copies via rollback before TemporaryDirectory cleanup
         self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
 
 
@@ -336,26 +462,14 @@ class PortableVaultV2Tests(unittest.TestCase):
         self.machines = self.base / 'local-cfg/machines.toml'
 
     def run_setup(self, *args):
-        return subprocess.run(
-            [sys.executable, '-B', str(SETUP), *map(str, args)],
-            cwd=self.base,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-        )
+        return _run_in_process(setup_mod, args, self.base)
 
-    def test_init_v2_dry_run_and_apply_with_machines_and_projects_base(self):
+    def test_init_v2_dry_run_apply_scaffold_lint_and_bootstrap_machines_binding(self):
         args = [
-            'init',
-            '--vault', self.vault,
-            '--format', 'v2',
-            '--vault-name', 'Work Brain',
-            '--machines', self.machines,
-            '--name', 'Ada Lovelace',
-            '--reading-language', 'en',
-            '--reply-language', 'tr',
-            '--time-zone', 'Europe/Istanbul',
-            '--project-root', '~/Projects',
+            'init', '--vault', self.vault, '--format', 'v2', '--vault-name', 'Work Brain',
+            '--machines', self.machines, '--name', 'Ada Lovelace',
+            '--reading-language', 'en', '--reply-language', 'tr',
+            '--time-zone', 'Europe/Istanbul', '--project-root', '~/Projects',
         ]
         dry = self.run_setup(*args)
         self.assertEqual(dry.returncode, 0, dry.stderr)
@@ -378,21 +492,90 @@ class PortableVaultV2Tests(unittest.TestCase):
 
         machines = tomllib.loads(self.machines.read_text(encoding='utf-8'))
         self.assertEqual(machines['schema_version'], 1)
+        self.assertEqual(Path(machines['default_vault']).resolve(), self.vault.resolve())
+        self.assertEqual(Path(machines['vaults']['work-brain']['path']).resolve(), self.vault.resolve())
         self.assertEqual(machines['workspace']['project_root'], '~/Projects')
         self.assertTrue((self.vault / 'Projects.base').is_file())
 
-        # Never overwrites existing files
         again = self.run_setup(*args, '--apply')
         self.assertEqual(again.returncode, 2)
         self.assertIn('never overwritten', again.stderr)
 
-        # Scaffold on brain.toml vault creates wisdom/ and keeps existing Projects.base
+        # Scaffold on brain.toml creates projects/ and wisdom/{decisions,patterns,mistakes}/ so lint.py works immediately
         sc = self.run_setup('scaffold', '--vault', self.vault, '--apply')
         self.assertEqual(sc.returncode, 0, sc.stderr)
         sc_report = json.loads(sc.stdout)
-        self.assertIn('wisdom/', sc_report['create'])
+        for expected_dir in ('projects/', 'wisdom/', 'wisdom/decisions/', 'wisdom/patterns/', 'wisdom/mistakes/'):
+            self.assertIn(expected_dir, sc_report['create'])
+            self.assertTrue((self.vault / expected_dir.rstrip('/')).is_dir())
         self.assertIn('Projects.base', sc_report['kept'])
-        self.assertTrue((self.vault / 'wisdom').is_dir())
+
+        lint_res = subprocess.run(
+            [sys.executable, '-B', str(LINT), str(self.vault / 'brain.toml'), str(self.vault / 'projects'), '--machines', str(self.machines)],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(lint_res.returncode, 0, lint_res.stderr)
+        self.assertEqual(json.loads(lint_res.stdout)['findings'], [])
+
+        # Bootstrap with inline # comments in machines.toml updates default_vault & path cleanly on --apply
+        partial_machines = self.base / 'partial/machines.toml'
+        partial_machines.parent.mkdir()
+        partial_machines.write_text(
+            'schema_version = 1 # local machine mappings\n\n'
+            '[vaults.work-brain] # vault section comment\n\n'
+            '[repos]\n',
+            encoding='utf-8',
+        )
+        pi_dir = self.base / 'pi-client'
+        pi_dir.mkdir()
+        prev = json.loads(self.run_setup('bootstrap', '--vault', self.vault, '--machines', partial_machines, '--pi-dir', pi_dir, '--copy').stdout)
+        self.assertEqual(prev['machines_binding']['action'], 'update')
+        self.assertNotIn('default_vault', tomllib.loads(partial_machines.read_text(encoding='utf-8')))
+
+        app = self.run_setup('bootstrap', '--vault', self.vault, '--machines', partial_machines, '--pi-dir', pi_dir, '--copy', '--apply', '--plan-hash', prev['plan_hash'])
+        self.assertEqual(app.returncode, 0, app.stderr)
+        updated_m = tomllib.loads(partial_machines.read_text(encoding='utf-8'))
+        self.assertEqual(Path(updated_m['default_vault']).resolve(), self.vault.resolve())
+        self.assertEqual(Path(updated_m['vaults']['work-brain']['path']).resolve(), self.vault.resolve())
+
+    def test_scaffold_refuses_junctioned_vault_and_junctioned_vault_subfolder(self):
+        outside_vault = self.base / 'outside-vault'
+        outside_vault.mkdir()
+        (outside_vault / 'brain.toml').write_text('schema_version = 2\n[vault]\nname = "V"\n[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n[repos]\n', encoding='utf-8')
+        outside_tpl = self.base / 'outside-templates'
+        outside_tpl.mkdir()
+
+        junc_vault = self.base / 'junc-vault'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside_vault), str(junc_vault))
+            self.addCleanup(lambda: os.rmdir(junc_vault) if junc_vault.is_junction() else None)
+        else:
+            try:
+                junc_vault.symlink_to(outside_vault, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+
+        # 3a. --vault <junc_vault> refused
+        r1 = self.run_setup('scaffold', '--vault', junc_vault, '--format', 'v2', '--apply')
+        self.assertEqual(r1.returncode, 1)
+        self.assertEqual(json.loads(r1.stderr)['status'], 'refused')
+        self.assertEqual([p.name for p in outside_vault.iterdir()], ['brain.toml'])
+
+        # 3b. real vault with vault/templates -> outside_tpl junction refused
+        (self.vault / 'brain.toml').write_text((outside_vault / 'brain.toml').read_text(encoding='utf-8'), encoding='utf-8')
+        tpl_link = self.vault / 'templates'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside_tpl), str(tpl_link))
+            self.addCleanup(lambda: os.rmdir(tpl_link) if tpl_link.is_junction() else None)
+        else:
+            tpl_link.symlink_to(outside_tpl, target_is_directory=True)
+
+        r2 = self.run_setup('scaffold', '--vault', self.vault, '--format', 'v2', '--apply')
+        self.assertEqual(r2.returncode, 1)
+        self.assertEqual(json.loads(r2.stderr)['status'], 'refused')
+        self.assertEqual(list(outside_tpl.iterdir()), [], 'must never write templates outside vault/')
 
     def test_skills_and_agents_copy_mode_emit_v2_spec(self):
         spec_skills = self.base / 'skills.toml'
@@ -422,18 +605,18 @@ class PortableVaultV2Tests(unittest.TestCase):
         report = json.loads(res.stdout)
         self.assertIs(report['checks']['requirements_importable'], False)
         self.assertIn('windows_store_alias', report['checks'])
+        for client in ('claude', 'codex', 'cursor', 'opencode', 'pi'):
+            self.assertIn(client, report['agents'])
 
 
 class LiveStalenessDemoTests(unittest.TestCase):
-    def test_live_staleness_json_and_human_output(self):
+    def test_live_staleness_json_human_formatting_and_cp1252_turkish_stdio(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
-            dest_json = base / 'demo-json'
+            dest = base / 'şahin_demo'
             res = subprocess.run(
-                [sys.executable, '-B', str(DEMO), str(dest_json), '--live-staleness'],
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
+                [sys.executable, '-B', str(DEMO), str(dest), '--live-staleness'],
+                capture_output=True, text=True, encoding='utf-8',
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             payload = json.loads(res.stdout)
@@ -441,22 +624,26 @@ class LiveStalenessDemoTests(unittest.TestCase):
             self.assertEqual(payload['after_state'], 'review_needed')
             self.assertEqual(payload['changed_file'], 'app.py')
             self.assertEqual(payload['affected_paths'], ['app.py'])
-            self.assertEqual(Path(payload['root']), dest_json)
+            self.assertEqual(Path(payload['root']), dest)
             self.assertIsInstance(payload['elapsed_ms'], int)
             self.assertGreaterEqual(payload['elapsed_ms'], 0)
             self.assertNotEqual(payload['baseline_commit'], payload['new_commit'])
 
-            dest_human = base / 'demo-human'
-            res_h = subprocess.run(
-                [sys.executable, '-B', str(DEMO), str(dest_human), '--live-staleness', '--human'],
-                capture_output=True,
-                text=True,
-                encoding='utf-8',
-            )
-            self.assertEqual(res_h.returncode, 0, res_h.stderr)
-            self.assertIn('no_tracked_source_change_detected', res_h.stdout)
-            self.assertIn('review_needed', res_h.stdout)
-            self.assertIn('app.py', res_h.stdout)
+            human_text = demo_mod._format_human_live(payload)
+            self.assertIn('no_tracked_source_change_detected', human_text)
+            self.assertIn('review_needed', human_text)
+            self.assertIn('app.py', human_text)
+            self.assertIn('şahin_demo', human_text)
+
+            # Verify configure_utf8_stdio() prevents UnicodeEncodeError under cp1252 stdout
+            raw_buf = io.BytesIO()
+            cp1252_stdout = io.TextIOWrapper(raw_buf, encoding='cp1252', errors='strict')
+            with patch.object(sys, 'stdout', cp1252_stdout), \
+                    patch.object(sys, 'argv', ['demo.py', str(dest), '--live-staleness', '--human']), \
+                    patch.object(demo_mod, 'run_live_staleness_demo', return_value=payload):
+                self.assertEqual(demo_mod.main(), 0)
+                cp1252_stdout.flush()
+            self.assertIn('şahin_demo', raw_buf.getvalue().decode('utf-8'))
 
 
 if __name__ == '__main__':

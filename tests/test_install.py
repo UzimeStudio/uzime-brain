@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -5,12 +6,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _platform import skip_without_symlinks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'core/scripts'))
+import install as install_mod  # noqa: E402
 INSTALL = ROOT / 'core/scripts/install.py'
 RULES = 'Write the least code.\nTouch only what is needed.\n'
 SYMLINKS = skip_without_symlinks
@@ -40,6 +44,20 @@ class InstallTests(unittest.TestCase):
         return {'id': item_id, 'kind': 'block', 'target': target or self.claude, 'source': source or self.rules}
 
     def run_install(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        prev_cwd = os.getcwd()
+        os.chdir(self.base)
+        try:
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                try:
+                    code = install_mod.main([str(a) for a in args])
+                except SystemExit as exc:
+                    code = exc.code if isinstance(exc.code, int) else 2
+        finally:
+            os.chdir(prev_cwd)
+        return subprocess.CompletedProcess(args=[str(INSTALL), *map(str, args)], returncode=code, stdout=stdout.getvalue(), stderr=stderr.getvalue())
+
+    def run_install_cli(self, *args):
         return subprocess.run([sys.executable, '-B', str(INSTALL), *map(str, args)], cwd=self.base, capture_output=True, text=True)
 
     def plan(self, spec):
@@ -56,7 +74,8 @@ class InstallTests(unittest.TestCase):
 
     def test_plan_writes_nothing_and_binds_the_hash(self):
         spec = self.spec(self.block())
-        result, plan = self.plan(spec)
+        result = self.run_install_cli('plan', spec)
+        plan = json.loads(result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(plan['steps'][0]['action'], 'create_file')
         self.assertFalse(self.claude.exists())

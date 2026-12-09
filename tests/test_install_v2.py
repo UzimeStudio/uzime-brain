@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import tempfile
 import tomllib
 import types
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'core/scripts'
 INSTALL = SCRIPTS / 'install.py'
 sys.path.insert(0, str(SCRIPTS))
+import _common  # noqa: E402
 import _tz_win  # noqa: E402
+import install as install_mod  # noqa: E402
 import setup as setup_mod  # noqa: E402
 
 
@@ -34,12 +38,22 @@ class InstallV2Tests(unittest.TestCase):
         return path
 
     def run_install(self, *args):
-        return subprocess.run(
-            [sys.executable, '-B', str(INSTALL), *map(str, args)],
-            cwd=self.base,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
+        stdout, stderr = io.StringIO(), io.StringIO()
+        prev_cwd = os.getcwd()
+        os.chdir(self.base)
+        try:
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                try:
+                    code = install_mod.main([str(a) for a in args])
+                except SystemExit as exc:
+                    code = exc.code if isinstance(exc.code, int) else 2
+        finally:
+            os.chdir(prev_cwd)
+        return subprocess.CompletedProcess(
+            args=[str(INSTALL), *map(str, args)],
+            returncode=code,
+            stdout=stdout.getvalue(),
+            stderr=stderr.getvalue(),
         )
 
     def plan(self, spec, use_state=False):
@@ -420,6 +434,71 @@ class InstallV2Tests(unittest.TestCase):
             'bad-list.toml',
         )
         self.assertEqual(self.run_install('plan', bad).returncode, 1)
+
+    def test_json_nested_dict_opencode_object_allowed_in_v2_and_rolls_back(self):
+        opencode_dir = self.home / '.config/opencode'
+        opencode_dir.mkdir(parents=True)
+        opencode_json = opencode_dir / 'opencode.json'
+        original = json.dumps({'mcp': {'keep': {'type': 'local', 'command': ['echo'], 'enabled': True}}}, indent=2) + '\n'
+        opencode_json.write_text(original, encoding='utf-8')
+
+        entry = {
+            'type': 'local',
+            'command': ['C:\\Python312\\python.exe', '-B', 'C:\\brain\\core\\scripts\\mcp.py', '--vault', 'C:\\vault'],
+            'enabled': True,
+        }
+        spec_text = _common.format_install_spec(
+            [{'id': 'mcp-opencode', 'kind': 'json', 'target': opencode_json, 'set': {'mcp.uzime-brain': entry}}],
+            schema_version=2,
+        )
+        spec = self.write_spec(spec_text, 'opencode.toml')
+        self.assertEqual(self.apply(spec).returncode, 0)
+        parsed = json.loads(opencode_json.read_text(encoding='utf-8'))
+        self.assertIn('keep', parsed['mcp'])
+        self.assertEqual(parsed['mcp']['uzime-brain'], entry)
+        self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+        # Rollback restores exact pre-install bytes while preserving sibling keys
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(opencode_json.read_text(encoding='utf-8'), original)
+
+    def test_state_subdir_junction_or_symlink_refuses_write_outside_state(self):
+        target = self.home / '.claude/CLAUDE.md'
+        target.write_text('# Existing\n', encoding='utf-8')
+        rule_src = self.base / 'rule.md'
+        rule_src.write_text('Stay concise.\n', encoding='utf-8')
+        spec = self.write_spec(
+            'schema_version = 2\n\n[[item]]\nid = "blk"\nkind = "block"\n'
+            f'target = {json.dumps(str(target))}\nsource = {json.dumps(str(rule_src))}\n',
+            'junc-state.toml',
+        )
+        plan_hash = self.plan(spec)[1]['plan_hash']
+
+        outside = self.base / 'outside-victim'
+        outside.mkdir()
+        self.state.mkdir(parents=True)
+        backups_link = self.state / 'backups'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(backups_link))
+            self.addCleanup(lambda: os.rmdir(backups_link) if backups_link.is_junction() else None)
+        else:
+            try:
+                backups_link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest('symlinks unavailable')
+
+        res = subprocess.run(
+            [sys.executable, '-B', str(INSTALL), 'apply', str(spec), '--state', str(self.state), '--plan-hash', plan_hash],
+            cwd=self.base,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stderr)['status'], 'refused')
+        self.assertEqual(list(outside.iterdir()), [], 'must never write .bak outside state/')
+        self.assertEqual(target.read_text(encoding='utf-8'), '# Existing\n')
 
 
 class WindowsTimeZoneTests(unittest.TestCase):

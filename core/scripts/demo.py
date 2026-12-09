@@ -15,7 +15,7 @@ _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-from _common import PRODUCT, clean_git_env, split_frontmatter_raw
+from _common import PRODUCT, clean_git_env, configure_utf8_stdio, split_frontmatter_raw
 
 
 def run(command, cwd=None, env=None):
@@ -180,6 +180,7 @@ def _format_human_live(result):
 
 
 def main():
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Create and check a new, isolated fictional Brain demo')
     parser.add_argument('destination', type=Path, nargs='?', help='new directory outside the product checkout')
     parser.add_argument('--live-staleness', action='store_true',

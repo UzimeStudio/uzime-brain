@@ -10,7 +10,7 @@ The table of contents of this vault, for you and for your agent. Start here, ope
 ## Open in this order
 
 1. This map.
-2. [Projects](Projects.md): every mapped repository, whether it is imported, how many notes it has and how many need a look.
+2. [Projects](Projects.md) (or `Projects.base` in Obsidian Bases on v2 vaults): every mapped repository, whether it is imported, how many notes it has and how many need a look.
 3. The project's card (`projects/<id>/<id>.md`), then only the topic you need.
 4. `Pending review.md`, when it exists: notes whose sources changed since they were checked.
 
@@ -21,19 +21,22 @@ The table of contents of this vault, for you and for your agent. Start here, ope
 | `projects/<id>/<id>.md` | The project card: purpose, status, entry points, where tasks live | Add Project, after your approval |
 | `projects/<id>/compiled/` | Source-backed notes: modules, flows, decisions. Each lists the files and the commit it was checked against | Add Project and Update Project Note, after your approval |
 | `projects/<id>/notes/` | Your own notes about one project: ideas, observations, a task list if the project has no other | You. Brain never rewrites them |
+| `wisdom/` | Durable cross-project knowledge (`decisions/`, `patterns/`, `mistakes/`) with optional `supersedes`, `review_at`, and `validity` metadata | Save Note, after your approval |
+| `savepoints/` | Cross-client pause and handoff notes (`type: savepoint`) verified against live Git state on resume | Savepoint, after your approval |
 | `inbox/` | Quick captures and daily notes (`YYYY-MM-DD.md`) before you know where they belong | You |
 | `areas/` | Knowledge that belongs to no single project and never finishes: infrastructure traps, tools you follow | You |
 | `templates/` | Note templates for Obsidian's Templates plugin | Brain, once; then yours |
 | `example/` | A fictional example project, if you chose it. Not checked by Brain's tools | Brain, once; delete it when you no longer need it |
+| `Projects.base` | Built-in Obsidian Bases table views (`Projects`, `Compiled Notes`, `Written, Wisdom & Savepoints`) on v2 vaults | Setup and Scaffold |
 | [Log](Log.md) | One line per meaningful event: an import, an update, a decision | Brain's skills and you; entries are only added |
-| `Me.local.md`, `vault.toml` | Your identity and Brain's configuration | Setup |
+| `Me.local.md`, `brain.toml` / `vault.toml` | Your identity and Brain's portable (`brain.toml` + local `machines.toml`) or single-machine (`vault.toml`) configuration | Setup |
 | `.local/` | Install records and specs | Brain's tools only |
 
-Where does a new note go? Ask one question: **does it belong to one project?** Yes: that project's `notes/`. No, but you will keep coming back to it: `areas/`. Not sure yet: `inbox/`.
+Where does a new note go? Ask one question: **does it belong to one project?** Yes: that project's `notes/`. No, and it is a reusable decision, pattern, or mistake across projects: `wisdom/`. No, and it is an ongoing topic you keep coming back to: `areas/`. Not sure yet: `inbox/`.
 
 ## Keep it current
 
-Brain never refreshes these pages in the background. Regenerate them from the Brain checkout:
+Brain never refreshes these pages in the background. Regenerate them from the Brain checkout (or with `brain.toml --machines ~/.config/uzime-brain/machines.toml` on portable v2 vaults):
 
 ```bash
 python core/scripts/index.py vault/vault.toml vault/projects vault/Projects.md
