@@ -167,6 +167,221 @@ class CommonModuleTests(unittest.TestCase):
             with patch.dict(os.environ, polluted):
                 lint_mod.check_repository(repo_a)
 
+    def test_configure_utf8_stdio_turkish_fold_and_slugify(self):
+        raw_buf = io.BytesIO()
+        wrapper = io.TextIOWrapper(raw_buf, encoding="ascii", errors="strict")
+        string_stream = io.StringIO()
+        with patch.object(sys, "stdout", wrapper), patch.object(sys, "stderr", string_stream):
+            _common.configure_utf8_stdio()
+            self.assertEqual(wrapper.encoding.lower(), "utf-8")
+            self.assertEqual(wrapper.errors, "replace")
+
+        self.assertEqual(_common.turkish_fold(""), "")
+        self.assertEqual(_common.turkish_fold("İSTANBUL İstanbul Iğdır"), "istanbul istanbul igdir")
+        self.assertEqual(_common.turkish_fold("Şahin Ödeme Ücret Çözüm kâr"), "sahin odeme ucret cozum kar")
+
+        self.assertEqual(_common.slugify("Şahin Ödeme API!"), "sahin-odeme-api")
+        self.assertEqual(_common.slugify("a" * 63 + "-bbb", max_len=64), "a" * 63)
+        self.assertEqual(_common.slugify("!!!"), "project")
+        self.assertEqual(_common.slugify("!!!", fallback=""), "")
+        with self.assertRaises(ValueError):
+            _common.slugify(None)
+
+    def test_toml_strings_and_format_install_spec_v1_v2(self):
+        import tomllib
+
+        basic = _common.toml_basic_string("Brain \U0001f600\x7f C:\\path")
+        self.assertNotIn("\\ud83d", basic.lower())
+        self.assertEqual(tomllib.loads(f"v = {basic}\n")["v"], "Brain \U0001f600\x7f C:\\path")
+        with self.assertRaises(ValueError):
+            _common.toml_basic_string("\ud800")
+
+        for good in (r"C:\Users\ada\vault", r"C:\Users\O'Brien\vault", r"C:\a''b", r"'lead", r"trail'", r"two''"):
+            lit = _common.toml_literal_string(good)
+            self.assertEqual(tomllib.loads(f"v = {lit}\n")["v"], good)
+        for bad in ("has\x7fdel", "line\nbreak", "tab\there", "nul\x00byte", "\ud800", "C:\\a'''b"):
+            with self.assertRaises(ValueError):
+                _common.toml_literal_string(bad)
+
+        spec_v1 = _common.format_install_spec(
+            [{"id": "attr-claude", "kind": "json", "target": Path("/tmp/s.json"), "set": {"a.b": "ok", "n": 2, "on": True}}]
+        )
+        parsed_v1 = tomllib.loads(spec_v1)
+        self.assertEqual(parsed_v1["schema_version"], 1)
+        self.assertEqual(parsed_v1["item"][0]["set"], {"a.b": "ok", "n": 2, "on": True})
+
+        spec_v2 = _common.format_install_spec(
+            [
+                {
+                    "id": "mcp-cursor",
+                    "kind": "json",
+                    "target": Path("/tmp/\U0001f600.json"),
+                    "create_folder": True,
+                    "set": {
+                        "mcpServers.uzime-brain.command": "python",
+                        "mcpServers.uzime-brain.args": ["-B", "mcp.py", "del\x7f"],
+                        "mcpServers.uzime-brain.enabled": True,
+                    },
+                },
+                {
+                    "id": "rules-codex",
+                    "kind": "block",
+                    "target": Path("/tmp/AGENTS.md"),
+                    "source": Path("/tmp/rule.md"),
+                    "marker_style": "hash",
+                },
+            ],
+            schema_version=2,
+        )
+        parsed_v2 = tomllib.loads(spec_v2)
+        self.assertEqual(parsed_v2["schema_version"], 2)
+        self.assertEqual(parsed_v2["item"][0]["set"]["mcpServers.uzime-brain.args"], ["-B", "mcp.py", "del\x7f"])
+        self.assertEqual(parsed_v2["item"][1]["marker_style"], "hash")
+
+    def test_first_link_ancestor_and_resolve_within_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            root = base / "vault"
+            (root / "projects/demo").mkdir(parents=True)
+            note = root / "projects/demo/note.md"
+            note.write_text("# Note\n", encoding="utf-8")
+            outside = base / "outside"
+            outside.mkdir()
+            (outside / "secret.md").write_text("secret\n", encoding="utf-8")
+
+            self.assertIsNone(_common.first_link_ancestor(root / "state/backups/run-1/file.bak", root))
+            with self.assertRaises(ValueError):
+                _common.first_link_ancestor(outside / "secret.md", root)
+
+            self.assertEqual(_common.resolve_within_root(root, "projects/demo/note.md"), note)
+            self.assertEqual(_common.resolve_within_root(root, r"projects\demo\note.md"), note)
+            self.assertEqual(_common.resolve_within_root(root, "projects/demo/future.md"), root / "projects/demo/future.md")
+
+            for bad in (
+                "",
+                "   ",
+                ".",
+                "..",
+                "../outside/secret.md",
+                "projects/../../outside/secret.md",
+                "/etc/passwd",
+                r"\Windows\win.ini",
+                r"\\server\share\file.md",
+                "//server/share/file.md",
+                "C:/Windows/win.ini",
+                "C:relative.md",
+                "note\x00.md",
+                ".git/config",
+                "projects/.GIT/HEAD",
+            ):
+                with self.subTest(bad=bad):
+                    with self.assertRaises(ValueError):
+                        _common.resolve_within_root(root, bad)
+
+            fake_link_dir = root / "state/backups"
+            real_is_link = _common.is_link
+            with patch.object(_common, "is_link", side_effect=lambda p: Path(p) == fake_link_dir or real_is_link(p)):
+                # Detects link ancestor even when deeper components do not exist yet
+                deep_target = root / "state/backups/20261209/item.bak"
+                self.assertEqual(_common.first_link_ancestor(deep_target, root), fake_link_dir)
+                self.assertTrue(_common.has_symlink_ancestor(deep_target, root))
+                with self.assertRaisesRegex(ValueError, "symlink"):
+                    _common.resolve_within_root(root, "state/backups/20261209/item.bak")
+
+            if os.name == "nt":
+                import _winapi
+
+                junc = root / "junc_sub"
+                _winapi.CreateJunction(str(outside), str(junc))
+                try:
+                    self.assertEqual(_common.first_link_ancestor(junc / "nonexistent/deep.md", root), junc)
+                    with self.assertRaisesRegex(ValueError, "symlink"):
+                        _common.resolve_within_root(root, "junc_sub/secret.md")
+                finally:
+                    os.rmdir(junc)
+
+    def test_parse_frontmatter_checked_pyyaml_and_stdlib_parity(self):
+        complex_note = (
+            "---\n"
+            'title: "Fix #42" # inline double-quoted comment\n'
+            "folder: 'C:\\Users\\ada\\repo' # single-quoted Windows path\n"
+            "owner: 'O''Brien #1' # escaped single quote\n"
+            r'win_escaped: "C:\\new\\test"' + "\n"
+            r'nul_escaped: "yaml\0\\n"' + "\n"
+            "enabled: true\n"
+            "archived: false\n"
+            "empty_goal: null\n"
+            "tilde_null: ~\n"
+            "count: 42\n"
+            "source_commit: 0000123456\n"
+            "commit: 12345e6\n"
+            'tags: [auth, "b, #c", \'d\']\n'
+            "aliases:\n"
+            "  - 'Token: Handshake'\n"
+            "  - Plain Alias\n"
+            "sources:\n"
+            "  - repo: alpha\n"
+            "    paths:\n"
+            "      - src/a.py\n"
+            "      - src/b.py\n"
+            "    commit: 0123456789\n"
+            "  -\n"
+            "    repo: beta\n"
+            "    paths:\n"
+            "      - web/c.ts\n"
+            "    commit: 9876543210\n"
+            "---\n"
+            "Body text.\n"
+        )
+        dup_top = "---\ntitle: One\ntype: compiled\ntype: written\n---\nBody.\n"
+        dup_inline_source = "---\nsources:\n  - repo: alpha\n    paths: [a.py]\n    repo: beta\n---\nBody.\n"
+        dup_bare_source = "---\nsources:\n  -\n    repo: alpha\n    repo: beta\n---\nBody.\n"
+        unclosed = "---\ntitle: Broken\nBody without closing fence.\n"
+
+        for disable_yaml in (False, True):
+            with self.subTest(disable_yaml=disable_yaml):
+                ctx = patch.dict(sys.modules, {"yaml": None}) if disable_yaml else redirect_stderr(io.StringIO())
+                with ctx:
+                    self.assertEqual(_common.parse_frontmatter_checked("# No frontmatter\n"), ({}, None))
+                    meta_unclosed, err_unclosed = _common.parse_frontmatter_checked(unclosed)
+                    self.assertIsNone(meta_unclosed)
+                    self.assertEqual(err_unclosed, "unclosed YAML frontmatter")
+
+                    meta, err = _common.parse_frontmatter_checked(complex_note)
+                    self.assertIsNone(err)
+                    self.assertEqual(meta["title"], "Fix #42")
+                    self.assertEqual(meta["folder"], r"C:\Users\ada\repo")
+                    self.assertEqual(meta["owner"], "O'Brien #1")
+                    self.assertEqual(meta["win_escaped"], r"C:\new\test")
+                    self.assertEqual(meta["nul_escaped"], "yaml\x00\\n")
+                    self.assertIs(meta["enabled"], True)
+                    self.assertIs(meta["archived"], False)
+                    self.assertIsNone(meta["empty_goal"])
+                    self.assertIsNone(meta["tilde_null"])
+                    self.assertEqual(meta["count"], 42)
+                    self.assertEqual(meta["source_commit"], "0000123456")
+                    self.assertIsInstance(meta["source_commit"], str)
+                    self.assertEqual(meta["commit"], "12345e6")
+                    self.assertIsInstance(meta["commit"], str)
+                    self.assertEqual(meta["tags"], ["auth", "b, #c", "d"])
+                    self.assertEqual(meta["aliases"], ["Token: Handshake", "Plain Alias"])
+                    self.assertEqual(
+                        meta["sources"],
+                        [
+                            {"repo": "alpha", "paths": ["src/a.py", "src/b.py"], "commit": "0123456789"},
+                            {"repo": "beta", "paths": ["web/c.ts"], "commit": "9876543210"},
+                        ],
+                    )
+
+                    raw_meta, raw_err = _common.parse_frontmatter_checked("title: Raw\nsource_commit: 007\n", is_raw_yaml=True)
+                    self.assertIsNone(raw_err)
+                    self.assertEqual(raw_meta, {"title": "Raw", "source_commit": "007"})
+
+                    for bad_dup in (dup_top, dup_inline_source, dup_bare_source):
+                        d_meta, d_err = _common.parse_frontmatter_checked(bad_dup)
+                        self.assertIsNone(d_meta)
+                        self.assertEqual(d_err, "frontmatter keys must be unique strings")
+
 
 class PickRefactorTests(unittest.TestCase):
     def setUp(self):

@@ -1,9 +1,13 @@
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "core/scripts"
@@ -99,20 +103,45 @@ path = "demo"
 
 
 class V2VaultConfigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_temp = tempfile.TemporaryDirectory()
+        tpl_base = Path(cls._tpl_temp.name).resolve()
+        cls._tpl_alpha = tpl_base / "alpha"
+        cls._tpl_beta = tpl_base / "beta"
+        cls._tpl_head_alpha = init_repo(cls._tpl_alpha, {"api.py": "v1\n"})
+        cls._tpl_head_beta = init_repo(cls._tpl_beta, {"web.py": "v1\n"})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
+        self.isolated_home = self.base / "isolated-home"
+        self.isolated_home.mkdir()
+        env_overrides = {"HOME": str(self.isolated_home), "USERPROFILE": str(self.isolated_home)}
+        self._env_patch = mock.patch.dict(os.environ, env_overrides, clear=False)
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+        for var in ("UZIME_BRAIN_VAULT", "UZIME_BRAIN_CONFIG", "UZIME_BRAIN_MACHINES"):
+            if var in os.environ:
+                del os.environ[var]
         self.vault = self.base / "vault"
         self.vault.mkdir()
         self.brain = self.vault / "brain.toml"
         self.brain.write_text(BRAIN_TOML, encoding="utf-8")
         self.machines = self.base / "machines.toml"
         self.repos_root = self.base / "repos"
+        self.repos_root.mkdir()
         self.alpha = self.repos_root / "alpha"
         self.beta = self.repos_root / "beta"
-        self.head_alpha = init_repo(self.alpha, {"api.py": "v1\n"})
-        self.head_beta = init_repo(self.beta, {"web.py": "v1\n"})
+        shutil.copytree(self._tpl_alpha, self.alpha)
+        shutil.copytree(self._tpl_beta, self.beta)
+        self.head_alpha = self._tpl_head_alpha
+        self.head_beta = self._tpl_head_beta
 
     def test_default_machines_path_constant(self):
         self.assertEqual(config_mod.DEFAULT_MACHINES_PATH, Path("~/.config/uzime-brain/machines.toml"))
@@ -449,6 +478,327 @@ project_root = {json.dumps(vault_ws.as_posix())}
         report = lint_mod.lint_projects(self.brain, projects, wisdom_path=templates_dir)
         self.assertEqual(report["findings"], [])
         self.assertEqual(len(report["resolved"]), 3)
+
+    def test_pyproject_packaging_and_gitignore_invariants(self):
+        with (ROOT / "pyproject.toml").open("rb") as stream:
+            pyproject = tomllib.load(stream)
+        self.assertEqual(pyproject["project"]["requires-python"], ">=3.12")
+        find_cfg = pyproject["tool"]["setuptools"]["packages"]["find"]
+        self.assertEqual(find_cfg["include"], ["core*", "examples*"])
+        pkg_data = pyproject["tool"]["setuptools"]["package-data"]["*"]
+        for pattern in ("**/*.md", "**/*.toml", "**/*.yaml", "**/*.json", "**/*.base", "**/*.py"):
+            self.assertIn(pattern, pkg_data)
+
+        gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        for entry in ("uv.lock", "build/", "dist/", "*.egg-info/"):
+            self.assertIn(entry, gitignore)
+
+    def test_load_machines_default_vault_and_vault_paths_and_example(self):
+        example_m = config_mod.load_machines(ROOT / "examples/machines.toml")
+        self.assertEqual(example_m["default_vault"], (ROOT / "examples/vault").resolve())
+        self.assertEqual(example_m["vault_paths"], {"fictional-studio": (ROOT / "examples/vault").resolve()})
+
+        vault_two = self.base / "vault-two"
+        vault_two.mkdir()
+        self.machines.write_text(
+            'schema_version = 1\ndefault_vault = "vault"\n\n'
+            '[vaults.studio-main]\npath = "vault"\n\n'
+            '[vaults.second]\npath = "~/second-vault"\n',
+            encoding="utf-8",
+        )
+        loaded = config_mod.load_machines(self.machines)
+        self.assertEqual(loaded["default_vault"], self.vault)
+        self.assertEqual(
+            loaded["vault_paths"],
+            {
+                "studio-main": self.vault,
+                "second": (self.isolated_home / "second-vault").resolve(),
+            },
+        )
+
+    def test_symlink_and_junction_rejection_in_config_and_machines(self):
+        self.machines.write_text('schema_version = 1\n[repos.alpha]\npath = "repos/alpha"\n', encoding="utf-8")
+
+        with mock.patch.object(config_mod, "is_link", side_effect=lambda p: Path(p).name == "brain.toml"):
+            with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                config_mod.resolve_vault_config(self.vault)
+            with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                config_mod.load_config(self.brain)
+
+        with mock.patch.object(config_mod, "is_link", side_effect=lambda p: Path(p).name == "machines.toml"):
+            with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                config_mod.load_machines(self.machines)
+            with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                config_mod.load_config(self.brain, machines_path=self.machines)
+
+        if os.name == "nt":
+            import _winapi
+
+            junc_vault = self.base / "junc-vault"
+            _winapi.CreateJunction(str(self.vault), str(junc_vault))
+            try:
+                with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                    config_mod.resolve_vault_config(junc_vault)
+                with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                    config_mod.load_config(junc_vault)
+            finally:
+                os.rmdir(junc_vault)
+
+    def test_load_config_accepts_directory_and_auto_discovers_machines_for_v2_only(self):
+        # Directory accepted directly by load_config for both v2 and v1
+        cfg_dir = config_mod.load_config(self.vault)
+        self.assertEqual(cfg_dir["schema_version"], 2)
+        self.assertEqual(cfg_dir["vault_root"], self.vault)
+        self.assertIsNone(cfg_dir["machines_path"])
+
+        # Default machines.toml under ~/.config/uzime-brain/machines.toml auto-discovered for v2
+        default_m = self.isolated_home / ".config/uzime-brain/machines.toml"
+        default_m.parent.mkdir(parents=True)
+        default_m.write_text(
+            f"schema_version = 1\n[repos.alpha]\npath = {json.dumps(self.alpha.as_posix())}\n",
+            encoding="utf-8",
+        )
+        auto_cfg = config_mod.load_config(self.vault)
+        self.assertEqual(auto_cfg["machines_path"], default_m.resolve())
+        self.assertEqual(auto_cfg["repos"], {"alpha": self.alpha})
+
+        # machines_path=False explicitly disables auto-discovery
+        disabled_cfg = config_mod.load_config(self.vault, machines_path=False)
+        self.assertIsNone(disabled_cfg["machines_path"])
+        self.assertEqual(disabled_cfg["repos"], {})
+
+        # UZIME_BRAIN_MACHINES="" explicitly disables auto-discovery (even when default file exists)
+        with mock.patch.dict(os.environ, {"UZIME_BRAIN_MACHINES": ""}):
+            env_disabled = config_mod.load_config(self.vault)
+            self.assertIsNone(env_disabled["machines_path"])
+            self.assertEqual(env_disabled["repos"], {})
+
+        # Non-empty UZIME_BRAIN_MACHINES overrides default machines.toml
+        env_m = self.base / "env-machines.toml"
+        env_m.write_text(
+            f"schema_version = 1\n[repos.beta]\npath = {json.dumps(self.beta.as_posix())}\n",
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"UZIME_BRAIN_MACHINES": str(env_m)}):
+            env_cfg = config_mod.load_config(self.vault)
+            self.assertEqual(env_cfg["machines_path"], env_m.resolve())
+            self.assertEqual(env_cfg["repos"], {"beta": self.beta})
+
+            # v1 vault.toml NEVER auto-loads machines.toml even when env & default machines exist
+            v1_dir = self.base / "v1-vault"
+            v1_dir.mkdir()
+            (v1_dir / "vault.toml").write_text(V1_TOML, encoding="utf-8")
+            v1_cfg = config_mod.load_config(v1_dir)
+            self.assertEqual(v1_cfg["schema_version"], 1)
+            self.assertIsNone(v1_cfg["machines_path"])
+
+        # Symlinked ~/.config/uzime-brain/machines.toml is rejected on auto-discovery
+        with mock.patch.object(config_mod, "is_link", side_effect=lambda p: Path(p) == default_m):
+            with self.assertRaisesRegex(ValueError, "symlinked configuration files are not read"):
+                config_mod.load_config(self.vault)
+
+    def test_git_common_root_and_match_repo_for_cwd_including_linked_worktree(self):
+        nested = self.alpha / "packages/nested"
+        init_repo(nested, {"n.py": "1\n"})
+        worktree_dir = self.base / "alpha-worktree"
+        subprocess.run(
+            ["git", "-C", str(self.alpha), "worktree", "add", "--quiet", "-b", "wt-branch", str(worktree_dir)],
+            check=True,
+            capture_output=True,
+        )
+        (worktree_dir / "sub").mkdir()
+
+        self.assertEqual(config_mod.git_common_root(self.alpha), self.alpha)
+        self.assertEqual(config_mod.git_common_root(worktree_dir / "sub"), self.alpha)
+        self.assertIsNone(config_mod.git_common_root(self.base))
+
+        fake_cfg = {"repos": {"alpha": self.alpha, "nested": nested, "beta": self.beta}}
+        # Longest prefix wins
+        self.assertEqual(config_mod.match_repo_for_cwd(fake_cfg, nested), ("nested", nested))
+        self.assertEqual(config_mod.match_repo_for_cwd(fake_cfg, self.alpha), ("alpha", self.alpha))
+        # Linked worktree matches alpha via git-common-dir
+        self.assertEqual(config_mod.match_repo_for_cwd(fake_cfg, worktree_dir / "sub"), ("alpha", self.alpha))
+        self.assertEqual(config_mod.match_repo_for_cwd(fake_cfg, self.base), (None, None))
+
+    def test_resolve_runtime_context_discovery_order_and_worktrees(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside = Path(outside_tmp).resolve()
+            fake_product = outside / "product"
+            (fake_product / "vault").mkdir(parents=True)
+            (fake_product / "vault/README.md").write_text("# Unconfigured product vault\n", encoding="utf-8")
+            unmapped_cwd = outside / "scratch"
+            unmapped_cwd.mkdir()
+
+            ext_alpha = outside / "code/alpha"
+            ext_beta = outside / "code/beta"
+            shutil.copytree(self.alpha, ext_alpha)
+            shutil.copytree(self.beta, ext_beta)
+
+            work_vault = outside / "work-vault"
+            work_vault.mkdir()
+            (work_vault / "brain.toml").write_text(
+                'schema_version = 2\n[vault]\nname = "Work"\nid = "work"\n'
+                '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n'
+                '[repos.beta]\ndescription = "Beta"\n',
+                encoding="utf-8",
+            )
+
+            # 0) Unconfigured existing vault -> config_path=None, config=None, config_error=None (distinct from real errors)
+            ctx_fallback = config_mod.resolve_runtime_context(cwd=unmapped_cwd, product_root=fake_product)
+            self.assertEqual(ctx_fallback["vault_root"], fake_product / "vault")
+            self.assertIsNone(ctx_fallback["config_path"])
+            self.assertIsNone(ctx_fallback["config"])
+            self.assertIsNone(ctx_fallback["config_error"])
+
+            empty_vault = outside / "empty-vault"
+            empty_vault.mkdir()
+            ctx_empty = config_mod.resolve_runtime_context(vault=empty_vault, machines=False)
+            self.assertEqual(ctx_empty["vault_root"], empty_vault)
+            self.assertIsNone(ctx_empty["config_path"])
+            self.assertIsNone(ctx_empty["config"])
+            self.assertIsNone(ctx_empty["config_error"])
+
+            # Real errors (missing vault dir, missing explicit config file, symlinked brain.toml) set config_error
+            ctx_missing_v = config_mod.resolve_runtime_context(vault=outside / "no-such-vault", machines=False)
+            self.assertIsNotNone(ctx_missing_v["config_error"])
+            ctx_missing_c = config_mod.resolve_runtime_context(config=outside / "no-such.toml", machines=False)
+            self.assertIsNotNone(ctx_missing_c["config_error"])
+            with mock.patch.object(config_mod, "is_link", side_effect=lambda p: Path(p).name == "brain.toml"):
+                ctx_sym = config_mod.resolve_runtime_context(vault=self.vault, machines=False)
+                self.assertEqual(ctx_sym["config_error"], "symlinked configuration files are not read")
+
+            # 1) Walk cwd & parents for brain.toml or vault/brain.toml
+            vault_sub = self.vault / "projects/alpha"
+            vault_sub.mkdir(parents=True)
+            ctx_walk = config_mod.resolve_runtime_context(cwd=vault_sub, product_root=fake_product)
+            self.assertEqual(ctx_walk["vault_root"], self.vault)
+            self.assertEqual(ctx_walk["config_path"], self.brain)
+            self.assertIsNone(ctx_walk["config_error"])
+
+            # Also walks parent with vault/brain.toml (configured checkout layout)
+            checkout_sub = self.base / "core/scripts"
+            checkout_sub.mkdir(parents=True)
+            ctx_walk_checkout = config_mod.resolve_runtime_context(cwd=checkout_sub, product_root=fake_product)
+            self.assertEqual(ctx_walk_checkout["vault_root"], self.vault)
+            self.assertEqual(ctx_walk_checkout["config_path"], self.brain)
+
+            # Checked-in fictional fixtures inside product_root (examples/brain.toml, measurement/vault) are NEVER treated as live user vaults
+            (fake_product / "examples/repos/demo").mkdir(parents=True)
+            (fake_product / "examples/brain.toml").write_text(BRAIN_TOML, encoding="utf-8")
+            (fake_product / "measurement/vault").mkdir(parents=True)
+            (fake_product / "measurement/vault/vault.toml").write_text(V1_TOML, encoding="utf-8")
+            ctx_fixture_ignored = config_mod.resolve_runtime_context(
+                cwd=fake_product / "examples/repos/demo",
+                product_root=fake_product,
+            )
+            self.assertEqual(ctx_fixture_ignored["vault_root"], fake_product / "vault")
+            self.assertIsNone(ctx_fixture_ignored["config"])
+
+            # 2) machines.toml auto-discovery: CWD repo match (including worktree!) -> default_vault -> single vault
+            default_m = self.isolated_home / ".config/uzime-brain/machines.toml"
+            default_m.parent.mkdir(parents=True, exist_ok=True)
+            default_m.write_text(
+                f"""schema_version = 1
+default_vault = {json.dumps(self.vault.as_posix())}
+
+[repos.alpha]
+path = {json.dumps(ext_alpha.as_posix())}
+
+[vaults.studio-main]
+path = {json.dumps(self.vault.as_posix())}
+
+[vaults.work]
+path = {json.dumps(work_vault.as_posix())}
+
+[vaults.work.repos.beta]
+path = {json.dumps(ext_beta.as_posix())}
+""",
+                encoding="utf-8",
+            )
+
+            # Even from inside product_root/examples/repos/demo, real machines.toml default_vault wins over examples/brain.toml
+            ctx_fixture_with_machines = config_mod.resolve_runtime_context(
+                cwd=fake_product / "examples/repos/demo",
+                product_root=fake_product,
+            )
+            self.assertEqual(ctx_fixture_with_machines["vault_root"], self.vault)
+
+            # Inside beta worktree -> picks work_vault (because vaults.work maps beta!)
+            beta_wt = outside / "beta-wt"
+            subprocess.run(
+                ["git", "-C", str(ext_beta), "worktree", "add", "--quiet", "-b", "wt-beta", str(beta_wt)],
+                check=True,
+                capture_output=True,
+            )
+            ctx_beta = config_mod.resolve_runtime_context(cwd=beta_wt, product_root=fake_product)
+            self.assertEqual(ctx_beta["vault_root"], work_vault)
+            self.assertEqual(ctx_beta["matched_repo_id"], "beta")
+            self.assertEqual(ctx_beta["matched_repo_path"], ext_beta)
+
+            # Inside alpha -> picks studio-main (declares alpha)
+            ctx_alpha = config_mod.resolve_runtime_context(cwd=ext_alpha, product_root=fake_product)
+            self.assertEqual(ctx_alpha["vault_root"], self.vault)
+            self.assertEqual(ctx_alpha["matched_repo_id"], "alpha")
+            self.assertEqual(ctx_alpha["matched_repo_path"], ext_alpha)
+
+            # Regression: default_vault NOT listed under [vaults.<id>].path still beats an unrelated [vaults.work]
+            # that neither declares alpha nor overrides alpha under [vaults.work.repos]
+            unlisted_default_m = outside / "unlisted-default-machines.toml"
+            unlisted_default_m.write_text(
+                f"""schema_version = 1
+default_vault = {json.dumps(self.vault.as_posix())}
+
+[repos.alpha]
+path = {json.dumps(ext_alpha.as_posix())}
+
+[repos.beta]
+path = {json.dumps(ext_beta.as_posix())}
+
+[vaults.work]
+path = {json.dumps(work_vault.as_posix())}
+""",
+                encoding="utf-8",
+            )
+            ctx_unlisted_def = config_mod.resolve_runtime_context(
+                machines=unlisted_default_m,
+                cwd=ext_alpha,
+                product_root=fake_product,
+            )
+            self.assertEqual(ctx_unlisted_def["vault_root"], self.vault)
+            self.assertEqual(ctx_unlisted_def["matched_repo_id"], "alpha")
+            ctx_other_declared = config_mod.resolve_runtime_context(
+                machines=unlisted_default_m,
+                cwd=ext_beta,
+                product_root=fake_product,
+            )
+            # Note: self.vault ALSO declares beta in BRAIN_TOML; remove beta from self.brain to verify work_vault wins when only work_vault declares beta
+            self.brain.write_text(BRAIN_TOML.split("[repos.beta]")[0], encoding="utf-8")
+            ctx_only_work_declares_beta = config_mod.resolve_runtime_context(
+                machines=unlisted_default_m,
+                cwd=ext_beta,
+                product_root=fake_product,
+            )
+            self.assertEqual(ctx_only_work_declares_beta["vault_root"], work_vault)
+            self.assertEqual(ctx_only_work_declares_beta["matched_repo_id"], "beta")
+            self.brain.write_text(BRAIN_TOML, encoding="utf-8")
+
+            # Inside unconfigured product checkout -> ignores empty product/vault, picks default_vault!
+            ctx_from_prod = config_mod.resolve_runtime_context(cwd=fake_product, product_root=fake_product)
+            self.assertEqual(ctx_from_prod["vault_root"], self.vault)
+            self.assertIsNone(ctx_from_prod["matched_repo_id"])
+
+            # Without default_vault and only a single existing [vaults.<id>].path -> picks that single vault
+            default_m.write_text(
+                f"schema_version = 1\n[vaults.work]\npath = {json.dumps(work_vault.as_posix())}\n",
+                encoding="utf-8",
+            )
+            ctx_single = config_mod.resolve_runtime_context(cwd=fake_product, product_root=fake_product)
+            self.assertEqual(ctx_single["vault_root"], work_vault)
+
+            # Directory passed as explicit config= resolves vault_root to that directory (not parent!)
+            ctx_dir_cfg = config_mod.resolve_runtime_context(config=self.vault, cwd=ext_alpha, product_root=fake_product)
+            self.assertEqual(ctx_dir_cfg["vault_root"], self.vault)
+            self.assertEqual(ctx_dir_cfg["config_path"], self.brain)
 
 
 if __name__ == "__main__":
