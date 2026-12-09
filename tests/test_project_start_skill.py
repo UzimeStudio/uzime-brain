@@ -75,6 +75,7 @@ class PackageTests(unittest.TestCase):
         for helper in sorted((FOLDER / 'references').glob('*.md')):
             self.assertIn(f'references/{helper.name}', skill, helper.name)
         self.assertIn('templates/AGENTS.md', skill)
+        self.assertIn('templates/quick/AGENTS.md', skill)
 
 
 class InterviewTests(unittest.TestCase):
@@ -221,6 +222,19 @@ class TemplateTests(unittest.TestCase):
         domain = read(TEMPLATES / 'docs/domain.md')
         for phrase in ('BR-1', 'INV-1', 'SA-1', '- none'):
             self.assertIn(phrase, domain)
+
+    def test_quick_start_templates_are_concise_and_self_contained(self):
+        quick = TEMPLATES / 'quick'
+        agents = read(quick / 'AGENTS.md')
+        self.assertLessEqual(len(agents.splitlines()), 42)
+        self.assertEqual(set(LINK.findall(agents)), {'docs/architecture.md', 'specs/backlog.md'})
+        self.assertEqual(read(quick / 'CLAUDE.md').strip(), '@AGENTS.md')
+        arch = read(quick / 'docs/architecture.md')
+        for item in ('## Stack and overview', '## Business rules and invariants', '## Sensitive areas',
+                     'SA-1', '- none', '## Known traps', '## Verification', 'VERIFY_COMMAND'):
+            self.assertIn(item, arch)
+        self.assertTrue((quick / 'specs/backlog.md').is_file())
+        self.assertTrue((quick / 'specs/TEMPLATE.md').is_file())
 
 
 class ReportTests(unittest.TestCase):

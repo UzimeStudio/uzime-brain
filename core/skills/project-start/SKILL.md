@@ -17,7 +17,7 @@ Turn an idea or existing repository into a project with written context, rules, 
 
 Inspect the target folder first (read-only), then recommend one mode:
 
-- **Quick Start (default):** writes **4 files + 2 directories** — `AGENTS.md`, `CLAUDE.md` (containing `@AGENTS.md`), `docs/architecture.md`, `specs/backlog.md`, `specs/active/`, and `specs/done/`. Best for most repositories, prototypes, and brownfield adoption. Uses 4–5 focused questions.
+- **Quick Start (default):** writes **4 files + 2 directories** from [the Quick Start templates](templates/quick/AGENTS.md) — `AGENTS.md`, `CLAUDE.md` (containing `@AGENTS.md`), `docs/architecture.md`, `specs/backlog.md` (plus optional `specs/TEMPLATE.md`), `specs/active/`, and `specs/done/`. Best for most repositories, prototypes, and brownfield adoption. Uses 4–5 focused questions.
 - **Full Governance:** opt-in 14-step interview using [the templates](templates/AGENTS.md) (`docs/product.md`, `docs/domain.md`, `docs/conventions.md`, `docs/testing.md`, `docs/security.md`, `docs/git.md`, `docs/process.md`, `docs/decisions/`, `docs/roadmap.md`, `docs/implementation-plan.md`, `specs/plans/`). Best for regulated, multi-team, or high-risk software.
 - **Quick → Full upgrade (non-destructive):** triggered when `AGENTS.md`, `docs/architecture.md`, and `specs/backlog.md` already exist without `docs/process.md` and `docs/domain.md`. Carry forward existing answers, ask only the missing Full Governance decisions, add only missing files and directories, and **never overwrite existing docs without a previewed diff and per-file approval**.
 
@@ -59,7 +59,7 @@ For **Quick Start**, confirm the missing-tool check and any deferred `B-n` items
 
 ## Write gate
 
-1. List every file and directory to create (for Quick Start: `AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, `specs/active/`, `specs/done/`; for Full Governance: the full set from [the templates](templates/AGENTS.md) including `docs/roadmap.md`, `docs/implementation-plan.md`, decision records, and backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written only after the report gate.
+1. List every file and directory to create (for Quick Start: `AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, and optional `specs/TEMPLATE.md` from [the Quick Start templates](templates/quick/AGENTS.md), plus `specs/active/`, `specs/done/`; for Full Governance: the full set from [the templates](templates/AGENTS.md) including `docs/roadmap.md`, `docs/implementation-plan.md`, decision records, and backlog entries), one line each, and ask one decision: write them. The report file is not on this list; it is written only after the report gate.
 2. **Never overwrite an existing file.** For every file that already exists (including during Quick → Full upgrade), show the exact proposed diff and let the developer approve, skip, or adjust per file.
 3. Work on a `chore/project-start` branch in a Git repository; initialize Git only if asked. Stage and commit written files by name.
 4. Replace every placeholder (`PROJECT_NAME`, `PROJECT_SUMMARY`, `MODE`, `CHAT_LANGUAGE`, `DOCS_LANGUAGE`, `VERIFY_COMMAND`, `COMMIT_RULE`, `TRIVIAL_POLICY`) and every answer-covered comment. In Quick Start, keep `AGENTS.md` concise (~30–40 lines) with `CLAUDE.md` containing `@AGENTS.md`. In Full Governance, keep fixed English text verbatim: the "Rules that always hold" block of `AGENTS.md`, `docs/process.md`, headings, field names, and Status values.

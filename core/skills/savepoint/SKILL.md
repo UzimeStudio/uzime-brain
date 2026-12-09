@@ -35,12 +35,14 @@ branch: <live-branch-or-HEAD>
 head: <full-40-or-64-char-commit-sha>
 client: <claude-code|codex|cursor|opencode|pi|other>
 mode: <pause|next>
-folder: "<absolute-repo-root>"
+folder: '<absolute-repo-root>'
 created: <YYYY-MM-DDTHH:MM:SSZ>
 updated: <YYYY-MM-DDTHH:MM:SSZ> # optional when revising
 next_goal: "<goal>"            # required when mode is next
 ---
 ```
+
+Always single-quote `folder: '<absolute-repo-root>'` (or normalize to forward `/` slashes). Never put raw Windows `C:\...` backslashes inside YAML double quotes (`\U` triggers a PyYAML Unicode-escape crash across `lint.py`, `sources.py`, and `review.py`).
 
 ## Body template
 

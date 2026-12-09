@@ -114,7 +114,7 @@ class WorkspaceHygieneTest(unittest.TestCase):
     def test_workspace_module_is_thin_and_pure_stdlib(self):
         text = WORKSPACE.read_text(encoding="utf-8")
         lines = text.splitlines()
-        self.assertLessEqual(len(lines), 600, f"workspace.py grew too large: {len(lines)} lines")
+        self.assertLessEqual(len(lines), 500, f"workspace.py grew too large: {len(lines)} lines")
         tree = ast.parse(text)
         allowed = set(sys.stdlib_module_names) | {"_common"}
         imported = set()
@@ -140,11 +140,87 @@ class WorkspaceCheckModeTest(unittest.TestCase):
                 self.assertTrue(res.stdout.isascii())
                 self.assertEqual(json.loads(res.stdout), {"mode": "quick", "findings": []})
 
-    def test_quick_start_minimal_three_files_passes(self):
-        make_quick_workspace(self.root, include_optional=False)
+    def test_quick_start_missing_single_item_stays_in_quick_mode_with_one_finding(self):
+        for missing in ("AGENTS.md", "CLAUDE.md", "docs/architecture.md", "specs/backlog.md", "specs/active", "specs/done"):
+            with self.subTest(missing=missing):
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+                make_quick_workspace(self.root, include_optional=True)
+                target = self.root / missing
+                shutil.rmtree(target) if target.is_dir() else target.unlink()
+                res = run_ws("check", self.root)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                data = json.loads(res.stdout)
+                self.assertEqual(data["mode"], "quick")
+                self.assertEqual([f["file"] for f in data["findings"]], [missing], data)
+
+    def test_quick_start_claude_md_must_reference_agents_md(self):
+        make_quick_workspace(self.root, include_optional=True)
+        (self.root / "CLAUDE.md").write_text("# Unrelated instructions\n", encoding="utf-8")
+        res = run_ws("check", self.root)
+        self.assertEqual(res.returncode, 1)
+        data = json.loads(res.stdout)
+        self.assertEqual(data["mode"], "quick")
+        self.assertEqual(len(data["findings"]), 1, data)
+        self.assertEqual(data["findings"][0]["file"], "CLAUDE.md")
+        self.assertIn("@AGENTS.md", data["findings"][0]["reason"])
+
+    def test_mode_placeholder_matches_only_mode_header_not_prose(self):
+        make_quick_workspace(self.root, include_optional=True)
+        (self.root / "docs/architecture.md").write_text(
+            "# Architecture\n\nSQLite runs in WAL MODE; enable debug MODE locally.\n",
+            encoding="utf-8",
+        )
         res = run_ws("check", self.root)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(json.loads(res.stdout), {"mode": "quick", "findings": []})
+
+        (self.root / "AGENTS.md").write_text("# AGENTS\n\nMode: MODE\n", encoding="utf-8")
+        res2 = run_ws("check", self.root)
+        self.assertEqual(res2.returncode, 1)
+        reasons = [f["reason"] for f in json.loads(res2.stdout)["findings"]]
+        self.assertIn("placeholder MODE was never replaced", reasons)
+
+    def test_quick_start_templates_copy_passes_workspace_and_links_checks(self):
+        quick_templates = TEMPLATES / "quick"
+        shutil.copytree(quick_templates, self.root, dirs_exist_ok=True)
+        (self.root / "specs/active").mkdir(parents=True, exist_ok=True)
+        (self.root / "specs/done").mkdir(parents=True, exist_ok=True)
+        for path in self.root.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            for key, value in ANSWERS.items():
+                text = text.replace(key, value)
+            path.write_text(text, encoding="utf-8")
+        ws_res = run_ws(self.root)
+        self.assertEqual(ws_res.returncode, 0, ws_res.stdout + ws_res.stderr)
+        self.assertEqual(json.loads(ws_res.stdout), {"mode": "quick", "findings": []})
+        links_res = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "core/scripts/links.py"), str(self.root)],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assertEqual(links_res.returncode, 0, links_res.stdout + links_res.stderr)
+        self.assertEqual(json.loads(links_res.stdout)["findings"], [])
+
+    def test_savepoint_skill_single_quotes_windows_folder_path_in_yaml(self):
+        import yaml
+        skill_text = (ROOT / "core/skills/savepoint/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("folder: '<absolute-repo-root>'", skill_text)
+        self.assertNotIn('folder: "<absolute-repo-root>"', skill_text)
+        yaml_block = skill_text.split("```yaml\n", 1)[1].split("\n```", 1)[0]
+        body = yaml_block.strip().strip("-").strip()
+        sample = (
+            body.replace("<short descriptive title>", "Pause auth refactor")
+            .replace("<repo-id-or-folder-name>", "demo")
+            .replace("<live-branch-or-HEAD>", "feat/auth")
+            .replace("<full-40-or-64-char-commit-sha>", "a" * 40)
+            .replace("<claude-code|codex|cursor|opencode|pi|other>", "codex")
+            .replace("<pause|next>", "pause")
+            .replace("<absolute-repo-root>", r"C:\Users\dev\projects\demo")
+            .replace("<YYYY-MM-DDTHH:MM:SSZ>", "2026-12-09T08:00:00Z")
+            .replace("<goal>", "Ship token refresh")
+        )
+        parsed = yaml.safe_load(sample)
+        self.assertEqual(parsed["folder"], r"C:\Users\dev\projects\demo")
 
     def test_quick_start_allows_freeform_active_spec_and_catches_duplicates(self):
         make_quick_workspace(self.root, include_optional=True)
@@ -561,6 +637,30 @@ class ReviewPackageTest(unittest.TestCase):
             any(o["path"] == "app.py" and o["reason"] == "git diff failed" for o in pkg["overflow"]),
             pkg["overflow"],
         )
+
+    def test_unborn_head_falls_back_when_sha1_empty_tree_fails(self):
+        init_repo(self.root, "main")
+        (self.root / "s.py").write_text("x = 1\n", encoding="utf-8")
+        git(self.root, "add", "s.py")
+        scripts_dir = str(ROOT / "core/scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workspace
+
+        real_git_diff = workspace._git_diff
+        calls = []
+
+        def reject_first_sha1(root, *args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1 and workspace.EMPTY_TREE_SHA1 in args:
+                return types.SimpleNamespace(returncode=128, stdout="", stderr="bad object")
+            return real_git_diff(root, *args, **kwargs)
+
+        with mock.patch.object(workspace, "_git_diff", side_effect=reject_first_sha1):
+            pkg = workspace.build_review_package(self.root)
+        self.assertEqual(pkg["scope"], "unborn")
+        self.assertIn("+x = 1", pkg["diff"])
+        self.assertGreaterEqual(len(calls), 2)
 
 
 if __name__ == "__main__":
