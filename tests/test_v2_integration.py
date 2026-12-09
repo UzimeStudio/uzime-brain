@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,16 @@ def _init_repo(repo: Path, files: dict[str, str]) -> tuple[str, str]:
 class V2EndToEndIntegrationTests(unittest.TestCase):
     """Cross-module v2 integration across brain.toml, machines.toml, search, mcp, savepoint, and cli."""
 
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tpl_dir.cleanup)
+        tpl = Path(cls._tpl_dir.name).resolve()
+        cls._tpl_alpha = tpl / "alpha"
+        cls._tpl_beta = tpl / "beta"
+        cls._tpl_head_a, cls._tpl_branch_a = _init_repo(cls._tpl_alpha, {"api/refund.py": "FEE = 10\n"})
+        cls._tpl_head_b, _ = _init_repo(cls._tpl_beta, {"worker/settle.py": "RETRY = 2\n"})
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -61,8 +72,10 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         self.repos_root = self.root / "repos"
         self.alpha = self.repos_root / "alpha"
         self.beta = self.repos_root / "beta"
-        self.head_a, self.branch_a = _init_repo(self.alpha, {"api/refund.py": "FEE = 10\n"})
-        self.head_b, _ = _init_repo(self.beta, {"worker/settle.py": "RETRY = 2\n"})
+        shutil.copytree(self._tpl_alpha, self.alpha)
+        shutil.copytree(self._tpl_beta, self.beta)
+        self.head_a, self.branch_a = self._tpl_head_a, self._tpl_branch_a
+        self.head_b = self._tpl_head_b
         self.fake_gamma_sha = "a" * 40
 
         self.vault = self.root / "vault"
@@ -92,7 +105,8 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         )
         self.machines = self.root / "machines.toml"
         self.machines.write_text(
-            "schema_version = 1\n\n"
+            "schema_version = 1\n"
+            f"default_vault = {json.dumps(self.vault.as_posix())}\n\n"
             "[workspace]\n"
             f"project_root = {json.dumps(self.repos_root.as_posix())}\n\n"
             "[repos.alpha]\n"
@@ -243,7 +257,6 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
             "not_applicable",
         )
 
-        # Modify mapped beta source and verify cross-repo compiled note flips to review_needed
         (self.beta / "worker" / "settle.py").write_text("RETRY = 5\n", encoding="utf-8", newline="\n")
         after = search_mod.search_vault(
             self.vault,
@@ -270,16 +283,13 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
             {item["path"] for item in with_rejected["results"]},
         )
 
-    def test_mcp_and_cli_brief_integrate_real_savepoint_and_sources(self):
-        # Advance alpha with an unrelated commit (savepoint drift) and mutate beta's tracked file
-        # so Refund Contract is review_needed while Mobile Sync (unmapped gamma) stays cannot_verify.
+    def test_mcp_and_cli_brief_integrate_real_savepoint_and_sources_zero_flag(self):
         (self.alpha / "notes.txt").write_text("handoff follow-up\n", encoding="utf-8", newline="\n")
         _git(self.alpha, "add", "notes.txt")
         _git(self.alpha, "commit", "-m", "record follow-up note")
         new_head = _git(self.alpha, "rev-parse", "HEAD")
         (self.beta / "worker" / "settle.py").write_text("RETRY = 9\n", encoding="utf-8", newline="\n")
 
-        # 1. Real MCP subprocess calling brain_savepoint_status against merged savepoint.py (no stub)
         requests = [
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
             {
@@ -288,18 +298,25 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
                 "method": "tools/call",
                 "params": {"name": "brain_savepoint_status", "arguments": {"project": "alpha", "brief": True}},
             },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "brain_savepoint_status", "arguments": {"project": "gamma", "brief": True}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "brain_projects", "arguments": {"check_freshness": True}},
+            },
         ]
         stdin_bytes = b"".join(json.dumps(req).encode("utf-8") + b"\n" for req in requests)
+        env = {**os.environ, "UZIME_BRAIN_MACHINES": str(self.machines)}
         proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-B",
-                str(SCRIPTS / "mcp.py"),
-                "--vault",
-                str(self.vault),
-                "--machines",
-                str(self.machines),
-            ],
+            [sys.executable, "-B", str(SCRIPTS / "mcp.py")],
+            cwd=str(self.alpha),
+            env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -308,6 +325,7 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, raw_err.decode("utf-8", errors="replace"))
         self.assertNotIn(b"\r\n", raw_out)
         frames = [json.loads(line.decode("utf-8")) for line in raw_out.split(b"\n") if line]
+
         sp_result = frames[1]["result"]
         self.assertFalse(sp_result["isError"])
         sp_data = json.loads(sp_result["content"][0]["text"])
@@ -324,23 +342,23 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         self.assertEqual(sp_data["stale_notes"]["review_needed"], 1)
         self.assertEqual(sp_data["stale_notes"]["cannot_verify"], 1)
 
-        # 2. cli.py brief combining search + sources + real savepoint.py (JSON and --text)
+        # Unmapped gamma repo refuses cleanly over MCP (#256 #5)
+        self.assertTrue(frames[2]["result"]["isError"])
+        self.assertIn("not mapped", frames[2]["result"]["content"][0]["text"])
+
+        # brain_projects attributes Refund Contract to beta too & reports wisdom counts
+        proj_data = json.loads(frames[3]["result"]["content"][0]["text"])
+        by_id = {row["id"]: row for row in proj_data["projects"]}
+        self.assertEqual(by_id["beta"]["compiled"], 1)
+        self.assertEqual(by_id["beta"]["review_needed"], 1)
+        self.assertEqual(proj_data["wisdom"], {"total": 2, "current": 1, "rejected": 1, "expired_review_at": 0})
+
+        # Zero-flag cli.py brief from inside alpha repo CWD
+        env_py = {**env, "PYTHONPATH": str(ROOT)}
         brief_json = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-m",
-                "core.scripts.cli",
-                "--vault",
-                str(self.vault),
-                "--machines",
-                str(self.machines),
-                "brief",
-                "iade",
-                "--repo",
-                "alpha",
-            ],
-            cwd=str(ROOT),
+            [sys.executable, "-B", "-m", "core.scripts.cli", "brief", "iade"],
+            cwd=str(self.alpha),
+            env=env_py,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -355,22 +373,9 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         self.assertTrue(brief["savepoint"]["mismatches"])
 
         brief_text = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-m",
-                "core.scripts.cli",
-                "--vault",
-                str(self.vault),
-                "--machines",
-                str(self.machines),
-                "brief",
-                "iade",
-                "--repo",
-                "alpha",
-                "--text",
-            ],
-            cwd=str(ROOT),
+            [sys.executable, "-B", "-m", "core.scripts.cli", "brief", "iade", "--text"],
+            cwd=str(self.alpha),
+            env=env_py,
             capture_output=True,
             text=True,
             encoding="utf-8",

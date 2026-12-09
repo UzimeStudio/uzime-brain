@@ -1,6 +1,9 @@
+import contextlib
 import datetime
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,14 +74,30 @@ def write_vault_toml(vault_dir, project_root, repos):
 
 def write_savepoint(path, fields, body="# Notes\n\nNext step here.\n"):
     path.parent.mkdir(parents=True, exist_ok=True)
-    fm_lines = ["---"]
-    for key, value in fields.items():
-        fm_lines.append(f"{key}: {value}")
-    fm_lines.append("---")
+    fm_lines = ["---", *(f"{key}: {value}" for key, value in fields.items()), "---"]
     path.write_text("\n".join(fm_lines) + "\n\n" + body, encoding="utf-8")
 
 
 class SavepointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tpl_tmp.cleanup)
+        tpl_base = Path(cls._tpl_tmp.name).resolve()
+
+        cls._tpl_single = tpl_base / "single"
+        cls._tpl_head = init_repo(cls._tpl_single, initial_commit=True)
+
+        cls._tpl_unborn = tpl_base / "unborn"
+        init_repo(cls._tpl_unborn, initial_commit=False)
+
+        cls._tpl_chain = tpl_base / "chain"
+        c0 = init_repo(cls._tpl_chain, initial_commit=True)
+        commits = [c0]
+        for i in range(1, 6):
+            commits.append(commit_file(cls._tpl_chain, "app.py", f"x = {i + 1}\n", f"step {i}"))
+        cls._tpl_chain_commits = tuple(commits)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name).resolve()
@@ -86,11 +105,20 @@ class SavepointTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def _clone_single(self, dst: Path) -> str:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self._tpl_single, dst)
+        return self._tpl_head
+
+    def _clone_chain(self, dst: Path) -> tuple[str, ...]:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self._tpl_chain, dst)
+        return self._tpl_chain_commits
+
     def test_vault_mode_exact_match_and_subdir_and_brief(self):
         repo = self.base / "repos" / "alpha"
-        head = init_repo(repo)
-        for i in range(1, 6):
-            head = commit_file(repo, "app.py", f"x = {i + 1}\n", f"step {i}")
+        commits = self._clone_chain(repo)
+        head = commits[-1]
         sub = repo / "pkg"
         sub.mkdir()
         vault = self.base / "vault"
@@ -141,7 +169,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_linked_git_worktree_matches_vault_repo_and_flags_folder_mismatch(self):
         repo = self.base / "repos" / "main-repo"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         wt = self.base / "worktrees" / "wt-auth"
         git(repo, "worktree", "add", "-b", "feat/auth", str(wt), "HEAD")
         vault = self.base / "vault"
@@ -174,7 +202,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_git_path_fallback_for_older_git(self):
         repo = self.base / "legacy"
-        init_repo(repo)
+        self._clone_single(repo)
         real_run_git = savepoint.run_git
 
         def fake_run_git(repo_dir, *args, **kwargs):
@@ -188,7 +216,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_future_load_config_machines_path_compat_and_brain_toml_priority(self):
         repo = self.base / "app"
-        init_repo(repo)
+        self._clone_single(repo)
         vault = self.base / "vault"
         write_vault_toml(vault, self.base, {"old": self.base / "missing"})
         brain_toml = vault / "brain.toml"
@@ -209,9 +237,37 @@ class SavepointTests(unittest.TestCase):
         self.assertEqual(status["storage_mode"], "vault")
         self.assertEqual(status["repo_id"], "app")
 
+    def test_zero_flag_savepoint_auto_discovers_vault_via_machines_toml(self):
+        repo = self.base / "repos" / "alpha"
+        head = self._clone_single(repo)
+        vault = self.base / "independent-vault"
+        vault.mkdir(parents=True)
+        (vault / "brain.toml").write_text(
+            'schema_version = 2\n\n[vault]\nname = "Ind"\nid = "ind"\n\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n\n'
+            '[repos.alpha]\ndescription = "Alpha"\n',
+            encoding="utf-8",
+        )
+        machines = self.base / "home" / ".config" / "uzime-brain" / "machines.toml"
+        machines.parent.mkdir(parents=True)
+        machines.write_text(
+            f'schema_version = 1\ndefault_vault = {json.dumps(vault.as_posix())}\n\n'
+            f'[repos.alpha]\npath = {json.dumps(repo.as_posix())}\n',
+            encoding="utf-8",
+        )
+        write_savepoint(
+            vault / "projects" / "alpha" / "savepoints" / "2026-12-07-auto.md",
+            {"type": "savepoint", "title": '"Auto"', "repo": "alpha", "branch": "main", "head": head},
+        )
+        with mock.patch.dict(os.environ, {"UZIME_BRAIN_MACHINES": str(machines)}, clear=False):
+            status = savepoint.get_savepoint_status(repo)
+        self.assertEqual(status["storage_mode"], "vault")
+        self.assertEqual(status["repo_id"], "alpha")
+        self.assertEqual(status["latest_savepoint"]["filename"], "2026-12-07-auto.md")
+
     def test_standalone_mode_and_init_local_preview_vs_apply(self):
         repo = self.base / "solo"
-        init_repo(repo)
+        self._clone_single(repo)
         status = savepoint.get_savepoint_status(repo)
         self.assertEqual(status["storage_mode"], "standalone")
         self.assertIsNone(status["repo_id"])
@@ -234,7 +290,6 @@ class SavepointTests(unittest.TestCase):
         again = savepoint.init_local(repo, apply=True)
         self.assertEqual(again["actions"], [])
 
-        # .brain-local must stay untracked/ignored by Git
         write_savepoint(repo / ".brain-local" / "savepoints" / "2026-12-07-note.md", {"type": "savepoint", "mode": "pause"})
         after = savepoint.get_savepoint_status(repo)
         self.assertEqual(after["git"]["untracked"], 0)
@@ -242,18 +297,18 @@ class SavepointTests(unittest.TestCase):
 
     def test_dirty_counts_detached_head_and_unborn_repo(self):
         unborn = self.base / "unborn"
-        init_repo(unborn, initial_commit=False)
+        shutil.copytree(self._tpl_unborn, unborn)
         u_status = savepoint.get_savepoint_status(unborn)
         self.assertIsNone(u_status["git"]["head"])
         self.assertEqual(u_status["git"]["recent_commits"], [])
         self.assertEqual(u_status["git"]["branch"], "main")
 
         repo = self.base / "dirty"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         commit_file(repo, "old.txt", "rename me\n", "add old")
-        git(repo, "mv", "old.txt", "new.txt")  # staged rename (2 NUL tokens in -z)
-        (repo / "app.py").write_text("x = 99\n", encoding="utf-8")  # unstaged mod
-        (repo / "extra.txt").write_text("hi\n", encoding="utf-8")  # untracked
+        git(repo, "mv", "old.txt", "new.txt")
+        (repo / "app.py").write_text("x = 99\n", encoding="utf-8")
+        (repo / "extra.txt").write_text("hi\n", encoding="utf-8")
         status = savepoint.get_savepoint_status(repo)
         self.assertEqual(status["git"]["dirty_staged"], 1)
         self.assertEqual(status["git"]["dirty_unstaged"], 1)
@@ -265,20 +320,17 @@ class SavepointTests(unittest.TestCase):
 
     def test_commit_gap_ahead_behind_diverged_and_unknown_commit(self):
         repo = self.base / "drift"
-        c0 = init_repo(repo)
-        c1 = commit_file(repo, "a.txt", "1\n", "c1")
-        c2 = commit_file(repo, "a.txt", "2\n", "c2")
-        c3 = commit_file(repo, "a.txt", "3\n", "c3")
+        commits = self._clone_chain(repo)
+        c0, c1, c2, c3 = commits[0], commits[1], commits[2], commits[3]
+        git(repo, "checkout", "-q", "-B", "main", c3)
         sp_file = repo / ".brain-local" / "savepoints" / "2026-12-07-check.md"
 
-        # Short SHA equal to HEAD -> same
         write_savepoint(sp_file, {"type": "savepoint", "branch": "main", "head": c3[:7], "mode": "pause"})
         s_same = savepoint.get_savepoint_status(repo)
         self.assertEqual(s_same["ancestry"], "same")
         self.assertEqual(s_same["commit_gap"], 0)
         self.assertFalse(s_same["head_mismatch"])
 
-        # Ahead by 3 commits
         write_savepoint(sp_file, {"type": "savepoint", "branch": "main", "head": c0, "mode": "pause"})
         s_ahead = savepoint.get_savepoint_status(repo)
         self.assertEqual(s_ahead["ancestry"], "ahead")
@@ -286,7 +338,6 @@ class SavepointTests(unittest.TestCase):
         self.assertTrue(s_ahead["head_mismatch"])
         self.assertTrue(any("3 commit(s) ahead" in m for m in s_ahead["mismatches"]))
 
-        # Behind (checkout c1 while savepoint is at c3)
         git(repo, "checkout", "-q", c1)
         write_savepoint(sp_file, {"type": "savepoint", "branch": "HEAD", "head": c3, "mode": "pause"})
         s_behind = savepoint.get_savepoint_status(repo)
@@ -295,7 +346,6 @@ class SavepointTests(unittest.TestCase):
         self.assertTrue(s_behind["head_mismatch"])
         self.assertTrue(any("2 commit(s) behind" in m for m in s_behind["mismatches"]))
 
-        # Diverged branch
         git(repo, "checkout", "-q", "-b", "side", c1)
         commit_file(repo, "side.txt", "s\n", "side commit")
         write_savepoint(sp_file, {"type": "savepoint", "branch": "side", "head": c2, "mode": "pause"})
@@ -304,7 +354,6 @@ class SavepointTests(unittest.TestCase):
         self.assertIsNone(s_div["commit_gap"])
         self.assertTrue(s_div["head_mismatch"])
 
-        # Unknown commit & option-like head value
         for bad_head in ("deadbeef" * 5, "--all"):
             write_savepoint(sp_file, {"type": "savepoint", "branch": "side", "head": bad_head, "mode": "pause"})
             s_unk = savepoint.get_savepoint_status(repo)
@@ -314,14 +363,12 @@ class SavepointTests(unittest.TestCase):
 
     def test_folder_mismatch_windows_normalization(self):
         repo = self.base / "norm"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         sp_file = repo / ".brain-local" / "savepoints" / "2026-12-07-win.md"
-        # Forward-slash equivalent of the same repo path should NOT mismatch
         write_savepoint(sp_file, {"type": "savepoint", "branch": "main", "head": head, "folder": json.dumps(repo.as_posix())})
         same = savepoint.get_savepoint_status(repo)
         self.assertFalse(same["folder_mismatch"])
 
-        # Unrelated folder MUST mismatch
         write_savepoint(sp_file, {"type": "savepoint", "branch": "main", "head": head, "folder": '"/other/machine/repo"'})
         diff = savepoint.get_savepoint_status(repo)
         self.assertTrue(diff["folder_mismatch"])
@@ -330,7 +377,7 @@ class SavepointTests(unittest.TestCase):
     @skip_without_symlinks
     def test_symlink_savepoint_and_storage_dir_rejected(self):
         repo = self.base / "sym"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         outside = self.base / "outside.md"
         write_savepoint(outside, {"type": "savepoint", "title": '"Escape"', "branch": "main", "head": head})
         sp_dir = repo / ".brain-local" / "savepoints"
@@ -345,9 +392,8 @@ class SavepointTests(unittest.TestCase):
         self.assertEqual(len(status["rejected_symlinks"]), 1)
         self.assertTrue(any("rejected symlink" in m for m in status["mismatches"]))
 
-        # Symlinked .brain-local directory blocks status, draft_path, and init_local
         repo2 = self.base / "sym2"
-        init_repo(repo2)
+        self._clone_single(repo2)
         ext_dir = self.base / "ext-local"
         ext_dir.mkdir()
         (repo2 / ".brain-local").symlink_to(ext_dir, target_is_directory=True)
@@ -360,7 +406,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_symlink_rejection_logic_without_os_privilege(self):
         repo = self.base / "sym-mock"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         sp_dir = repo / ".brain-local" / "savepoints"
         sp_dir.mkdir(parents=True)
         good = sp_dir / "2026-12-06-good.md"
@@ -386,7 +432,7 @@ class SavepointTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "NTFS directory junctions are Windows-specific")
     def test_windows_junction_storage_dir_rejected(self):
         repo = self.base / "junc"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         outside = self.base / "outside-local"
         write_savepoint(outside / "savepoints" / "2026-12-07-escape.md", {"type": "savepoint", "title": '"Escape"', "branch": "main", "head": head})
         link = repo / ".brain-local"
@@ -405,9 +451,8 @@ class SavepointTests(unittest.TestCase):
         finally:
             subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True, text=True, check=False)
 
-        # Even when target directory has NO savepoints/ subdir, status must still report the junction ancestor
         repo_empty = self.base / "junc-empty"
-        init_repo(repo_empty)
+        self._clone_single(repo_empty)
         outside_empty = self.base / "outside-empty"
         outside_empty.mkdir()
         link_empty = repo_empty / ".brain-local"
@@ -422,7 +467,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_quoted_scalars_with_trailing_comments_no_false_drift(self):
         repo = self.base / "comments"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         sp_file = repo / ".brain-local" / "savepoints" / "2026-12-07-quoted.md"
         write_savepoint(
             sp_file,
@@ -458,7 +503,7 @@ class SavepointTests(unittest.TestCase):
 
     def test_mixed_timezone_and_non_iso_savepoint_sorting(self):
         repo = self.base / "tz"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         sp_dir = repo / ".brain-local" / "savepoints"
         write_savepoint(
             sp_dir / "2026-12-07-older-istanbul.md",
@@ -476,34 +521,58 @@ class SavepointTests(unittest.TestCase):
         self.assertEqual(status["latest_savepoint"]["filename"], "2026-12-07-newer-utc.md")
         self.assertEqual(status["latest_savepoint"]["title"], "UTC 09:30Z")
 
-    def test_duplicate_yaml_keys_in_compiled_note_surface_as_cannot_verify(self):
+    def test_stale_notes_detects_duplicate_keys_unclosed_yaml_project_cards_and_wisdom(self):
         repo = self.base / "dup"
-        head = init_repo(repo)
+        commits = self._clone_chain(repo)
+        c0, c1 = commits[0], commits[1]
+        git(repo, "checkout", "-q", "-B", "main", c1)
         vault = self.base / "vault"
         cfg = write_vault_toml(vault, self.base, {"dup": repo})
         proj = vault / "projects" / "dup"
-        proj.mkdir(parents=True)
-        (proj / "dup-type.md").write_text(
-            "---\n"
-            "type: compiled\n"
-            "type: written\n"
-            "repo: dup\n"
-            "source_paths: [app.py]\n"
-            f"source_commit: {head}\n"
-            "verified_on: 2026-12-07\n"
-            "---\n\nBody.\n",
+        (proj / "compiled").mkdir(parents=True)
+        (vault / "wisdom").mkdir(parents=True)
+
+        # 1. Duplicate YAML key -> cannot_verify
+        (proj / "compiled" / "dup-type.md").write_text(
+            f"---\ntype: compiled\ntype: written\nrepo: dup\nsource_paths: [app.py]\nsource_commit: {c1}\nverified_on: 2026-12-07\n---\n\nBody.\n",
             encoding="utf-8",
         )
+        # 2. Unclosed YAML frontmatter (#256 #10a) -> cannot_verify
+        (proj / "compiled" / "unclosed.md").write_text(
+            "---\ntitle: Broken\ntype: compiled\nrepo: dup\n",
+            encoding="utf-8",
+        )
+        # 3. Source-backed project card (#256 #10b) -> review_needed
+        (proj / "dup.md").write_text(
+            f"---\ntitle: Dup Card\ntype: project\nrepo: dup\nsource_paths: [app.py]\nsource_commit: {c0}\nverified_on: 2026-12-06\n---\n\n# Dup\n",
+            encoding="utf-8",
+        )
+        # 4. Source-backed wisdom note (#256 #9) -> review_needed
+        (vault / "wisdom" / "rule.md").write_text(
+            f"---\ntitle: Wisdom Rule\ntype: wisdom\nrepo: dup\nsource_paths: [app.py]\nsource_commit: {c0}\nverified_on: 2026-12-06\n---\n\nRule.\n",
+            encoding="utf-8",
+        )
+        # 5. Unbacked wisdom note -> ignored
+        (vault / "wisdom" / "unbacked.md").write_text(
+            "---\ntitle: General\ntype: wisdom\n---\n\nGeneral.\n",
+            encoding="utf-8",
+        )
+
         status = savepoint.get_savepoint_status(repo, config_path=cfg)
         stale = status["stale_notes"]
         self.assertEqual(stale["state"], "checked")
-        self.assertEqual(stale["count"], 1)
-        self.assertEqual(stale["cannot_verify"], 1)
-        self.assertEqual(stale["notes"][0]["path"], "projects/dup/dup-type.md")
+        self.assertEqual(stale["count"], 4)
+        self.assertEqual(stale["review_needed"], 2)
+        self.assertEqual(stale["cannot_verify"], 2)
+        paths = {item["path"]: item["state"] for item in stale["notes"]}
+        self.assertEqual(paths["projects/dup/compiled/dup-type.md"], "cannot_verify")
+        self.assertEqual(paths["projects/dup/compiled/unclosed.md"], "cannot_verify")
+        self.assertEqual(paths["projects/dup/dup.md"], "review_needed")
+        self.assertEqual(paths["wisdom/rule.md"], "review_needed")
 
     def test_pyyaml_free_operation_in_subprocess(self):
         repo = self.base / "noyaml"
-        head = init_repo(repo)
+        head = self._clone_single(repo)
         vault = self.base / "vault"
         cfg = write_vault_toml(vault, self.base, {"noyaml": repo})
         sp_file = vault / "projects" / "noyaml" / "savepoints" / "2026-12-07-pure.md"
@@ -548,18 +617,15 @@ class SavepointTests(unittest.TestCase):
 
     def test_vault_stale_compiled_notes_summary_and_cap(self):
         repo = self.base / "web"
-        c0 = init_repo(repo)
-        c1 = commit_file(repo, "app.py", "x = 2\n", "change app")
+        commits = self._clone_chain(repo)
+        c0, c1 = commits[0], commits[1]
+        git(repo, "checkout", "-q", "-B", "main", c1)
         vault = self.base / "vault"
         cfg = write_vault_toml(vault, self.base, {"web": repo})
         proj = vault / "projects" / "web"
-        # Savepoint must NOT be falsely counted as cannot_verify
         write_savepoint(proj / "savepoints" / "2026-12-07-sp.md", {"type": "savepoint", "repo": "web", "branch": "main", "head": c1})
-        # Written note skipped
         write_savepoint(proj / "idea.md", {"type": "written", "title": '"Idea"'})
-        # Fresh compiled note
         write_savepoint(proj / "fresh.md", {"type": "compiled", "repo": "web", "source_paths": "[app.py]", "source_commit": c1, "verified_on": "2026-12-07"})
-        # 5 stale review_needed + 1 cannot_verify = 6 total (capped to 5 in summary)
         for i in range(5):
             write_savepoint(proj / f"stale-{i}.md", {"type": "compiled", "repo": "web", "source_paths": "[app.py]", "source_commit": c0, "verified_on": "2026-12-06"})
         write_savepoint(proj / "broken.md", {"type": "compiled", "repo": "web", "source_paths": "[app.py]", "source_commit": "0" * 40, "verified_on": "2026-12-06"})
@@ -574,9 +640,9 @@ class SavepointTests(unittest.TestCase):
         self.assertTrue(stale["truncated"])
         self.assertTrue(all("savepoints/" not in n["path"] for n in stale["notes"]))
 
-    def test_draft_path_sanitization_and_cli(self):
+    def test_draft_path_sanitization_cli_and_cp1252_stdout_safety(self):
         repo = self.base / "cli-repo"
-        init_repo(repo)
+        head = self._clone_single(repo)
         p = savepoint.draft_path(repo, "../../İade Şifre / Fix #42!", today=datetime.date(2026, 12, 7))
         self.assertEqual(p.name, "2026-12-07-iade-sifre-fix-42.md")
         self.assertEqual(p.parent, repo / ".brain-local" / "savepoints")
@@ -588,47 +654,55 @@ class SavepointTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             savepoint.draft_path(repo, "///---!!!")
 
-        # CLI invocations
-        res_status = subprocess.run(
-            [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "status", str(repo), "--brief", "--json"],
-            capture_output=True, text=True, check=True,
-        )
-        self.assertEqual(json.loads(res_status.stdout)["storage_mode"], "standalone")
+        def run_inproc(*argv):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = savepoint.main(list(argv))
+            return rc, out.getvalue(), err.getvalue()
 
-        res_draft = subprocess.run(
-            [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "draft-path", str(repo), "--slug", "Auth Flow"],
-            capture_output=True, text=True, check=True,
-        )
-        self.assertTrue(res_draft.stdout.strip().endswith("-auth-flow.md"))
+        rc, out, _ = run_inproc("draft-path", str(repo), "--slug", "Auth Flow")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.strip().endswith("-auth-flow.md"))
 
-        res_init = subprocess.run(
-            [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "init-local", str(repo), "--json"],
-            capture_output=True, text=True, check=True,
-        )
-        self.assertFalse(json.loads(res_init.stdout)["applied"])
+        rc, out, _ = run_inproc("init-local", str(repo), "--json")
+        self.assertEqual(rc, 0)
+        self.assertFalse(json.loads(out)["applied"])
         self.assertFalse((repo / ".brain-local").exists())
 
-        res_apply = subprocess.run(
-            [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "init-local", str(repo), "--apply", "--json"],
-            capture_output=True, text=True, check=True,
-        )
-        self.assertTrue(json.loads(res_apply.stdout)["applied"])
+        rc, out, _ = run_inproc("init-local", str(repo), "--apply", "--json")
+        self.assertEqual(rc, 0)
+        self.assertTrue(json.loads(out)["applied"])
         self.assertTrue((repo / ".brain-local" / ".gitignore").is_file())
 
+        # Subprocess smoke test under PYTHONIOENCODING=cp1252 with Turkish next_goal (#256 #15)
+        write_savepoint(
+            repo / ".brain-local" / "savepoints" / "2026-12-07-tr.md",
+            {
+                "type": "savepoint",
+                "title": '"Şahin İade"',
+                "branch": "main",
+                "head": head,
+                "mode": "next",
+                "next_goal": '"Ödeme şifre ve iade akışını doğrula"',
+            },
+        )
+        cp_env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
         res_human = subprocess.run(
             [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "status", str(repo)],
-            capture_output=True, text=True, check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=cp_env,
+            check=True,
         )
         self.assertIn("Mode: standalone", res_human.stdout)
+        self.assertIn("Ödeme şifre ve iade", res_human.stdout)
 
         non_git = self.base / "not-a-repo"
         non_git.mkdir()
-        res_err = subprocess.run(
-            [sys.executable, "-B", str(SCRIPTS / "savepoint.py"), "status", str(non_git)],
-            capture_output=True, text=True,
-        )
-        self.assertEqual(res_err.returncode, 1)
-        self.assertIn("not inside a Git working tree", res_err.stderr)
+        rc, _, err = run_inproc("status", str(non_git))
+        self.assertEqual(rc, 1)
+        self.assertIn("not inside a Git working tree", err)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -62,13 +62,23 @@ def _encode_messages(messages: list[dict | bytes]) -> bytes:
 
 
 class McpSubprocessStdioTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tpl_dir.cleanup)
+        cls._tpl_repo = Path(cls._tpl_dir.name).resolve() / "demo"
+        cls._tpl_commit = _init_repo(cls._tpl_repo, {"src/auth.py": "print('ok')\n"})
+        cls._tpl_peer = Path(cls._tpl_dir.name).resolve() / "peer"
+        cls._tpl_peer_commit = _init_repo(cls._tpl_peer, {"src/peer.py": "PEER = 1\n"})
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.repos_root = self.root / "repos"
         self.repo = self.repos_root / "demo"
-        self.commit = _init_repo(self.repo, {"src/auth.py": "print('ok')\n"})
+        shutil.copytree(self._tpl_repo, self.repo)
+        self.commit = self._tpl_commit
         self.vault = self.root / "vault"
         proj = self.vault / "projects" / "demo"
         (proj / "compiled").mkdir(parents=True)
@@ -266,6 +276,7 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(demo_row["savepoints"], 1)
         self.assertEqual(demo_row["fresh"], 1)
         self.assertEqual(demo_row["review_needed"], 0)
+        self.assertEqual(proj_payload["wisdom"], {"total": 0, "current": 0, "rejected": 0, "expired_review_at": 0})
 
         read_payload = json.loads(frames[4]["result"]["content"][0]["text"])
         self.assertEqual(read_payload["offset"], 0)
@@ -364,18 +375,81 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertFalse(frame["result"]["isError"])
         self.assertIn("NOISY DEBUG LINE", stderr_capture.getvalue())
 
-    def test_check_sources_repo_filter_surfaces_duplicate_repo_key(self):
+    def test_check_sources_repo_filter_surfaces_duplicate_repo_key_and_scans_wisdom(self):
         dup = self.vault / "projects" / "demo" / "compiled" / "dup-repo.md"
         dup.write_text(
             "---\ntitle: Dup Repo\ntype: compiled\nrepo: demo\nrepo: other\n"
             f"source_paths:\n  - src/auth.py\nsource_commit: {self.commit}\nverified_on: 2026-03-01\n---\n\nbody\n",
             encoding="utf-8",
         )
+        wisdom_dir = self.vault / "wisdom" / "patterns"
+        wisdom_dir.mkdir(parents=True)
+        (wisdom_dir / "backed-wisdom.md").write_text(
+            f"---\ntitle: Backed Wisdom\ntype: wisdom\nrepo: demo\n"
+            f"source_paths:\n  - src/auth.py\nsource_commit: {self.commit}\nverified_on: 2026-03-01\n---\n\nbody\n",
+            encoding="utf-8",
+        )
+        (self.repo / "src/auth.py").write_text("print('changed')\n", encoding="utf-8")
+
         report = mcp.check_sources(self.vault, repo="demo")
         by_name = {Path(item["note"]).name: item for item in report["results"]}
         self.assertIn("dup-repo.md", by_name)
         self.assertEqual(by_name["dup-repo.md"]["state"], "cannot_verify")
         self.assertTrue(any("unique" in r for r in by_name["dup-repo.md"]["reasons"]))
+        self.assertIn("backed-wisdom.md", by_name)
+        self.assertEqual(by_name["backed-wisdom.md"]["state"], "review_needed")
+
+        all_report = mcp.check_sources(self.vault)
+        self.assertIn("backed-wisdom.md", {Path(item["note"]).name for item in all_report["results"]})
+
+    def test_cross_repo_contracts_attribution_no_phantom_row_and_wisdom_counts(self):
+        peer = self.repos_root / "peer"
+        shutil.copytree(self._tpl_peer, peer)
+        (self.vault / "vault.toml").write_text(
+            "schema_version = 1\n\n[workspace]\n"
+            f"project_root = {json.dumps(self.repos_root.as_posix())}\n\n"
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n\n'
+            '[repos.demo]\npath = "demo"\n\n[repos.peer]\npath = "peer"\n',
+            encoding="utf-8",
+        )
+        contracts = self.vault / "projects" / "contracts"
+        contracts.mkdir(parents=True)
+        (contracts / "demo-peer.md").write_text(
+            "---\ntitle: Shared Contract\ntype: compiled\nsources:\n"
+            f"  - repo: demo\n    paths: [src/auth.py]\n    commit: {self.commit}\n    verified_on: 2026-03-01\n"
+            f"  - repo: peer\n    paths: [src/peer.py]\n    commit: {self._tpl_peer_commit}\n    verified_on: 2026-03-01\n"
+            "---\n\nContract body.\n",
+            encoding="utf-8",
+        )
+        wdir = self.vault / "wisdom" / "decisions"
+        wdir.mkdir(parents=True)
+        (wdir / "active-due.md").write_text(
+            "---\ntitle: Due\ntype: wisdom\nvalidity: current\nreview_at: 2020-01-01\n---\n\nDue.\n",
+            encoding="utf-8",
+        )
+        (wdir / "active-future.md").write_text(
+            "---\ntitle: Future\ntype: wisdom\nvalidity: current\nreview_at: 2099-01-01\n---\n\nFuture.\n",
+            encoding="utf-8",
+        )
+        (wdir / "archived.md").write_text(
+            '---\ntitle: Old\ntype: wisdom\nvalidity: rejected\nrejected_reason: "obsolete"\nrejected_at: 2026-01-01\nreview_at: 2020-01-01\n---\n\nOld.\n',
+            encoding="utf-8",
+        )
+        (peer / "src/peer.py").write_text("PEER = 2\n", encoding="utf-8")
+
+        listing = mcp.list_projects(self.vault, check_freshness=True)
+        by_id = {row["id"]: row for row in listing["projects"]}
+        self.assertEqual(sorted(by_id), ["demo", "peer"])
+        self.assertNotIn("contracts", by_id)
+        self.assertEqual(by_id["demo"]["compiled"], 2)
+        self.assertEqual(by_id["demo"]["fresh"], 1)
+        self.assertEqual(by_id["demo"]["review_needed"], 1)
+        self.assertEqual(by_id["peer"]["compiled"], 1)
+        self.assertEqual(by_id["peer"]["review_needed"], 1)
+        self.assertEqual(
+            listing["wisdom"],
+            {"total": 3, "current": 2, "rejected": 1, "expired_review_at": 1},
+        )
 
     def test_rejects_non_2_0_jsonrpc_version(self):
         _, _, frames = self._run_session(
@@ -388,33 +462,57 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(frames[0]["error"]["code"], -32600)
         self.assertEqual(frames[1]["result"], {})
 
-    def test_savepoint_status_delegates_when_module_present(self):
-        fake_mod = types.ModuleType("savepoint")
+    def test_savepoint_status_delegation_unmapped_refusal_and_config_error(self):
         captured = {}
 
         def fake_status(project_path, *, config_path=None, vault_path=None, machines_path=None, brief=False):
-            captured.update(
-                project_path=project_path,
-                config_path=config_path,
-                vault_path=vault_path,
-                brief=brief,
-            )
+            captured.update(project_path=project_path, config_path=config_path, vault_path=vault_path, brief=brief)
             return {"branch": "main", "head_short": self.commit[:7], "mismatches": []}
 
-        fake_mod.get_savepoint_status = fake_status
-        with mock.patch.dict(sys.modules, {"savepoint": fake_mod}):
+        with mock.patch.object(mcp, "get_savepoint_status", side_effect=fake_status):
             payload, is_error = mcp.savepoint_status(self.vault, "demo", brief=True)
         self.assertFalse(is_error)
         self.assertEqual(payload["branch"], "main")
         self.assertEqual(captured["project_path"], self.repo)
         self.assertTrue(captured["brief"])
 
-    def test_savepoint_status_reports_missing_module_gracefully(self):
-        with mock.patch.dict(sys.modules, {"savepoint": None}):
-            payload, is_error = mcp.savepoint_status(self.vault, "demo", brief=True)
-        self.assertTrue(is_error)
-        self.assertFalse(payload["available"])
-        self.assertIn("error", payload)
+        # Unmapped repo in brain.toml must NEVER hijack an unrelated ./gamma repo in CWD (#256 #5)
+        (self.vault / "vault.toml").unlink()
+        (self.vault / "brain.toml").write_text(
+            'schema_version = 2\n\n[vault]\nname = "V2"\n\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n\n'
+            '[repos.demo]\ndescription = "Demo"\n\n[repos.gamma]\ndescription = "Unmapped"\n',
+            encoding="utf-8",
+        )
+        machines = self.root / "machines.toml"
+        machines.write_text(
+            f'schema_version = 1\n\n[repos.demo]\npath = {json.dumps(self.repo.as_posix())}\n',
+            encoding="utf-8",
+        )
+        decoy_gamma = self.root / "gamma"
+        shutil.copytree(self._tpl_peer, decoy_gamma)
+        old_cwd = Path.cwd()
+        os.chdir(self.root)
+        try:
+            with self.assertRaisesRegex(ValueError, "declared in brain.toml but not mapped"):
+                mcp.savepoint_status(self.vault, "gamma", machines_path=machines)
+        finally:
+            os.chdir(old_cwd)
+
+        # Broken config must surface an error instead of being swallowed
+        (self.vault / "brain.toml").write_text("schema_version = 'broken'\n", encoding="utf-8")
+        resp = mcp._handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 42,
+                "method": "tools/call",
+                "params": {"name": "brain_savepoint_status", "arguments": {"project": str(self.repo)}},
+            },
+            vault_root=self.vault,
+            config_path=None,
+            machines_path=None,
+        )
+        self.assertTrue(resp["result"]["isError"])
 
 
 if __name__ == "__main__":

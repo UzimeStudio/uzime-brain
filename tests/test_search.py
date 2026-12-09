@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ SCRIPTS = ROOT / "core" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _common  # noqa: E402
 import search  # noqa: E402
 from _platform import skip_without_symlinks  # noqa: E402
 
@@ -145,14 +147,14 @@ class SearchRankingAndFilterTests(unittest.TestCase):
         self.assertEqual(report["results"][0]["path"], "auth-spec.md")
 
     def test_parse_scalar_backslash_unescape_order(self):
-        self.assertEqual(search._parse_scalar(r'"C:\\new\\test"'), r"C:\new\test")
-        self.assertEqual(search._parse_scalar(r'"tab\\there"'), r"tab\there")
-        self.assertEqual(search._parse_scalar(r'"quote \"ok\"\nline2"'), 'quote "ok"\nline2')
-        self.assertEqual(search._parse_scalar(r'"yaml\0\\n"'), "yaml\x00\\n")
+        self.assertEqual(_common._parse_yaml_scalar(r'"C:\\new\\test"'), r"C:\new\test")
+        self.assertEqual(_common._parse_yaml_scalar(r'"tab\\there"'), r"tab\there")
+        self.assertEqual(_common._parse_yaml_scalar(r'"quote \"ok\"\nline2"'), 'quote "ok"\nline2')
+        self.assertEqual(_common._parse_yaml_scalar(r'"yaml\0\\n"'), "yaml\x00\\n")
 
     def test_all_digit_source_commit_preserved_as_string(self):
         text = "---\ntitle: Digit SHA\ntype: compiled\nsource_commit: 1234567890\ncommit: 0000123456\n---\n\nbody\n"
-        meta, _, err = search.parse_note_frontmatter_checked(text)
+        meta, err = _common.parse_frontmatter_checked(text)
         self.assertIsNone(err)
         self.assertIsInstance(meta["source_commit"], str)
         self.assertEqual(meta["source_commit"], "1234567890")
@@ -231,7 +233,8 @@ class SearchRankingAndFilterTests(unittest.TestCase):
             "      - src/jwt.py\n"
             "    commit: 0123456789abcdef0123456789abcdef01234567\n"
             "    verified_on: 2026-01-10\n"
-            "  - repo: web\n"
+            "  -\n"
+            "    repo: web\n"
             "    paths: [src/login.ts]\n"
             "    commit: fedcba9876543210fedcba9876543210fedcba98\n"
             "    verified_on: 2026-01-10\n"
@@ -313,13 +316,21 @@ class SearchRankingAndFilterTests(unittest.TestCase):
 
 
 class SearchFreshnessAndBackendTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tpl_dir.cleanup)
+        cls._tpl_repo = Path(cls._tpl_dir.name).resolve() / "demo"
+        cls._tpl_commit = _init_repo(cls._tpl_repo, {"src/auth.py": "def login():\n    return True\n"})
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.repos_root = self.root / "repos"
         self.repo = self.repos_root / "demo"
-        self.commit = _init_repo(self.repo, {"src/auth.py": "def login():\n    return True\n"})
+        shutil.copytree(self._tpl_repo, self.repo)
+        self.commit = self._tpl_commit
         self.vault = self.root / "vault"
         self.notes_dir = self.vault / "projects" / "demo" / "compiled"
         self.notes_dir.mkdir(parents=True)
@@ -334,10 +345,17 @@ class SearchFreshnessAndBackendTests(unittest.TestCase):
         )
         return path
 
-    def test_live_freshness_fresh_then_stale_and_non_project_not_applicable(self):
+    def test_live_freshness_fresh_then_stale_including_source_backed_wisdom(self):
         self._write_compiled("auth.md", "Auth Token", "Token validation logic.")
         (self.vault / "wisdom.md").write_text(
             "---\ntitle: Token Lesson\ntype: wisdom\n---\n\nAlways rotate tokens.\n",
+            encoding="utf-8",
+        )
+        (self.vault / "wisdom").mkdir()
+        (self.vault / "wisdom" / "backed.md").write_text(
+            f"---\ntitle: Backed Token Rule\ntype: wisdom\nrepo: demo\n"
+            f"source_paths:\n  - src/auth.py\nsource_commit: {self.commit}\nverified_on: 2026-03-01\n---\n\n"
+            "Token invariant backed by code.\n",
             encoding="utf-8",
         )
         (self.vault / "savepoint.md").write_text(
@@ -350,14 +368,19 @@ class SearchFreshnessAndBackendTests(unittest.TestCase):
             by_path["projects/demo/compiled/auth.md"]["freshness"]["state"],
             "no_tracked_source_change_detected",
         )
+        self.assertEqual(
+            by_path["wisdom/backed.md"]["freshness"]["state"],
+            "no_tracked_source_change_detected",
+        )
         self.assertEqual(by_path["wisdom.md"]["freshness"], {"state": "not_applicable"})
         self.assertEqual(by_path["savepoint.md"]["freshness"], {"state": "not_applicable"})
 
         (self.repo / "src/auth.py").write_text("def login():\n    return False\n", encoding="utf-8")
-        stale = search.search_vault(self.vault, "token", note_type="compiled")
-        hit = stale["results"][0]
-        self.assertEqual(hit["freshness"]["state"], "review_needed")
-        self.assertEqual(hit["freshness"]["affected_paths"][0]["path"], "src/auth.py")
+        stale = search.search_vault(self.vault, "token")
+        stale_by_path = {item["path"]: item for item in stale["results"]}
+        self.assertEqual(stale_by_path["projects/demo/compiled/auth.md"]["freshness"]["state"], "review_needed")
+        self.assertEqual(stale_by_path["wisdom/backed.md"]["freshness"]["state"], "review_needed")
+        self.assertEqual(stale_by_path["wisdom.md"]["freshness"], {"state": "not_applicable"})
 
     def test_only_top_k_hits_are_checked_with_git(self):
         for i in range(5):

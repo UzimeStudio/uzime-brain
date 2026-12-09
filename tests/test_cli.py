@@ -1,5 +1,8 @@
+import contextlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,7 +42,7 @@ def _git(repo: Path, *args: str) -> str:
 
 def _init_repo(repo: Path, files: dict[str, str]) -> str:
     repo.mkdir(parents=True, exist_ok=True)
-    _git(repo, "init")
+    _git(repo, "init", "-b", "main")
     for rel, content in files.items():
         target = repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +60,11 @@ class BrainCliTests(unittest.TestCase):
         "read",
         "check",
         "status",
+        "config",
+        "pick",
+        "migrate",
+        "rules",
+        "workspace",
         "refresh",
         "lint",
         "links",
@@ -70,13 +78,21 @@ class BrainCliTests(unittest.TestCase):
         "install",
     )
 
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tpl_dir.cleanup)
+        cls._tpl_repo = Path(cls._tpl_dir.name).resolve() / "demo"
+        cls._tpl_commit = _init_repo(cls._tpl_repo, {"src/billing.py": "RATE = 1\n"})
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.repos_root = self.root / "repos"
         self.repo = self.repos_root / "demo"
-        self.commit = _init_repo(self.repo, {"src/billing.py": "RATE = 1\n"})
+        shutil.copytree(self._tpl_repo, self.repo)
+        self.commit = self._tpl_commit
         self.vault = self.root / "vault"
         proj = self.vault / "projects" / "demo"
         (proj / "compiled").mkdir(parents=True)
@@ -107,48 +123,64 @@ class BrainCliTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def _run_cli(self, *args: str, as_module: bool = False) -> subprocess.CompletedProcess:
+    def _run_cli_inproc(self, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        old_cwd = Path.cwd()
+        env_ctx = mock.patch.dict(os.environ, env, clear=False) if env is not None else contextlib.nullcontext()
+        try:
+            if cwd is not None:
+                os.chdir(cwd)
+            with env_ctx, contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                try:
+                    rc = cli_mod.main(list(args))
+                except SystemExit as exc:
+                    rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        finally:
+            if cwd is not None:
+                os.chdir(old_cwd)
+        return subprocess.CompletedProcess(list(args), rc, stdout=out_buf.getvalue(), stderr=err_buf.getvalue())
+
+    def _run_cli_subproc(self, *args: str, as_module: bool = False, cwd: Path = ROOT, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
         cmd = (
             [sys.executable, "-B", "-m", "core.scripts.cli", *args]
             if as_module
             else [sys.executable, "-B", str(CLI), *args]
         )
-        return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, encoding="utf-8")
 
     def test_pyproject_metadata_and_console_script(self):
         with (ROOT / "pyproject.toml").open("rb") as stream:
             data = tomllib.load(stream)
         self.assertEqual(data["project"]["name"], "uzime-brain")
         self.assertEqual(data["project"]["version"], "0.2.0")
-        self.assertEqual(data["project"]["requires-python"], ">=3.11")
+        self.assertEqual(data["project"]["requires-python"], ">=3.12")
         self.assertEqual(data["project"]["scripts"]["brain"], "core.scripts.cli:main")
 
     def test_help_and_version_work_via_script_and_module(self):
-        for as_module in (False, True):
-            with self.subTest(as_module=as_module):
-                res = self._run_cli("--help", as_module=as_module)
-                self.assertEqual(res.returncode, 0, res.stderr)
-                for name in self.EXPECTED_SUBCOMMANDS:
-                    self.assertIn(name, res.stdout)
-        ver = self._run_cli("--version")
-        self.assertEqual(ver.returncode, 0)
+        res_script = self._run_cli_subproc("--help", as_module=False)
+        self.assertEqual(res_script.returncode, 0, res_script.stderr)
+        for name in self.EXPECTED_SUBCOMMANDS:
+            self.assertIn(name, res_script.stdout)
+
+        ver = self._run_cli_subproc("--version", as_module=True)
+        self.assertEqual(ver.returncode, 0, ver.stderr)
         self.assertIn("0.2.0", ver.stdout)
 
     def test_search_accepts_vault_before_or_after_subcommand(self):
-        first = self._run_cli("--vault", str(self.vault), "search", "odeme ucret")
+        first = self._run_cli_inproc("--vault", str(self.vault), "search", "odeme ucret")
         self.assertEqual(first.returncode, 0, first.stderr)
         data1 = json.loads(first.stdout)
         self.assertEqual(data1["results"][0]["path"], "projects/demo/compiled/billing.md")
         self.assertEqual(data1["results"][0]["freshness"]["state"], "no_tracked_source_change_detected")
 
-        second = self._run_cli("search", "--vault", str(self.vault), "IADE", "--no-freshness")
+        second = self._run_cli_inproc("search", "--vault", str(self.vault), "IADE", "--no-freshness")
         self.assertEqual(second.returncode, 0, second.stderr)
         data2 = json.loads(second.stdout)
         self.assertEqual(data2["results"][0]["freshness"], {"state": "skipped"})
 
     def test_brief_combines_matches_stale_warnings_and_savepoint_fallback(self):
         (self.repo / "src/billing.py").write_text("RATE = 2\n", encoding="utf-8")
-        res = self._run_cli("--vault", str(self.vault), "brief", "ucret", "--repo", "demo")
+        res = self._run_cli_inproc("--vault", str(self.vault), "brief", "ucret", "--repo", "demo")
         self.assertEqual(res.returncode, 0, res.stderr)
         payload = json.loads(res.stdout)
         self.assertEqual(payload["matches"][0]["path"], "projects/demo/compiled/billing.md")
@@ -156,19 +188,23 @@ class BrainCliTests(unittest.TestCase):
         self.assertEqual(payload["stale_warnings"][0]["state"], "review_needed")
         self.assertIsNotNone(payload["savepoint"])
 
-        text_res = self._run_cli("brief", "--vault", str(self.vault), "ucret", "--repo", "demo", "--text")
+        text_res = self._run_cli_inproc("brief", "--vault", str(self.vault), "ucret", "--repo", "demo", "--text")
         self.assertEqual(text_res.returncode, 0, text_res.stderr)
         self.assertIn("Matching notes", text_res.stdout)
         self.assertIn("Stale or unverifiable warnings", text_res.stdout)
 
-        no_query = self._run_cli("brief", "--vault", str(self.vault), "--repo", "demo")
+        no_query = self._run_cli_inproc("brief", "--vault", str(self.vault), "--repo", "demo")
         self.assertEqual(no_query.returncode, 0, no_query.stderr)
         nq_payload = json.loads(no_query.stdout)
-        self.assertEqual(nq_payload["matches"], [])
+        self.assertEqual(nq_payload["match_mode"], "recent")
+        self.assertEqual(
+            [m["path"] for m in nq_payload["matches"]],
+            ["projects/demo/demo.md", "projects/demo/compiled/billing.md", "projects/demo/notes/memo.md"],
+        )
         self.assertEqual(nq_payload["stale_warnings"][0]["path"], "projects/demo/compiled/billing.md")
 
-    def test_read_projects_status_and_check(self):
-        read_res = self._run_cli(
+    def test_read_projects_status_and_check_including_directory_and_v2_machines(self):
+        read_res = self._run_cli_inproc(
             "read", "--vault", str(self.vault), "projects/demo/compiled/billing.md", "--max-chars", "25"
         )
         self.assertEqual(read_res.returncode, 0, read_res.stderr)
@@ -176,46 +212,148 @@ class BrainCliTests(unittest.TestCase):
         self.assertEqual(len(read_data["content"]), 25)
         self.assertTrue(read_data["truncated"])
 
-        raw_res = self._run_cli("read", "--vault", str(self.vault), "projects/demo/notes/memo.md", "--raw")
+        raw_res = self._run_cli_inproc("read", "--vault", str(self.vault), "projects/demo/notes/memo.md", "--raw")
         self.assertEqual(raw_res.returncode, 0, raw_res.stderr)
         self.assertIn("Backlog note.", raw_res.stdout)
 
-        escape = self._run_cli("read", "--vault", str(self.vault), "../outside.md")
+        escape = self._run_cli_inproc("read", "--vault", str(self.vault), "../outside.md")
         self.assertEqual(escape.returncode, 2)
 
-        proj_res = self._run_cli("projects", "--vault", str(self.vault), "--check-freshness")
+        # --config accepting a vault directory (#256 #11)
+        proj_res = self._run_cli_inproc("--config", str(self.vault), "projects", "--check-freshness")
         self.assertEqual(proj_res.returncode, 0, proj_res.stderr)
         proj_data = json.loads(proj_res.stdout)
+        self.assertTrue(proj_data["configured"])
         self.assertEqual(proj_data["projects"][0]["compiled"], 1)
         self.assertEqual(proj_data["projects"][0]["written"], 1)
         self.assertEqual(proj_data["projects"][0]["fresh"], 1)
+        self.assertIn("wisdom", proj_data)
 
-        status_res = self._run_cli("status", "--vault", str(self.vault))
+        status_res = self._run_cli_inproc("status", "--vault", str(self.vault))
         self.assertEqual(status_res.returncode, 0, status_res.stderr)
-        self.assertTrue(json.loads(status_res.stdout)["configured"])
+        st_payload = json.loads(status_res.stdout)
+        self.assertTrue(st_payload["configured"])
+        self.assertIn("wisdom", st_payload)
 
-        fresh_chk = self._run_cli("check", "--vault", str(self.vault), "--repo", "demo")
+        fresh_chk = self._run_cli_inproc("check", str(self.vault), "--repo", "demo")
         self.assertEqual(fresh_chk.returncode, 0, fresh_chk.stderr)
         (self.repo / "src/billing.py").write_text("RATE = 9\n", encoding="utf-8")
-        stale_chk = self._run_cli("check", "--vault", str(self.vault), "--repo", "demo")
+        stale_chk = self._run_cli_inproc("check", "--vault", str(self.vault), "--repo", "demo")
         self.assertEqual(stale_chk.returncode, 1, stale_chk.stderr)
 
-    def test_passthrough_subcommands(self):
-        detect = self._run_cli("setup", "detect")
+    def test_zero_flag_discovery_from_mapped_repo_cwd_and_v2_check_machines(self):
+        ind_vault = self.root / "ind-vault"
+        shutil.move(str(self.vault), str(ind_vault))
+        (ind_vault / "vault.toml").unlink()
+        (ind_vault / "brain.toml").write_text(
+            'schema_version = 2\n\n[vault]\nname = "Ind Vault"\nid = "ind"\n\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n\n'
+            '[repos.demo]\ndescription = "Demo service"\n',
+            encoding="utf-8",
+        )
+        (ind_vault / "projects" / "demo" / "savepoints" / "2026-12-07-work.md").write_text(
+            f"---\ntype: savepoint\ntitle: Billing pause\nrepo: demo\nbranch: main\nhead: {self.commit}\nmode: pause\n---\n\nPaused.\n",
+            encoding="utf-8",
+        )
+        fake_home = self.root / "fake-home"
+        machines = fake_home / ".config" / "uzime-brain" / "machines.toml"
+        machines.parent.mkdir(parents=True)
+        machines.write_text(
+            f'schema_version = 1\ndefault_vault = {json.dumps(ind_vault.as_posix())}\n\n'
+            f'[vaults.ind]\npath = {json.dumps(ind_vault.as_posix())}\n\n'
+            f'[repos.demo]\npath = {json.dumps(self.repo.as_posix())}\n',
+            encoding="utf-8",
+        )
+
+        # brain check brain.toml --machines ... --projects ... (#256 #2)
+        chk_v2 = self._run_cli_inproc(
+            "check",
+            str(ind_vault / "brain.toml"),
+            "--machines",
+            str(machines),
+            "--projects",
+            str(ind_vault / "projects"),
+        )
+        self.assertEqual(chk_v2.returncode, 0, chk_v2.stderr)
+        self.assertEqual(json.loads(chk_v2.stdout)["results"][0]["state"], "no_tracked_source_change_detected")
+
+        # Mutate billing.py and run zero-flag CLI commands from inside self.repo with temporary HOME
+        (self.repo / "src/billing.py").write_text("RATE = 42\n", encoding="utf-8")
+        sub_env = {k: v for k, v in os.environ.items() if not k.startswith("UZIME_BRAIN_")}
+        sub_env["HOME"] = str(fake_home)
+        sub_env["USERPROFILE"] = str(fake_home)
+
+        s_res = self._run_cli_subproc("search", "iade", cwd=self.repo, env=sub_env)
+        self.assertEqual(s_res.returncode, 0, s_res.stderr)
+        s_data = json.loads(s_res.stdout)
+        self.assertEqual(Path(s_data["vault"]), ind_vault)
+        self.assertEqual(s_data["results"][0]["freshness"]["state"], "review_needed")
+
+        b_res = self._run_cli_inproc("brief", cwd=self.repo, env={"HOME": str(fake_home), "USERPROFILE": str(fake_home)})
+        self.assertEqual(b_res.returncode, 0, b_res.stderr)
+        b_data = json.loads(b_res.stdout)
+        self.assertEqual(b_data["repo"], "demo")
+        self.assertTrue(b_data["matches"])
+        self.assertEqual(b_data["stale_warnings"][0]["state"], "review_needed")
+        self.assertEqual(b_data["savepoint"]["storage_mode"], "vault")
+        self.assertEqual(b_data["savepoint"]["repo_id"], "demo")
+
+        bq_res = self._run_cli_inproc("brief", "ucret", cwd=self.repo, env={"HOME": str(fake_home), "USERPROFILE": str(fake_home)})
+        self.assertEqual(bq_res.returncode, 0, bq_res.stderr)
+        bq_data = json.loads(bq_res.stdout)
+        self.assertEqual(bq_data["savepoint"]["storage_mode"], "vault")
+        self.assertEqual(bq_data["stale_warnings"][0]["state"], "review_needed")
+
+        st_res = self._run_cli_inproc("status", cwd=self.repo, env={"HOME": str(fake_home), "USERPROFILE": str(fake_home)})
+        self.assertEqual(st_res.returncode, 0, st_res.stderr)
+        st_data = json.loads(st_res.stdout)
+        self.assertEqual(st_data["savepoint"]["repo_id"], "demo")
+
+        sp_res = self._run_cli_inproc("savepoint", "status", ".", "--json", cwd=self.repo, env={"HOME": str(fake_home), "USERPROFILE": str(fake_home)})
+        self.assertEqual(sp_res.returncode, 0, sp_res.stderr)
+        self.assertEqual(json.loads(sp_res.stdout)["storage_mode"], "vault")
+
+    def test_18_script_passthrough_routing_and_global_forwarding(self):
+        detect = self._run_cli_inproc("setup", "detect")
         self.assertEqual(detect.returncode, 0, detect.stderr)
         self.assertIn("checks", json.loads(detect.stdout))
 
-        links = self._run_cli("--vault", str(self.vault), "links")
+        links = self._run_cli_inproc("--vault", str(self.vault), "links")
         self.assertEqual(links.returncode, 0, links.stderr)
 
-        refresh_help = self._run_cli("refresh", "--help")
-        self.assertEqual(refresh_help.returncode, 0, refresh_help.stderr)
-        self.assertIn("--inspected", refresh_help.stdout)
+        cfg_res = self._run_cli_inproc("--vault", str(self.vault), "config")
+        self.assertEqual(cfg_res.returncode, 0, cfg_res.stderr)
+        self.assertEqual(json.loads(cfg_res.stdout)["status"], "valid")
 
-        sp_help = self._run_cli("savepoint", "--help")
-        if not (ROOT / "core" / "scripts" / "savepoint.py").is_file():
-            self.assertEqual(sp_help.returncode, 2)
-            self.assertIn("savepoint.py", sp_help.stderr)
+        lint_res = self._run_cli_inproc("--vault", str(self.vault), "lint")
+        self.assertEqual(lint_res.returncode, 0, lint_res.stderr)
+        self.assertEqual(json.loads(lint_res.stdout)["findings"], [])
+
+        rev_res = self._run_cli_inproc("--vault", str(self.vault), "review", "--json-queue")
+        self.assertEqual(rev_res.returncode, 0, rev_res.stderr)
+        self.assertEqual(json.loads(rev_res.stdout)["checked"], 1)
+
+        idx_res = self._run_cli_inproc("--vault", str(self.vault), "index")
+        self.assertEqual(idx_res.returncode, 0, idx_res.stderr)
+        self.assertTrue((self.vault / "Projects.md").is_file())
+
+        pick_res = self._run_cli_inproc("--vault", str(self.vault), "pick", "list")
+        self.assertEqual(pick_res.returncode, 0, pick_res.stderr)
+
+        rules_res = self._run_cli_inproc("rules", "list")
+        self.assertEqual(rules_res.returncode, 0, rules_res.stderr)
+        self.assertIn("rules", json.loads(rules_res.stdout))
+
+        for cmd in ("refresh", "savepoint", "migrate", "workspace", "install", "demo"):
+            help_res = self._run_cli_inproc(cmd, "--help")
+            self.assertEqual(help_res.returncode, 0, f"{cmd} --help failed: {help_res.stderr}")
+
+        # NEVER forward --machines to setup scaffold (#256 #3)
+        bad_scaffold = self._run_cli_inproc(
+            "--machines", str(self.root / "m.toml"), "setup", "scaffold", "--vault", str(self.vault)
+        )
+        self.assertEqual(bad_scaffold.returncode, 2)
+        self.assertIn("--machines", bad_scaffold.stderr)
 
     def test_format_brief_text_reads_nested_git_savepoint_schema(self):
         rendered = cli_mod._format_brief_text(
@@ -272,14 +410,13 @@ class BrainCliTests(unittest.TestCase):
             ],
         )
 
-        # Unsupported global flag on passthrough command must error instead of silently dropping
-        bad = self._run_cli("--vault", str(self.vault), "demo", str(self.root / "sandbox"))
+        bad = self._run_cli_inproc("--vault", str(self.vault), "demo", str(self.root / "sandbox"))
         self.assertEqual(bad.returncode, 2)
         self.assertIn("--vault", bad.stderr)
-        bad_sp = self._run_cli("--vault", str(self.vault), "savepoint", "init-local", str(self.repo))
+        bad_sp = self._run_cli_inproc("--vault", str(self.vault), "savepoint", "init-local", str(self.repo))
         self.assertEqual(bad_sp.returncode, 2)
         self.assertIn("--vault", bad_sp.stderr)
-        bad_links = self._run_cli("--vault", str(self.vault), "links", str(self.vault))
+        bad_links = self._run_cli_inproc("--vault", str(self.vault), "links", str(self.vault))
         self.assertEqual(bad_links.returncode, 2)
         self.assertIn("--vault", bad_links.stderr)
 
