@@ -19,10 +19,11 @@ import lint as lint_mod  # noqa: E402
 import sources as sources_mod  # noqa: E402
 
 
-def run_script(name, *args, cwd=None):
+def run_script(name, *args, cwd=None, env=None):
     return subprocess.run(
         [sys.executable, "-B", str(SCRIPTS / name), *map(str, args)],
         cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -346,10 +347,36 @@ path = "beta"
 
     def test_pick_map_list_and_resolve_with_brain_toml(self):
         before_brain = self.brain.read_bytes()
-        # Refuses cleanly without --machines
-        refused = run_script("pick.py", "map", self.brain, "--id", "alpha", "--path", self.alpha, "--apply")
-        self.assertEqual(refused.returncode, 2)
-        self.assertIn("--machines", refused.stderr)
+        isolated_env = dict(os.environ, HOME=str(self.isolated_home), USERPROFILE=str(self.isolated_home))
+        isolated_env.pop("UZIME_BRAIN_MACHINES", None)
+        default_machines = self.isolated_home / ".config/uzime-brain/machines.toml"
+
+        # Auto-defaults to DEFAULT_MACHINES_PATH without --machines and previews dry-run without mutating $HOME
+        auto_dry = run_script("pick.py", "map", self.brain, "--id", "gamma", "--path", self.alpha, env=isolated_env)
+        self.assertEqual(auto_dry.returncode, 0, auto_dry.stderr)
+        auto_report = json.loads(auto_dry.stdout)
+        self.assertFalse(auto_report["applied"])
+        self.assertEqual(Path(auto_report["machines"]), default_machines.resolve())
+        self.assertIn("default_vault =", auto_report["would_append"])
+        self.assertIn("[vaults.studio-main]", auto_report["would_append"])
+        self.assertIn("[repos.gamma]", auto_report["would_append"])
+        self.assertEqual(auto_report["would_append_brain"], "[repos.gamma]")
+        self.assertFalse((self.isolated_home / ".config").exists())
+        self.assertEqual(self.brain.read_bytes(), before_brain)
+
+        # UZIME_BRAIN_MACHINES overrides DEFAULT_MACHINES_PATH on dry-run without creating parent folders
+        env_machines = self.base / "env-config/machines.toml"
+        env_dry = run_script(
+            "pick.py", "map", self.brain, "--id", "gamma", "--path", self.alpha,
+            env=dict(isolated_env, UZIME_BRAIN_MACHINES=str(env_machines)),
+        )
+        self.assertEqual(env_dry.returncode, 0, env_dry.stderr)
+        env_report = json.loads(env_dry.stdout)
+        self.assertFalse(env_report["applied"])
+        self.assertEqual(Path(env_report["machines"]), env_machines.resolve())
+        self.assertIn("[repos.gamma]", env_report["would_append"])
+        self.assertEqual(env_report["would_append_brain"], "[repos.gamma]")
+        self.assertFalse(env_machines.parent.exists())
         self.assertEqual(self.brain.read_bytes(), before_brain)
 
         # list without project_root fails cleanly with exit 2 (no traceback)
