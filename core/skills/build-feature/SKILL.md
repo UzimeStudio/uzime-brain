@@ -16,7 +16,8 @@ First check whether the request contradicts an existing spec or business rule; i
 
 - **Trivial** — single localized edit, no contract or schema change, no shared code, no new test layer, outside Sensitive Areas (`SA-n`). Confirm briefly, apply the smallest edit, run the verification command, and report the diff and exit code. If it grows beyond one file or needs new tests, escalate to **Small**.
 - **Small** — focused feature or behavior change (roughly 1–5 files), outside `SA-n`. Write a concise spec and step list inline (or in `specs/active/NNNN-short-name.md` when the repo tracks specs), pass Gate 1, build, run independent review, triage at Gate 2, and ship.
-- **Large / `SA-n`** — multi-module change, API/schema/contract change, cross-feature edit, or anything touching a Sensitive Area (`SA-n` in `docs/domain.md` or `docs/architecture.md`). Write a numbered spec `specs/active/NNNN-short-name.md` (with `AC-n`, or `CB-n` / `PB-n` changed and preserved behaviors when changing existing behavior). When `docs/process.md` exists (Full Governance), also write `specs/plans/NNNN-plan.md` with `Status`, `Approved by / on:`, `Mode`, `Self-check: done`, and `Sensitive area`.
+- **Large / `SA-n`** — multi-module change, API/schema/contract change, cross-feature edit, or anything touching a Sensitive Area (`SA-n` in `docs/domain.md` or `docs/architecture.md`). Always write a numbered spec `specs/active/NNNN-short-name.md` (with `AC-n`, or `CB-n` / `PB-n` changed and preserved behaviors when changing existing behavior).
+- **Full Governance headers (`docs/process.md` present):** any spec written in `specs/active/NNNN-short-name.md` (**Small** or **Large / `SA-n`**) carries `Status: Draft` -> `Status: Approved`, `Mode`, `Plan: specs/plans/NNNN-plan.md`, `Sensitive area`, and `Self-check: done`, paired with `specs/plans/NNNN-plan.md` (`Spec:`, `Status: Awaiting approval` -> `Status: Approved`, and `Approved by / on:`).
 
 ## 2. Sensitive Area (`SA-n`) rules
 

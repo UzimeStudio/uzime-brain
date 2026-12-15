@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -38,10 +40,16 @@ class ObsidianBaseTests(unittest.TestCase):
         self.assertIn('type == "wisdom"', other_filters)
         self.assertIn('type == "savepoint"', other_filters)
         self.assertIn('!file.inFolder("example")', data['filters']['and'])
+        self.assertTrue(any('!file.inFolder(this.file.folder + "/example")' in expr for expr in data['filters']['and']))
+        self.assertTrue(any('!file.inFolder(this.file.folder + "/templates")' in expr for expr in data['filters']['and']))
         self.assertTrue(any('file.inFolder(this.file.folder)' in expr for expr in data['filters']['and']))
         self.assertIn('formulas', data)
         self.assertIn('repo_display', data['formulas'])
         self.assertIn('sources', data['formulas']['repo_display'])
+        self.assertIn('verified_on_display', data['formulas'])
+        self.assertIn('sources', data['formulas']['verified_on_display'])
+        self.assertIn('source_commit_display', data['formulas'])
+        self.assertIn('sources', data['formulas']['source_commit_display'])
         # Zero community plugins (no Dataview queries)
         self.assertNotIn('dataview', raw.lower())
 
@@ -100,9 +108,53 @@ class InstallOnboardingDocTests(unittest.TestCase):
             'Cursor',
             'OpenCode',
             'Pi',
+            'pip install -r requirements.txt -e .',
+            'cli.py brief',
         ):
             self.assertIn(needle, text, needle)
         self.assertLessEqual(len(text.splitlines()), 140)
+
+    def test_examples_vault_v2_config_and_wisdom_note_validate(self):
+        cfg_proc = subprocess.run(
+            [
+                sys.executable,
+                '-B',
+                str(ROOT / 'core/scripts/config.py'),
+                str(ROOT / 'examples/vault'),
+                '--machines',
+                str(ROOT / 'examples/machines.toml'),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cfg_proc.returncode, 0, cfg_proc.stderr + cfg_proc.stdout)
+        cfg_payload = json.loads(cfg_proc.stdout)
+        self.assertEqual(cfg_payload['repositories'], 1)
+        self.assertEqual(cfg_payload['unmapped_repositories'], ['ledger'])
+
+        cli_proc = subprocess.run(
+            [
+                sys.executable,
+                '-B',
+                str(ROOT / 'core/scripts/cli.py'),
+                '--machines',
+                str(ROOT / 'examples/machines.toml'),
+                'status',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(cli_proc.returncode, 0, cli_proc.stderr + cli_proc.stdout)
+        cli_payload = json.loads(cli_proc.stdout)
+        self.assertTrue(cli_payload['configured'])
+        self.assertEqual(cli_payload['mapped_repos'], ['demo'])
+
+        wisdom_note = ROOT / 'examples/vault/wisdom/decisions/Demo - Blank Name Rule.md'
+        self.assertTrue(wisdom_note.is_file())
+        fm = yaml.safe_load(wisdom_note.read_text(encoding='utf-8').split('---', 2)[1])
+        self.assertEqual(fm['type'], 'wisdom')
+        self.assertEqual(fm['validity'], 'current')
+        self.assertEqual(str(fm['review_at']), '2027-06-01')
 
 
 if __name__ == '__main__':

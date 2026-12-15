@@ -1,2 +1,5 @@
+interface:
+  display_name: "Use project note"
+  short_description: "Check live sources before answering from project memory"
 policy:
   allow_implicit_invocation: true

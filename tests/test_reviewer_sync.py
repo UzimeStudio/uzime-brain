@@ -72,12 +72,26 @@ class ReviewerSyncAndSkillBudgetTests(unittest.TestCase):
         body = md_body.strip("\n")
         self.assertLessEqual(len(body.splitlines()), 69)
         self.assertIn("Stage 1", body)
+        self.assertIn("Stage 1: <PASS|FAIL>", body)
+        self.assertIn("Stage 1 FAIL", body)
+        self.assertIn("Unreviewed overflow files", body)
+        self.assertIn("## Overflow manifest", body)
         self.assertIn("Stage 2", body)
         self.assertIn("FAIL", body)
         self.assertIn("SKIPPED", body)
         self.assertIn("SA-n", body)
         self.assertNotIn("hook.py", body)
         self.assertNotIn("json_hook", body)
+
+    def test_all_thirteen_openai_yaml_files_include_interface_metadata(self):
+        skills_root = ROOT / "core" / "skills"
+        skill_dirs = sorted(p for p in skills_root.iterdir() if p.is_dir() and not p.name.startswith("."))
+        self.assertEqual(len(skill_dirs), 13)
+        for skill_dir in skill_dirs:
+            meta = yaml.safe_load((skill_dir / "agents" / "openai.yaml").read_text(encoding="utf-8"))
+            interface = meta.get("interface", {})
+            self.assertTrue(isinstance(interface.get("display_name"), str) and interface["display_name"].strip(), skill_dir.name)
+            self.assertTrue(isinstance(interface.get("short_description"), str) and interface["short_description"].strip(), skill_dir.name)
 
     def test_savepoint_and_resume_work_skills_budget_and_contracts(self):
         self.assertFalse((ROOT / "core" / "skills" / "resume").exists(), "must use resume-work to avoid /resume collision")

@@ -1,2 +1,5 @@
+interface:
+  display_name: "Setup"
+  short_description: "Configure a Brain vault and preview client installs"
 policy:
   allow_implicit_invocation: false

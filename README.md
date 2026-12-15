@@ -97,13 +97,13 @@ python -m venv .venv
 Activate the environment (Linux and macOS: `source .venv/bin/activate`; Windows PowerShell: `.venv\Scripts\Activate.ps1`), then:
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -e .
 python core/scripts/demo.py /absolute/path/to/a-new-folder
 ```
 
 `demo.py` builds a fictional sandbox project in a **new** folder and runs the configuration, repo-map/link, vault-link and source checks on it, so you can see what the tools report before touching a real project. To watch live Git staleness detection in a disposable sandbox, run `python core/scripts/demo.py --live-staleness --human`.
 
-For one-prompt 5-client installation across **Claude Code, Codex, Cursor, OpenCode, and Pi** (v2 `brain.toml` + `machines.toml`, skill/agent linking or managed copies, and optional read-only MCP setup), tell your agent: *"Read [install.md](install.md) and set up uzime-brain."* You can also install the unified zero-flag `brain` CLI (`pyproject.toml`, e.g. `uv run --with . brain --help` or `python core/scripts/cli.py --help`).
+For one-prompt 5-client installation across **Claude Code, Codex, Cursor, OpenCode, and Pi** (v2 `brain.toml` + `machines.toml`, skill/agent linking or managed copies, and optional read-only MCP setup), tell your agent: *"Read [install.md](install.md) and set up uzime-brain."* Installing with `-e .` (or `uv tool install --editable .`) puts the unified zero-flag `brain` CLI on `PATH` (`brain --help`, or fallback `python -B core/scripts/cli.py --help`).
 
 <details>
 <summary>Why a virtual environment?</summary>
@@ -113,7 +113,7 @@ The virtual environment keeps the pinned packages out of your system Python. Man
 
 **2. Tell Brain where your projects live.** Open the `uzime-brain` folder itself in your agent: in a terminal, run the agent after `cd uzime-brain`; in the Claude desktop app, choose that folder as the working folder. Do not open the folder above it. An agent loads `AGENTS.md` and `CLAUDE.md` only from its working folder and the folders above it, so from the parent it never sees Brain's instructions and no greeting appears.
 
-While `vault/vault.toml` (or `vault/brain.toml`) does not exist, the checkout's instructions (`AGENTS.md`, loaded for Claude Code through `CLAUDE.md`) ask the agent to greet you and offer Setup; answer yes to start. You can also ask it directly to set Brain up. It follows the [Setup skill](core/skills/setup/SKILL.md): it reads your machine without changing anything, shows **one prefilled form** that says where each value came from, then a draft of each file, and writes nothing until you approve. On Windows the skills are linked even without Developer Mode (as folder junctions); only the review agent link needs Developer Mode (Settings > System > For developers) or an administrator terminal, and Setup tells you if it is missing (`setup.py bootstrap` also supports managed copies).
+While `vault/vault.toml` (or `vault/brain.toml`, or an independent v2 vault configured in `~/.config/uzime-brain/machines.toml`) does not exist, the checkout's instructions (`AGENTS.md`, loaded for Claude Code through `CLAUDE.md`) ask the agent to greet you and offer Setup; answer yes to start. You can also ask it directly to set Brain up. It follows the [Setup skill](core/skills/setup/SKILL.md): it reads your machine without changing anything, shows **one prefilled form** that says where each value came from, then a draft of each file, and writes nothing until you approve. On Windows the skills are linked even without Developer Mode (as folder junctions); only the review agent link needs Developer Mode (Settings > System > For developers) or an administrator terminal, and Setup tells you if it is missing (`setup.py bootstrap` also supports managed copies).
 
 <details>
 <summary>Prefer to set it up by hand?</summary>
@@ -179,7 +179,7 @@ flowchart LR
 | `/brain-review` | Independent, strictly read-only two-stage review (Stage 1 scope compliance short-circuits Stage 2 quality/security/`SA-n`) using `workspace.py review-package` |
 | `/fix-bug "<report>"` | Failing test first, smallest fix, full green verification, and independent `/brain-review` when required |
 
-In Codex the same skills start with `$`. Both Claude Code (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`) share byte-synced read-only `brain-reviewer` instructions. `python core/scripts/workspace.py <project>` checks both Quick Start and Full Governance layouts at any time.
+In Codex the same skills start with `$`. Claude Code and Cursor (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`) share byte-synced read-only `brain-reviewer` instructions. `python core/scripts/workspace.py <project>` checks both Quick Start and Full Governance layouts at any time.
 
 ### Reading your notes in Obsidian (optional)
 
@@ -195,6 +195,8 @@ Every note carries a `type` field. In the graph view, open **Groups**, add one g
 | Project cards | `[type:project]` |
 | Source-backed notes | `[type:compiled]` |
 | Your own notes | `[type:written]` |
+| Cross-project wisdom | `[type:wisdom]` |
+| Session savepoints | `[type:savepoint]` |
 | Pending-review list | `[type:pending-review]` |
 
 Brain never changes Obsidian's settings itself.

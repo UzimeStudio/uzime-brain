@@ -22,7 +22,7 @@ Run the existing scripts and record exact counts and raw findings:
    ```bash
    python <Brain>/core/scripts/lint.py <config> <vault>/projects
    ```
-   Pass `--machines <machines.toml>` when using `brain.toml`, and `--wisdom <vault>/wisdom` when `wisdom/` exists and the installed script supports it.
+   Pass `--machines <machines.toml>` when using `brain.toml`, and `--wisdom <vault>/wisdom` when `wisdom/` exists and the installed script supports it. Record `findings`, `expired_review_at`, and `superseded_active` from the JSON output.
 2. **Local Markdown and Obsidian link check:**
    ```bash
    python <Brain>/core/scripts/links.py <vault>
@@ -31,14 +31,14 @@ Run the existing scripts and record exact counts and raw findings:
    ```bash
    python <Brain>/core/scripts/review.py <config> <vault>/projects --json-queue
    ```
-   Pass `--machines <machines.toml>` when using `brain.toml`. Treat `cannot_verify` (including unmapped repos on this machine) honestly — **never** report an unmapped repository as fresh.
+   Pass `--machines <machines.toml>` when using `brain.toml`. Record `review_needed`, `cannot_verify`, and `expired_review_at`; treat `cannot_verify` (including unmapped repos on this machine) honestly — **never** report an unmapped repository as fresh.
 
 ## 3. Pass 2 — Semantic health audit (read-only)
 
 Read active Markdown notes under `<vault>/projects/` and `<vault>/wisdom/` (skipping `.git/`, templates, and symlinks) and inspect for five classes of drift:
 
-1. **Expired `review_at` dates:** flag any note whose `review_at` ISO date (`YYYY-MM-DD`) is earlier than today and whose `validity` is not `rejected`.
-2. **Superseded decisions:** follow `supersedes` pointers and check for:
+1. **Expired `review_at` dates:** cross-check Pass 1's `expired_review_at` output and flag any active note (`validity` not `rejected`) whose `review_at` ISO date (`YYYY-MM-DD`) is on or before today (`review_at <= today` UTC).
+2. **Superseded decisions:** cross-check Pass 1's `superseded_active` list and `lint.py` findings while following `supersedes` pointers for:
    - dangling targets (superseded note path does not exist),
    - cycles (`A` supersedes `B` and `B` supersedes `A`),
    - old replaced notes that still appear active (`validity: current` without a reciprocal link or `validity: rejected` archival note).

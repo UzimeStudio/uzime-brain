@@ -5,7 +5,7 @@ Read a configuration by explicit path or resolved runtime context. Brain support
 - **v1 (`vault.toml`)**: single-machine configuration that combines preferences and machine-local repository paths. See the fictional [example](../examples/vault.toml).
 - **v2 (`brain.toml` + `machines.toml`)**: portable vault configuration designed to live in an independent Git repository or synced folder without machine-local paths. Machine-local checkout and vault paths stay outside the vault in `machines.toml` (`DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")`, overridable via `--machines PATH` or `UZIME_BRAIN_MACHINES`). See the fictional [brain.toml](../examples/brain.toml) and [machines.toml](../examples/machines.toml) examples.
 
-When given a vault directory, `resolve_vault_config()` prefers `brain.toml` and falls back to `vault.toml`. When loading a v2 `brain.toml` without `--machines`, `load_config()` checks `UZIME_BRAIN_MACHINES` and then `~/.config/uzime-brain/machines.toml` if it exists (`UZIME_BRAIN_MACHINES=""` or `machines_path=False` disables auto-discovery; v1 `vault.toml` never reads `machines.toml`). If no `machines.toml` is present, loading `brain.toml` still succeeds: declared repositories are listed in `unmapped_repos`, `repos` is empty, and `project_root` is `None`.
+When given a vault directory, `resolve_vault_config()` prefers `brain.toml` and falls back to `vault.toml`. Zero-flag runtime resolution (`resolve_runtime_context()`, used by `cli.py`, `search.py`, `mcp.py`, `savepoint.py`, and `setup.py`) honors explicit overrides (`--config` / `UZIME_BRAIN_CONFIG` for a configuration file path, `--vault` / `UZIME_BRAIN_VAULT` for a vault directory, and `--machines` / `UZIME_BRAIN_MACHINES` for `machines.toml`) before falling back to `default_vault` in `machines.toml` and the checkout's `vault/`. When loading a v2 `brain.toml` without `--machines`, `load_config()` checks `UZIME_BRAIN_MACHINES` and then `~/.config/uzime-brain/machines.toml` if it exists (`UZIME_BRAIN_MACHINES=""` or `machines_path=False` disables auto-discovery; v1 `vault.toml` never reads `machines.toml`). If no `machines.toml` is present, loading `brain.toml` still succeeds: declared repositories are listed in `unmapped_repos`, `repos` is empty, and `project_root` is `None`.
 
 ## Schema v1 (`vault.toml`)
 
@@ -38,7 +38,7 @@ To keep vaults portable across machines, `brain.toml` rejects `[workspace]` and 
 
 ## Machine mappings (`machines.toml`)
 
-Passed via `--machines PATH` (supported on `config.py`, `sources.py`, `lint.py`, `refresh.py`, `review.py`, `index.py`, `pick.py`, and `migrate.py`) or auto-discovered for v2 `brain.toml` from `UZIME_BRAIN_MACHINES` / `~/.config/uzime-brain/machines.toml`:
+Passed via `--machines PATH` (supported on `config.py`, `sources.py`, `lint.py`, `refresh.py`, `review.py`, `index.py`, `pick.py`, `migrate.py`, `cli.py`, `search.py`, `mcp.py`, `savepoint.py`, and `setup.py`) or auto-discovered for v2 `brain.toml` from `UZIME_BRAIN_MACHINES` / `~/.config/uzime-brain/machines.toml`:
 
 | Field | Contract |
 |---|---|
@@ -56,7 +56,7 @@ Repositories declared in `brain.toml` without a mapping on the current machine r
 
 ## Path resolution and validation
 
-Absolute repository paths are allowed, so repositories need not be under a single project root. Home expansion uses the current platform's normal `~` behavior. There is no environment-variable interpolation.
+Absolute repository paths are allowed, so repositories need not be under a single project root. Home expansion uses the current platform's normal `~` behavior. There is no `${VAR}` environment-variable interpolation inside TOML values (process-level discovery overrides `UZIME_BRAIN_VAULT`, `UZIME_BRAIN_CONFIG`, and `UZIME_BRAIN_MACHINES` apply only to locating the vault, config, and `machines.toml` files).
 
 `core/scripts/config.py` checks TOML, schema version, table/field types and required strings, then resolves paths without traversing repositories. It does not validate repository existence, Git history, language availability or the time-zone database. The separate [repo-map lint](repo-map-lint.md) checks the Git roots referenced by notes; [source-change checks](source-checks.md) inspect commit history and working-tree changes against note baselines. Failure returns a non-zero exit status and a short error. Nothing is written.
 

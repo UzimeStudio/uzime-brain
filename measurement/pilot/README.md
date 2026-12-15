@@ -26,7 +26,7 @@ Agent-run sessions follow the rest of this guide with these changes:
 
 ## Who and how many
 
-- A developer who did not write or review Brain, has Python 3.12 or newer, Git and Claude Code or Codex installed, and has one repository of their own that they are willing to point an agent at. The repository is only read.
+- A developer who did not write or review Brain, has Python 3.12 or newer, Git and one of the 5 supported agent clients (Claude Code, Codex, Cursor, OpenCode, or Pi) installed, and has one repository of their own that they are willing to point an agent at. The repository is only read.
 - This section is about `human` sessions. One person is the minimum and shows what breaks first. A few more show what repeats. Counts are reported as raw numbers; no percentage or significance claim comes from this few sessions.
 - The facilitator may be the owner but must not have set the participant up beforehand, and must not take part in the session beyond the rules below.
 
@@ -34,7 +34,7 @@ Agent-run sessions follow the rest of this guide with these changes:
 
 1. **Dry run.** The facilitator follows the README on a throwaway clone and a throwaway repository first, so the session is not lost to a problem on the facilitator's side. Note anything that fails; a failure here is a product finding too, recorded in the form.
 2. **Agree on the conditions** with the participant and write them in the form:
-   - It is their machine and their repository. Brain only reads the repository. Notes and settings are written to the ignored `vault/` folder in their Brain checkout.
+   - It is their machine and their repository. Brain only reads the repository. Notes and settings are written to the ignored `vault/` folder in their Brain checkout (or their chosen independent v2 vault folder plus local `machines.toml`).
    - They can stop at any time. They are asked not to show or type secrets; if one appears, it is not recorded.
    - What is kept: the observation form, with no project names, repository names, user names or file paths (write "project A"; redact paths in pasted errors). The participant's notes and vault stay with them.
 3. **Fix the stop rule.** Proposal: stop after 90 minutes, or earlier if the participant asks. The owner may change this number before the first session. A session that stops early is a result, not a failure to hide.
@@ -82,8 +82,8 @@ Each step is observed, not asked about (in an `agent-run` session, observed in t
 | Step | Done when |
 |---|---|
 | S1 Install and check | The packages are installed and the example from the README runs to the end |
-| S2 Configure | `vault/vault.toml` exists and `python core/scripts/config.py vault/vault.toml` reports it valid |
-| S3 Import | One of the participant's repositories has a project card in `vault/projects/` and the repo-map lint reports no findings for it |
+| S2 Configure | `vault/vault.toml` (or v2 `brain.toml` in `vault/` or an independent vault folder) exists and `python core/scripts/config.py <config>` (with `--machines <machines.toml>` when non-default) reports it valid |
+| S3 Import | One of the participant's repositories has a project card in `vault/projects/` (or `<vault>/projects/`) and the repo-map lint reports no findings for it |
 | S4 Use | The agent answers a question about that project from a note, and a source-check result (one of the three states) is visible in the exchange |
 | S5 Notice change (optional, only if time allows) | After a source file in the project is edited, the participant sees the note reported as needing review, through the check or the pending-review report |
 

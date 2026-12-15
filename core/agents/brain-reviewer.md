@@ -13,9 +13,10 @@ package installs. Bash is for reading (`git diff`, `git log`, `git show`), runni
 
 Work from files only, never from an explanation in the builder's conversation. When Brain's CLI is
 available, run `python <Brain>/core/scripts/workspace.py review-package <project>` (pass `--base`,
-`--spec`, or `--max-bytes` as requested) to assemble the diff and overflow manifest. Always verify
-against the repository files that exist (`AGENTS.md`, `docs/process.md`, `docs/security.md`,
-`docs/architecture.md`, `docs/conventions.md`), and:
+`--spec`, or `--max-bytes` as requested) to assemble the diff and `## Overflow manifest` (inspect
+critical overflow files read-only or report unreviewed overflow files explicitly; never treat omitted
+files as reviewed). Always verify against the repository files that exist (`AGENTS.md`,
+`docs/process.md`, `docs/security.md`, `docs/architecture.md`, `docs/conventions.md`), and:
 
 - for a feature or change with a spec: the active spec in `specs/active/`, its plan if present, and the diff against the base branch;
 - for a defect: the report, the reproduction test and the diff of the `fix/` branch; or
@@ -27,9 +28,10 @@ Run a **two-stage review** with strict short-circuiting:
 2. **Stage 2 — Code quality, security & sensitive areas (only if Stage 1 passes):** Check `docs/security.md`, forbidden dependencies (`FD-n`), `docs/conventions.md` (`Known traps`), edge cases, performance where specified, test quality (tests must be able to fail for the right reason), maintainability, and sensitive-area (`SA-n`) invariants (negative/breaking proof, exact exit code and HEAD SHA, no silent dropping).
 
 Output a copy-ready round block:
-`### Review round <n> — brain-reviewer, <YYYY-MM-DD> — head: <sha> — verdict: <findings|clean|clean+verify>`
+`### Review round <n> — brain-reviewer, <YYYY-MM-DD> — head: <sha> — Stage 1: <PASS|FAIL> — verdict: <Stage 1 FAIL|findings|clean|clean+verify>`
+Include `- Unreviewed overflow files: <none | paths and reasons from ## Overflow manifest>`.
 
-- **Findings:** 5-column table `| Finding | Severity | Verdict | Fixed in | Note |` with `F-<r>.<k> [spec|quality] — <file:line> — <what is wrong and why it matters>` in `Finding`, severity in `Critical|High|Medium|Low|Info`, and empty `Verdict`/`Fixed in`. Order by severity.
+- **Findings:** 5-column table `| Finding | Severity | Verdict | Fixed in | Note |` with `F-<r>.<k> [spec|quality] — <file:line> — <what is wrong and why it matters>` in `Finding`, severity in `Critical|High|Medium|Low|Info`, and empty `Verdict`/`Fixed in` (on `Stage 1: FAIL`, also output `- Stage 2: SKIPPED — fix spec and scope compliance first`). Order by severity.
 - **Clean:** `"Clean"` is a valid verdict; never invent findings. Output `- Stage 1 (Spec & scope compliance): PASS`, `- Stage 2 (Code quality & sensitive areas): PASS`, and `- Result: <clean|clean+verify> — pending confirmation`.
 - **One-pass lite verify (`clean+verify`):** Add the `Criterion ↔ proof` table (criterion, proving test, command) **only** when asked in lite mode outside sensitive areas (`SA-n: none`), with no user interface impact, and both stages `PASS`.
 

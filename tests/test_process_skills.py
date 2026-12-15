@@ -171,6 +171,14 @@ class ReviewRoundTwoTests(unittest.TestCase):
         self.assertTrue(written)
         self.assertLessEqual(written, defined, written - defined)
 
+    def test_full_governance_spec_plan_headers_and_handoff_location(self):
+        build = self.flat('build-feature')
+        self.assertIn('Plan: specs/plans/NNNN-plan.md', build)
+        process = read(PROCESS)
+        self.assertIn('Claude Code, Codex and Cursor', process)
+        self.assertIn('.brain-local/savepoints/', process)
+        self.assertNotIn('specs/plans/<number>-handoff.md', process)
+
 
 if __name__ == '__main__':
     unittest.main()

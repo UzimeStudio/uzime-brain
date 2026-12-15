@@ -21,13 +21,13 @@ python -B core/scripts/setup.py detect
 Check the output:
 - `checks.python_ok`: Python 3.12+ required.
 - `checks.windows_store_alias`: if `true`, **do not** use `WindowsApps\python.exe` for MCP — create a `.venv` or pass `--python <real-python>` (the Windows Store alias hangs Codex's 10-second MCP startup timeout).
-- `checks.requirements_importable`: if `false`, propose creating a local virtual environment (`python -m venv .venv` + `pip install -r requirements.txt`, or running with `uv`).
-- Note which of the **5 supported agent clients** exist as real non-link directories and whether `vault/brain.toml` or `vault/vault.toml` already exists:
+- `checks.requirements_importable`: if `false`, propose creating a local virtual environment (`python -m venv .venv` + `python -m pip install -r requirements.txt -e .`, or `uv tool install --editable .`) so pinned packages and the `brain` CLI are installed on `PATH`.
+- Note which of the **5 supported agent clients** exist as real non-link directories and whether `vault/brain.toml`, `vault/vault.toml`, or an independent v2 vault in `~/.config/uzime-brain/machines.toml` already exists:
   1. **Claude Code (`~/.claude`):** skills -> `~/.claude/skills/<name>`, agent -> `~/.claude/agents/brain-reviewer.md`, MCP -> `~/.claude.json` (`mcpServers.uzime-brain`).
   2. **Codex (`~/.codex` / `$CODEX_HOME` + `~/.agents`):** skills -> `~/.agents/skills/<name>`, agent -> `~/.codex/agents/brain-reviewer.toml`, MCP -> `~/.codex/config.toml` (`# BEGIN uzime-brain:mcp-codex`).
   3. **Cursor (`~/.cursor`):** skills -> `~/.cursor/skills/<name>`, agent -> `~/.cursor/agents/brain-reviewer.md`, MCP -> `~/.cursor/mcp.json` (`mcpServers.uzime-brain`).
   4. **OpenCode (`~/.config/opencode` or `$XDG_CONFIG_HOME/opencode`):** skills -> `<opencode>/skills/<name>`, MCP -> `<opencode>/opencode.json` (`mcp.uzime-brain`).
-  5. **Pi (`~/.pi/agent`):** skills -> `~/.pi/agent/skills/<name>` (CLI-first via `brain brief`, zero MCP config needed).
+  5. **Pi (`~/.pi/agent`):** skills -> `~/.pi/agent/skills/<name>` (CLI-first via `brain brief` when installed on `PATH`, or `python -B <Brain>/core/scripts/cli.py brief`; zero MCP config needed).
 
 ## 2. Preview once, ask once
 

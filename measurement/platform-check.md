@@ -2,7 +2,7 @@
 
 A manual check of Brain on one machine, for a platform that CI does not cover at the moment (Windows or macOS). An agent or a person follows it from top to bottom and returns one report. It makes no model call, needs no network after the clone, and works only inside one new folder:
 
-- Never touch the real agent folders (`~/.claude`, `~/.codex`, `~/.agents`) or any existing Brain checkout. Every link is made into a fake home inside the work folder.
+- Never touch the real agent folders (`~/.claude`, `~/.codex`, `~/.agents`, `~/.cursor`, `~/.config/opencode`, `~/.pi`) or any existing Brain checkout. Every link is made into a fake home inside the work folder.
 - Change nothing in the clone, and create no commit, branch, pull request or issue.
 - If a step fails, record the full error and continue with the next step. Fixes are made later, elsewhere.
 
@@ -35,7 +35,7 @@ If the clone asks you to sign in, sign in. Record the commit.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -e .
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v *> "$T\tests.txt"
 Get-Content "$T\tests.txt" -Tail 5
 Select-String -Path "$T\tests.txt" -Pattern "^(OK|FAILED)"
@@ -56,7 +56,7 @@ Record each exit code. From `detect` record only `languages`, `time_zone` and th
 
 ## 4. Skill and agent links in a fake home
 
-This is the part no automated test covers on Windows: the tests skip symbolic links there.
+Automated tests in `tests/test_install_windows_links.py` cover Windows NTFS directory junctions and managed file-copy fallbacks; this manual step checks the full PowerShell CLI flow in a disposable fake home and records the live `SymbolicLink` vs `Junction` behavior on the target machine.
 
 ```powershell
 $H = "$T\home"

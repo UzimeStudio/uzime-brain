@@ -1,2 +1,5 @@
+interface:
+  display_name: "Translate"
+  short_description: "Translate a Brain note or document without keeping a second copy"
 policy:
   allow_implicit_invocation: true

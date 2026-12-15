@@ -22,6 +22,13 @@ class ObsidianGuidanceTests(unittest.TestCase):
         readme = read('README.md')
         self.assertIn('open the `vault/` folder as the Obsidian vault, not the Brain checkout', readme)
         self.assertIn('Obsidian is not required', readme)
+        vault_readme = read('vault/README.md')
+        for needle in ('`brain.toml`', '`Projects.base`', '`wisdom/`'):
+            self.assertIn(needle, vault_readme)
+        vault_map = read('core/templates/vault/Vault Map.md')
+        self.assertIn('`projects/<id>/savepoints/`', vault_map)
+        self.assertNotIn('| `savepoints/` |', vault_map)
+        self.assertIn('`projects/<id>/savepoints/`', read('core/ownership.md'))
 
     def test_obsidian_state_inside_the_vault_is_ignored_by_git(self):
         if shutil.which('git') is None:

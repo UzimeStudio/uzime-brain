@@ -16,8 +16,15 @@ vault/
       <Project> - <Topic>.md
     notes/
       <Project> - <Idea>.md
+    savepoints/
+      YYYY-MM-DD-HHMMSS-<slug>.md
   wisdom/
-    <Decision, Mistake, or Pattern>.md
+    decisions/
+      <Decision>.md
+    patterns/
+      <Pattern>.md
+    mistakes/
+      <Mistake>.md
 ```
 
 The product ships blank project-note [templates](templates/project-notes/project-card.md), wisdom templates under `core/templates/wisdom/` ([decision](templates/wisdom/decision.md), [mistake](templates/wisdom/mistake.md), [pattern](templates/wisdom/pattern.md)), and [fictional examples](../examples/vault/projects/demo/demo.md). Real project notes remain in the user-owned vault. The [repo-map lint](repo-map-lint.md) reads frontmatter to resolve repository ids (with optional `--wisdom PATH` and `--machines PATH`); the [source checker](source-checks.md) compares declared scope and baselines. [Link checks](link-checks.md) validate supported local navigation. The [Add Project skill](skills/add-project/SKILL.md) uses these contracts for draft-first imports, while [pending-review reports](pending-review.md) and [controlled note updates](note-updates.md) build on them. Full note-body schema validation is not enforced by a single tool.

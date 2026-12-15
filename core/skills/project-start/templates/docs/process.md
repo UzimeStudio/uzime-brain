@@ -80,7 +80,7 @@ These names and values stay in English in every language, because agents and che
 
 ## Review, triage and fix rounds
 
-- Review is independent: in Claude Code the `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
+- Review is independent: in Claude Code, Codex and Cursor the read-only `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
 - The review report goes into the plan's Triage table under a new `Review round <n>` heading, one row per finding with its severity. The person's verdict is written in the same row before any fix; a session that finds a round without verdicts asks for them first.
 - Findings are ordered by severity and quoted as they are; "clean" is a valid verdict.
 - The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first, then the person records a final verdict before ship).
@@ -138,7 +138,7 @@ states the spec lists, outside the repository, and shows them at the ship gate.
 | The spec changes during work | Update the spec, write a delta plan, get it approved, then continue. |
 | Something is ambiguous, or docs and code disagree | Stop. Show both sides, the options with their costs and a recommendation. Write the decision where it belongs before any code. |
 | The machine cannot run a step | Show the output, the options and a recommendation; the person decides; record it. |
-| The session lost track | Write `specs/plans/<number>-handoff.md` with what is done (with proof), in progress, next and open. A new session continues from it and deletes it. |
+| The session lost track | Write a savepoint handoff note in `.brain-local/savepoints/` (or the project's vault `savepoints/` folder, never inside `specs/plans/`) with what is done (with proof), in progress, next and open. A new session verifies live state and continues from it. |
 | Something must be undone | Revert; never rewrite shared history. |
 
 ## Numbering

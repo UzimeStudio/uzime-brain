@@ -22,7 +22,7 @@ The table of contents of this vault, for you and for your agent. Start here, ope
 | `projects/<id>/compiled/` | Source-backed notes: modules, flows, decisions. Each lists the files and the commit it was checked against | Add Project and Update Project Note, after your approval |
 | `projects/<id>/notes/` | Your own notes about one project: ideas, observations, a task list if the project has no other | You. Brain never rewrites them |
 | `wisdom/` | Durable cross-project knowledge (`decisions/`, `patterns/`, `mistakes/`) with optional `supersedes`, `review_at`, and `validity` metadata | Save Note, after your approval |
-| `savepoints/` | Cross-client pause and handoff notes (`type: savepoint`) verified against live Git state on resume | Savepoint, after your approval |
+| `projects/<id>/savepoints/` | Cross-client pause and handoff notes (`type: savepoint`) verified against live Git state on resume | Savepoint, after your approval |
 | `inbox/` | Quick captures and daily notes (`YYYY-MM-DD.md`) before you know where they belong | You |
 | `areas/` | Knowledge that belongs to no single project and never finishes: infrastructure traps, tools you follow | You |
 | `templates/` | Note templates for Obsidian's Templates plugin | Brain, once; then yours |
