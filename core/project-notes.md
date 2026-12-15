@@ -17,7 +17,9 @@ vault/
     notes/
       <Project> - <Idea>.md
     savepoints/
-      YYYY-MM-DD-HHMMSS-<slug>.md
+      YYYY-MM-DD-<slug>.md
+  projects/contracts/
+    <Contract>.md
   wisdom/
     decisions/
       <Decision>.md
@@ -71,6 +73,8 @@ Answering a question about open work means reading the authority, not the card. 
 
 ## Compiled notes (single-repo)
 
+All `type: compiled` notes must live exclusively inside `projects/<repo-id>/compiled/` or `projects/contracts/` (for shared cross-repo contracts), and every note inside `projects/<repo-id>/compiled/` or `projects/contracts/` must declare `type: compiled` (`lint.py` rejects `compiled` notes placed elsewhere under `projects/`, `wisdom/`, or the vault root). The legacy/typo key `source_files` is rejected; every `type: compiled` note must declare either a non-empty `source_paths` list (single-repo) or a non-empty `sources` list (cross-repo).
+
 A single-repo compiled note has three additional properties:
 
 | Property | Meaning |
@@ -83,7 +87,7 @@ The commit/date form one baseline: both are null initially and both are populate
 
 ## Cross-repo contract notes (`sources`)
 
-A `compiled` note (or source-backed `wisdom` note) that documents an interface spanning multiple repositories replaces `source_paths`, `source_commit` and `verified_on` with a non-empty `sources` list. Mixing `sources` with `source_paths` or `source_commit` is rejected as ambiguous.
+A `compiled` note (typically placed under `projects/contracts/<Contract>.md` or `projects/<repo-id>/compiled/`) or source-backed `wisdom` note that documents an interface spanning multiple repositories replaces `source_paths`, `source_commit` and `verified_on` with a non-empty `sources` list. Mixing `sources` with `source_paths` or `source_commit` is rejected as ambiguous.
 
 Each item in `sources` is a mapping with a unique `repo` id within that note:
 

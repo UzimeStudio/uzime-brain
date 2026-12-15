@@ -1,6 +1,6 @@
 # Platform check
 
-A manual check of Brain on one machine, for a platform that CI does not cover at the moment (Windows or macOS). An agent or a person follows it from top to bottom and returns one report. It makes no model call, needs no network after the clone, and works only inside one new folder:
+A manual local or pre-release host check of Brain on one machine, complementing automated CI (`.github/workflows/checks.yml` runs Linux, macOS, and Windows on Python 3.12 and 3.14 for `main`, version tags, scheduled runs, and `workflow_dispatch`, while skipping Windows and macOS on pull requests). An agent or a person follows it from top to bottom and returns one report. It makes no model call, needs no network after the clone, and works only inside one new folder:
 
 - Never touch the real agent folders (`~/.claude`, `~/.codex`, `~/.agents`, `~/.cursor`, `~/.config/opencode`, `~/.pi`) or any existing Brain checkout. Every link is made into a fake home inside the work folder.
 - Change nothing in the clone, and create no commit, branch, pull request or issue.
@@ -78,7 +78,7 @@ Get-Content "$H\.claude\skills\setup\SKILL.md" -TotalCount 3
 
 Expected: every item `create_link` before, links pointing into `$T\brain\core\skills`, the skill file readable through the link, `present_and_unmodified` true for every item, and the second preview all `unchanged`. `LinkType` is `SymbolicLink` with Developer Mode or an administrator terminal, and `Junction` without them; the run's `link_type` in `$T\state\ledger.json` says the same. If the apply fails, record the exact message, confirm with `Get-ChildItem` that nothing was left behind, and continue.
 
-Repeat the plan and apply for `"$T\agents.toml"`. This link is a file: without Developer Mode or an administrator terminal the apply is expected to refuse with an instruction naming them, and to leave nothing behind. Then roll back what was applied and check that the fake folders are empty again (a rollback with nothing left to undo may say so):
+Repeat the plan and apply for `"$T\agents.toml"`. This link is a file: without Developer Mode or an administrator terminal, direct `install.py` file linking is expected to refuse with an instruction naming them and to leave nothing behind (whereas the 5-client `setup.py bootstrap` flow across Claude Code, Codex, Cursor, OpenCode, and Pi automatically falls back to managed `kind = "copy"` for single-file reviewer agents, or copies both skills and agents when `--copy` is passed). Then roll back what was applied and check that the fake folders are empty again (a rollback with nothing left to undo may say so):
 
 ```powershell
 .\.venv\Scripts\python.exe core\scripts\install.py rollback --state "$T\state"

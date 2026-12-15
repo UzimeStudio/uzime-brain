@@ -20,7 +20,8 @@ python -B core/scripts/setup.py detect
 
 Check the output:
 - `checks.python_ok`: Python 3.12+ required.
-- `checks.windows_store_alias`: if `true`, **do not** use `WindowsApps\python.exe` for MCP — create a `.venv` or pass `--python <real-python>` (the Windows Store alias hangs Codex's 10-second MCP startup timeout).
+- `checks.windows_store_alias`: if `true`, **do not** use `WindowsApps\python.exe` for MCP — create a `.venv` or pass `--python <persistent-python>` (the Windows Store alias hangs Codex's 10-second MCP startup timeout).
+- `checks.ephemeral_uv_python`: if `true` (e.g. inside `uv run` temporary `builds-v0/.tmp*` environments), pass `--python <persistent-python>` (such as `.venv/bin/python` or `.venv\Scripts\python.exe`) to `bootstrap --with-mcp`; ephemeral `uv` build Pythons are refused so MCP configs and `--plan-hash` never point to deleted temp folders.
 - `checks.requirements_importable`: if `false`, propose creating a local virtual environment (`python -m venv .venv` + `python -m pip install -r requirements.txt -e .`, or `uv tool install --editable .`) so pinned packages and the `brain` CLI are installed on `PATH`.
 - Note which of the **5 supported agent clients** exist as real non-link directories and whether `vault/brain.toml`, `vault/vault.toml`, or an independent v2 vault in `~/.config/uzime-brain/machines.toml` already exists:
   1. **Claude Code (`~/.claude`):** skills -> `~/.claude/skills/<name>`, agent -> `~/.claude/agents/brain-reviewer.md`, MCP -> `~/.claude.json` (`mcpServers.uzime-brain`).
@@ -31,7 +32,7 @@ Check the output:
 
 ## 2. Preview once, ask once
 
-If the vault is not initialized yet, generate a dry-run draft (no `--apply`):
+If the vault is not initialized yet, generate a dry-run draft (no `--apply`). On `--format v2`, `init` reports `"create_folder": true|false` (creating a missing `<vault-dir>` on `--apply`) and renders a v2 `Me.local.md` referencing `brain.toml` and `machines.toml` (no `vault.toml`):
 
 ```bash
 python -B core/scripts/setup.py init \
@@ -54,7 +55,7 @@ python -B core/scripts/setup.py bootstrap \
   --with-mcp
 ```
 
-Add `--copy` if the developer prefers managed file copies instead of links. On Windows without Developer Mode, skill folders use NTFS junctions and single-file agent definitions automatically fall back to managed copies (`kind = "copy"`).
+Add `--copy` if the developer prefers managed file copies instead of links, and `--python <persistent-python>` when running under `uv run` or overriding `WindowsApps\python.exe` (pass the same `--python` on `--apply`). On Windows without Developer Mode, skill folders use NTFS junctions and single-file agent definitions automatically fall back to managed copies (`kind = "copy"`).
 
 Present **one compact summary** to the developer showing:
 1. Missing fields (if any) and proposed vault files (`brain.toml`, `Me.local.md`, `Projects.base`, and `machines.toml` with `default_vault`).

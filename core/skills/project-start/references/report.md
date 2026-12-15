@@ -29,4 +29,4 @@ is shown again.
 ## After the report
 
 If the project is not in Brain yet and Brain is available, offer to add it with Add Project, with the
-task location set to `specs/backlog.md`. Do not import it without a yes.
+task location set to `repo-file:specs/backlog.md`. Do not import it without a yes.

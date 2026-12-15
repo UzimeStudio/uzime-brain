@@ -44,7 +44,7 @@ Read active Markdown notes under `<vault>/projects/` and `<vault>/wisdom/` (skip
    - old replaced notes that still appear active (`validity: current` without a reciprocal link or `validity: rejected` archival note).
 3. **Contradictions:** compare claims across active `compiled`, `written`, and `wisdom` notes covering the same repo or topic (ignore notes archived with `validity: rejected`). Quote both conflicting statements with exact note paths and headings.
 4. **Orphan notes:** list notes under `projects/` or `wisdom/` that have zero incoming links from `Vault Map.md`, `Projects.md`, project cards, or peer notes (exclude `Log.md`, index files, and `templates/`).
-5. **Stale compiled notes:** group `review_needed` and `cannot_verify` items from `review.py` with their affected paths and last verified commit/date.
+5. **Stale source-backed notes:** group `review_needed` and `cannot_verify` items from `review.py` (covering source-backed project cards, `compiled` notes, and source-backed `wisdom` notes) with their affected paths and last verified commit/date.
 
 ## 4. Present the audit report
 
@@ -52,7 +52,7 @@ Produce one compact, scannable report:
 
 - **Summary table:** counts for broken links/lint errors, contradictions, expired `review_at`, superseded-chain issues, orphan notes, `review_needed`, and `cannot_verify`.
 - **Prioritized findings:** group as `Broken` -> `Contradiction` -> `Stale / Expired` -> `Superseded` -> `Orphan`. Each item names the file path(s), concrete evidence, and **one recommended action**:
-  - Refresh compiled note via [update-project-note](../update-project-note/SKILL.md) (`/update-project-note`)
+  - Refresh stale source-backed note via [update-project-note](../update-project-note/SKILL.md) (`/update-project-note`)
   - Record resolution or archive outdated note with `validity: rejected` via [save-note](../save-note/SKILL.md) (`/save-note`)
   - Add navigation link / fix broken target / bump `review_at` / keep as-is
 - Separate deterministic tool findings from semantic observations. `"Clean"` is a valid result — never invent issues.

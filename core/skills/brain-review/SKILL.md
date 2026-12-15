@@ -8,14 +8,15 @@ argument-hint: "[<project>] [--base <ref>] [--spec <path>]"
 
 Target (given with the command, or taken from the request when started implicitly): $ARGUMENTS
 
-This skill is named `brain-review` (`/brain-review` in Claude Code, `$brain-review` in Codex) to avoid colliding with built-in `/review` commands. It works in **any Git repository**, including brownfield checkouts with zero `specs/` or `AGENTS.md`.
+This skill is named `brain-review` (`/brain-review` in Claude Code and Cursor, `$brain-review` in Codex) to avoid colliding with built-in `/review` commands. It works in **any Git repository**, including brownfield checkouts with zero `specs/` or `AGENTS.md`.
 
 ## Non-negotiable boundaries
 
 - **Strictly read-only.** Never edit files, apply fixes, create commits, stash changes, install packages, or redirect shell output into files.
 - **Independent only.** Never self-approve or review code authored in this same session.
-  - **Claude Code:** delegate the review to the isolated `brain-reviewer` agent (write/edit tools blocked).
-  - **Codex:** delegate to the `brain-reviewer` role (`sandbox_mode = "read-only"`).
+  - **Claude Code:** delegate the review to the isolated `brain-reviewer` agent (`~/.claude/agents/brain-reviewer.md`, write/edit tools blocked).
+  - **Codex:** delegate to the `brain-reviewer` role (`~/.codex/agents/brain-reviewer.toml`, `sandbox_mode = "read-only"`).
+  - **Cursor:** delegate to the isolated `brain-reviewer` agent (`~/.cursor/agents/brain-reviewer.md`, read-only instructions synced with Claude Code).
   - **Otherwise:** if this session wrote any of the code, **stop** and ask the human to run `/brain-review` (or `$brain-review`) in a new session.
 - **Evidence from files only.** Base judgments on the generated review package and actual repository files, never on builder chat summaries.
 
@@ -59,4 +60,4 @@ Output:
 1. **Header:** reviewed `branch`, `HEAD` SHA, `base` / `scope`, `Stage 1` status (`PASS` | `FAIL`), overall verdict (`Clean` | `Stage 1 FAIL` | `Findings`), and any unreviewed overflow files.
 2. **Findings:** list each finding with `file:line`, severity (`Critical`, `High`, `Medium`, `Low`, `Info`), what is wrong, why it matters, and a recommended triage (`fix` | `defer` | `ignore`).
    - `"Clean"` is a valid verdict — never invent findings.
-3. **Stop:** end by asking the human to triage each finding as `fix`, `defer`, or `ignore`. Do **not** edit code or claim the change is approved to ship.
+3. **Stop:** end by asking the human to triage each finding as `fix`, `defer`, or `ignore` (Full Governance `## Triage` tables also accept `real`, `noise`, and `investigate`). Do **not** edit code or claim the change is approved to ship.

@@ -73,4 +73,5 @@ Keep notes short, pointer-first (`file:symbol` and commit SHAs rather than large
 4. Run deterministic checks on the touched area when scripts are available and report any findings honestly:
    - `python <Brain>/core/scripts/links.py <vault>`
    - `python <Brain>/core/scripts/lint.py <config> <vault>/projects` (plus `--machines <machines.toml>` and `--wisdom <vault>/wisdom` when applicable)
+   - When `<vault>/Projects.md` exists, optionally refresh it with `brain index` (or `python <Brain>/core/scripts/index.py <config> <vault>/projects <vault>/Projects.md`, adding `--machines <machines.toml>` on v2) so active/archived `Your notes` and `## Wisdom` counts stay current.
 5. Return the saved path(s), metadata set (`supersedes`, `review_at`, `validity`), whether `Log.md` was appended, and check results.

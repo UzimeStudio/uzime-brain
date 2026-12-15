@@ -61,7 +61,7 @@ Present every reviewer finding verbatim with `file:line`, severity (`Critical`, 
 - **`defer`** — add a tracked `B-n` entry to `specs/backlog.md` with source, reason, and owner (never drop an `SA-n` invariant silently).
 - **`ignore`** — record the written reason in the PR summary or plan.
 
-In Full Governance workspaces, record verdicts in the plan's `## Triage` table (`fix` -> `real` with `Fixed in` commit SHA, `defer` -> `defer`, `ignore` -> `noise`).
+In Full Governance workspaces, record verdicts in the plan's `## Triage` table (`workspace.py` accepts `fix` or `real` with the `Fixed in` commit SHA, `defer`, `ignore` or `noise`, and `investigate`).
 
 ## 7. Ship and compound
 

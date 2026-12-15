@@ -21,11 +21,11 @@ Check that your working tree is clean, then fast-forward.
 git status --short
 git pull --ff-only
 # with the checkout's virtual environment active (see the README)
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -e .
 python -m unittest discover -s tests
 ```
 
-`git pull` alone is not the whole update: reinstall the pinned requirements, because a release can change them, and run the tests to confirm that this checkout works on your machine (`python tests/run_parallel.py` runs the same suite in parallel and finishes faster on Windows). Read [CHANGELOG.md](../CHANGELOG.md) for what changed before you pull.
+`git pull` alone is not the whole update: reinstall the pinned requirements and editable package (`-e .` keeps the `brain` CLI entry point current), because a release can change them, and run the tests to confirm that this checkout works on your machine (`python tests/run_parallel.py` runs the same suite in parallel and finishes faster on Windows). Read [CHANGELOG.md](../CHANGELOG.md) for what changed before you pull.
 
 If `git status` shows changes under `core/`, `examples/` or `tests/`, you edited product files. Move the change you want to keep into `vault/`, then restore the product file with `git restore <path>`; or set the edit aside with `git stash` and decide later. Do not force the pull.
 
@@ -39,7 +39,7 @@ You only have installed copies if you ran [Setup](setup.md) (`setup.py bootstrap
 python core/scripts/install.py status --state /path/to/state --check-drift
 ```
 
-If you installed skills, reviewer agents, or MCP entries with `setup.py bootstrap`, re-run the preview (adding `--copy` or `--with-mcp` if you used them originally) and apply with the new hash:
+If you installed skills, reviewer agents, or MCP entries with `setup.py bootstrap`, re-run the preview (adding `--machines /path/to/machines.toml` on v2 vaults, `--copy` or `--with-mcp` if you used them originally, and `--python /path/to/persistent/python` such as `.venv/bin/python` or `.venv\Scripts\python.exe` if invoking via `uv run` or overriding a Windows Store Python alias, since ephemeral `uv` build environments are refused for MCP) and apply with the new hash:
 
 ```bash
 python core/scripts/setup.py bootstrap --vault /path/to/vault --with-mcp --state /path/to/state

@@ -127,6 +127,8 @@ python core/scripts/config.py vault/vault.toml
 ```
 
 In `vault/vault.toml`, `workspace.project_root` is the folder that holds your repositories (the template assumes a `projects` folder next to the Brain checkout), and each `[repos.<id>]` entry names one repository by a short stable id. `vault/` is excluded from Git, so your paths and notes stay on your machine. On Windows use `copy` instead of `cp`.
+
+For a portable v2 vault (`brain.toml` + `~/.config/uzime-brain/machines.toml`), run `brain setup init --vault <vault-dir> --format v2 --machines ~/.config/uzime-brain/machines.toml ...` (preview first, then `--apply`; see [install.md](install.md) and [configuration](core/configuration.md)).
 </details>
 
 **3. Import a project with your agent.** Open the Brain checkout in your agent and ask it to read `AGENTS.md`, then say which repository to add and whether you want a light import (one project card) or a full one (card plus module, flow and decision notes). The agent follows [Add Project](core/skills/add-project/SKILL.md): it reads the repository, shows you the exact note drafts, and writes only after you approve them. Setup offers this as its last step.

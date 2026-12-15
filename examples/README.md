@@ -41,7 +41,7 @@ For a review signal, edit the sandbox's `repos/demo/app.py`, then run Brain's `s
 ## Checked-in v1 and v2 configuration fixtures
 
 - **Schema v1 (`examples/vault.toml`):** single-file configuration combining preferences and relative local repository paths (`python -B core/scripts/config.py examples/vault.toml`).
-- **Schema v2 (`examples/brain.toml`, `examples/vault/brain.toml`, and `examples/machines.toml`):** portable vault configuration paired with machine-local `default_vault = "vault"` and repository path mappings (`demo` mapped locally, `ledger` intentionally unmapped to illustrate `unmapped_repositories`):
+- **Schema v2 (`examples/vault/brain.toml` and `examples/machines.toml`):** portable vault configuration paired with machine-local `default_vault = "vault"` and repository path mappings (`demo` mapped locally, `ledger` intentionally unmapped — reported as `unmapped_repositories` by `config.py` and as `unmapped_repos` by `brain status` / `cli.py status`):
 
 ```text
 python -B core/scripts/config.py examples/vault --machines examples/machines.toml

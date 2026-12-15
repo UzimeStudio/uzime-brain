@@ -20,6 +20,7 @@ The table of contents of this vault, for you and for your agent. Start here, ope
 |---|---|---|
 | `projects/<id>/<id>.md` | The project card: purpose, status, entry points, where tasks live | Add Project, after your approval |
 | `projects/<id>/compiled/` | Source-backed notes: modules, flows, decisions. Each lists the files and the commit it was checked against | Add Project and Update Project Note, after your approval |
+| `projects/contracts/` | Cross-repo source-backed contract notes (`type: compiled` with `sources:`) shared across multiple repositories | Add Project and Update Project Note, after your approval |
 | `projects/<id>/notes/` | Your own notes about one project: ideas, observations, a task list if the project has no other | You. Brain never rewrites them |
 | `wisdom/` | Durable cross-project knowledge (`decisions/`, `patterns/`, `mistakes/`) with optional `supersedes`, `review_at`, and `validity` metadata | Save Note, after your approval |
 | `projects/<id>/savepoints/` | Cross-client pause and handoff notes (`type: savepoint`) verified against live Git state on resume | Savepoint, after your approval |
@@ -36,9 +37,13 @@ Where does a new note go? Ask one question: **does it belong to one project?** Y
 
 ## Keep it current
 
-Brain never refreshes these pages in the background. Regenerate them from the Brain checkout (or with `brain.toml --machines ~/.config/uzime-brain/machines.toml` on portable v2 vaults):
+Brain never refreshes these pages in the background. Regenerate them with the `brain` CLI (resolving portable v2 `brain.toml` + `machines.toml` or v1 `vault.toml` automatically) or from the Brain checkout:
 
 ```bash
+brain index
+brain review
+
+# Or directly from the Brain checkout (pass <vault>/brain.toml --machines ~/.config/uzime-brain/machines.toml on v2):
 python core/scripts/index.py vault/vault.toml vault/projects vault/Projects.md
 python core/scripts/review.py vault/vault.toml vault/projects "vault/Pending review.md"
 ```
