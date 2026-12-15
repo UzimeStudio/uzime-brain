@@ -3,14 +3,14 @@
 `workspace.py` validates a repository initialized by [Project Start](skills/project-start/SKILL.md) and builds bounded, read-only Git diff packages for [Brain Review](skills/brain-review/SKILL.md) and [Build Feature](skills/build-feature/SKILL.md). It writes nothing, makes no network or model calls, and uses only the Python standard library plus `_common.py`.
 
 ```bash
-python core/scripts/workspace.py /path/to/project
-python core/scripts/workspace.py check /path/to/project
+python core/scripts/workspace.py /path/to/project [--mode {auto,quick,full}]
+python core/scripts/workspace.py check /path/to/project [--mode {auto,quick,full}]
 python core/scripts/workspace.py review-package /path/to/project [--base <ref>] [--max-bytes 65536] [--spec <path>] [--json]
 ```
 
 ## Structure checks (`check`)
 
-`detect_mode` chooses `"full"` only when at least one Full Governance marker exists (`docs/process.md`, `docs/domain.md`, `docs/product.md`, `docs/conventions.md`, `docs/testing.md`, `docs/security.md`, `docs/git.md`, `docs/decisions/`, or `specs/plans/`), and `"quick"` otherwise. That keeps partial Quick Start repositories in `"quick"` mode while keeping partial Full Governance repositories in `"full"` mode.
+`--mode` selects `auto` (default), `quick`, or `full`. In `auto` mode, `detect_mode` chooses `"full"` only when at least one Brain-specific Full Governance marker exists (`docs/process.md`, `specs/plans/`, or a `Mode: lite` / `Mode: strict` line in `AGENTS.md`), and `"quick"` otherwise — keeping brownfield Quick Start repositories with pre-existing `docs/testing.md`, `docs/security.md`, `docs/conventions.md`, or `docs/decisions/` in `"quick"` mode while still catching partial Full Governance repositories. Pass `--mode quick` or `--mode full` to enforce a mode explicitly regardless of markers.
 
 - **Quick Start (`"mode": "quick"`):**
   - **Layout:** verifies all four core files (`AGENTS.md`, `CLAUDE.md` containing `@AGENTS.md`, `docs/architecture.md`, `specs/backlog.md`) are non-empty UTF-8 regular files inside the repository without symlink/junction traversal, and both spec directories (`specs/active/`, `specs/done/`) exist as real directories.

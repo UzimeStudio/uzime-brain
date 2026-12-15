@@ -332,6 +332,135 @@ class WorkspaceCheckModeTest(unittest.TestCase):
         self.assertEqual(res.returncode, 2)
         self.assertIn("symbolic link", res.stderr)
 
+    def _make_filled_quick_template_workspace(self, root):
+        shutil.copytree(TEMPLATES / "quick", root, dirs_exist_ok=True)
+        (root / "specs/active").mkdir(parents=True, exist_ok=True)
+        (root / "specs/done").mkdir(parents=True, exist_ok=True)
+        for path in root.rglob("*.md"):
+            text = path.read_text(encoding="utf-8")
+            for key, value in ANSWERS.items():
+                text = text.replace(key, value)
+            path.write_text(text, encoding="utf-8")
+
+    def _add_brownfield_docs(self, root):
+        (root / "docs/testing.md").write_text("# Testing\n\nRun pytest -q.\n", encoding="utf-8")
+        (root / "docs/security.md").write_text("# Security\n\nReport vulnerabilities privately.\n", encoding="utf-8")
+        (root / "docs/conventions.md").write_text("# Conventions\n\nFollow PEP 8.\n", encoding="utf-8")
+        (root / "docs/decisions").mkdir(parents=True, exist_ok=True)
+        (root / "docs/decisions/0001-existing.md").write_text(
+            "# 1. Existing ADR\n\nAccepted prior to Brain adoption.\n",
+            encoding="utf-8",
+        )
+
+    def test_quick_start_with_brownfield_docs_auto_detects_quick_mode(self):
+        self._make_filled_quick_template_workspace(self.root)
+        self._add_brownfield_docs(self.root)
+        for argv in (("check", self.root), (self.root,)):
+            with self.subTest(argv=argv):
+                res = run_ws(*argv)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(json.loads(res.stdout), {"mode": "quick", "findings": []})
+        for extra in ("docs/domain.md", "docs/product.md", "docs/git.md"):
+            (self.root / extra).write_text(f"# {extra}\n\nBrownfield documentation.\n", encoding="utf-8")
+        res = run_ws("check", self.root)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stdout), {"mode": "quick", "findings": []})
+
+    def test_full_governance_markers_switch_auto_detected_mode_to_full(self):
+        with self.subTest(marker="docs/process.md"):
+            shutil.rmtree(self.root)
+            self.root.mkdir()
+            self._make_filled_quick_template_workspace(self.root)
+            self._add_brownfield_docs(self.root)
+            (self.root / "docs/process.md").write_text("# Process\n\nFull governance process.\n", encoding="utf-8")
+            res = run_ws("check", self.root)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["mode"], "full")
+
+        with self.subTest(marker="specs/plans"):
+            shutil.rmtree(self.root)
+            self.root.mkdir()
+            self._make_filled_quick_template_workspace(self.root)
+            self._add_brownfield_docs(self.root)
+            (self.root / "specs/plans").mkdir(parents=True, exist_ok=True)
+            res = run_ws("check", self.root)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertEqual(json.loads(res.stdout)["mode"], "full")
+
+        for mode_value in ("lite", "strict"):
+            with self.subTest(marker=f"AGENTS.md Mode: {mode_value}"):
+                shutil.rmtree(self.root)
+                self.root.mkdir()
+                self._make_filled_quick_template_workspace(self.root)
+                agents = self.root / "AGENTS.md"
+                agents.write_text(f"Mode: {mode_value}\n\n" + agents.read_text(encoding="utf-8"), encoding="utf-8")
+                res = run_ws("check", self.root)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                data = json.loads(res.stdout)
+                self.assertEqual(data["mode"], "full")
+                self.assertTrue(any(f["file"] == "docs/process.md" for f in data["findings"]), data)
+
+    def test_cli_mode_flag_controls_quick_full_and_auto_validation(self):
+        self._make_filled_quick_template_workspace(self.root)
+        self._add_brownfield_docs(self.root)
+
+        # --mode full on a 4-file Quick Start repo enforces Full Governance and exits 1
+        res_full = run_ws("check", self.root, "--mode", "full")
+        self.assertEqual(res_full.returncode, 1, res_full.stdout + res_full.stderr)
+        full_data = json.loads(res_full.stdout)
+        self.assertEqual(full_data["mode"], "full")
+        missing_files = {f["file"] for f in full_data["findings"]}
+        self.assertIn("docs/process.md", missing_files)
+        self.assertIn("specs/plans", missing_files)
+        self.assertTrue(
+            any(f["file"] == "AGENTS.md" and "Mode:" in f["reason"] for f in full_data["findings"]),
+            full_data,
+        )
+
+        # Bare-path compatibility also accepts --mode
+        bare_full = run_ws(self.root, "--mode", "full")
+        self.assertEqual(bare_full.returncode, 1, bare_full.stdout + bare_full.stderr)
+        self.assertTrue(any(f["file"] == "docs/process.md" for f in json.loads(bare_full.stdout)["findings"]))
+
+        # --mode auto uses detect_mode (still quick here)
+        res_auto_quick = run_ws("check", self.root, "--mode", "auto")
+        self.assertEqual(res_auto_quick.returncode, 0, res_auto_quick.stdout + res_auto_quick.stderr)
+        self.assertEqual(json.loads(res_auto_quick.stdout), {"mode": "quick", "findings": []})
+
+        # Add docs/process.md so auto switches to full, while --mode quick still validates Quick Start rules
+        (self.root / "docs/process.md").write_text("# Process\n\nExisting process notes.\n", encoding="utf-8")
+        res_auto_full = run_ws("check", self.root, "--mode", "auto")
+        self.assertEqual(res_auto_full.returncode, 1, res_auto_full.stdout + res_auto_full.stderr)
+        self.assertEqual(json.loads(res_auto_full.stdout)["mode"], "full")
+
+        for argv in (("check", self.root, "--mode", "quick"), (self.root, "--mode", "quick"), ("--mode", "quick", self.root)):
+            with self.subTest(argv=argv):
+                res_quick = run_ws(*argv)
+                self.assertEqual(res_quick.returncode, 0, res_quick.stdout + res_quick.stderr)
+                self.assertEqual(json.loads(res_quick.stdout), {"mode": "quick", "findings": []})
+
+        # --mode quick still enforces Quick Start 4-file rules when violated
+        (self.root / "CLAUDE.md").write_text("# Missing agents reference\n", encoding="utf-8")
+        res_quick_bad = run_ws("check", self.root, "--mode", "quick")
+        self.assertEqual(res_quick_bad.returncode, 1)
+        bad_data = json.loads(res_quick_bad.stdout)
+        self.assertEqual(bad_data["mode"], "quick")
+        self.assertEqual([f["file"] for f in bad_data["findings"]], ["CLAUDE.md"])
+
+        # Invalid --mode value is rejected cleanly
+        self.assertEqual(run_ws("check", self.root, "--mode", "bogus").returncode, 2)
+
+        # Direct check_workspace(root, mode=...) API accepts mode="auto"|"quick"|"full"
+        scripts_dir = str(ROOT / "core/scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workspace
+
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+        self.assertEqual(workspace.check_workspace(self.root, mode="quick"), {"mode": "quick", "findings": []})
+        self.assertEqual(workspace.check_workspace(self.root, mode="auto")["mode"], "full")
+        self.assertEqual(workspace.check_workspace(self.root, mode="full")["mode"], "full")
+
 
 class ReviewPackageTest(unittest.TestCase):
     def setUp(self):

@@ -9,12 +9,12 @@ REQUIRED = ("AGENTS.md", "CLAUDE.md", "docs/product.md", "docs/domain.md", "docs
             "specs/README.md", "specs/backlog.md", "specs/active", "specs/done", "specs/plans")
 QUICK_FILES, QUICK_DIRS = ("AGENTS.md", "CLAUDE.md", "docs/architecture.md", "specs/backlog.md"), ("specs/active", "specs/done")
 QUICK_CORE = (*QUICK_FILES, *QUICK_DIRS)
-FULL_MARKERS = ("docs/process.md", "docs/domain.md", "docs/product.md", "docs/conventions.md",
-                "docs/testing.md", "docs/security.md", "docs/git.md", "docs/decisions", "specs/plans")
+FULL_MARKERS, MODES = ("docs/process.md", "specs/plans"), ("auto", "quick", "full")
 LOCKFILES = frozenset({"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "uv.lock",
                        "poetry.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "go.sum"})
 PLACEHOLDER = re.compile(r"\b(PROJECT_NAME|PROJECT_SUMMARY|CHAT_LANGUAGE|DOCS_LANGUAGE|VERIFY_COMMAND|COMMIT_RULE|TRIVIAL_POLICY|NEXT_COMMAND)\b")
 MODE_PLACEHOLDER, COMMENT = re.compile(r"^Mode:\s*MODE\b", re.MULTILINE), re.compile(r"<!--.*?-->", re.DOTALL)
+FULL_MODE_RE = re.compile(r"^Mode:[ \t]*(?:lite|strict)\b", re.MULTILINE)
 AGENTS_LINES = {"Mode": re.compile(r"^Mode: (lite|strict)\b", re.MULTILINE),
                 "Language": re.compile(r"^Language: chat=\S[^·\n]* · docs=\S", re.MULTILINE),
                 "Verification command": re.compile(r"^Verification command: `[^`\n]+`", re.MULTILINE)}
@@ -35,7 +35,10 @@ def _git(root, *args, timeout=15, literal_pathspecs=False):
 def _git_diff(root, *args, timeout=15, literal_pathspecs=False):
     return _git(root, *DIFF_CONFIG, "diff", *DIFF_FLAGS, *args, timeout=timeout, literal_pathspecs=literal_pathspecs)
 def _unsafe(path, root): return has_symlink_ancestor(path, root) or (os.path.lexists(path) and not path.resolve().is_relative_to(root))
-def detect_mode(root): return "full" if any(os.path.lexists(root / m) for m in FULL_MARKERS) else "quick"
+def detect_mode(root):
+    if any(os.path.lexists(root / m) for m in FULL_MARKERS): return "full"
+    try: return "full" if ((p := root / "AGENTS.md").is_file() and not _unsafe(p, root) and FULL_MODE_RE.search(COMMENT.sub("", read(p)))) else "quick"
+    except (OSError, UnicodeDecodeError): return "quick"
 def _fence(text): return "`" * max(3, max((len(r) for r in re.findall(r"`+", text)), default=0) + 1)
 
 def _empty_tree(root):
@@ -252,9 +255,10 @@ def _check_delivery(root, add):
     if not pkgs:
         add(pl, "implementation plan needs at least one current-phase work package")
 
-def check_workspace(project):
+def check_workspace(project, mode="auto"):
+    if mode not in MODES: raise ValueError(f"mode must be one of {', '.join(MODES)}; found {mode!r}")
     root = _open_root(project)
-    mode, findings, seen = detect_mode(root), [], set()
+    mode, findings, seen = (detect_mode(root) if mode == "auto" else mode), [], set()
     def add(path, reason):
         if (item := (Path(path).relative_to(root).as_posix(), reason)) not in seen:
             seen.add(item)
@@ -465,11 +469,12 @@ def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     bare = bool(raw_argv and (raw_argv[0] not in (*SUBCOMMANDS, "-h", "--help")
                               or (raw_argv[0] in SUBCOMMANDS and len(raw_argv) == 1 and Path(raw_argv[0]).is_dir())))
-    if bare:
-        raw_argv = ["check", *raw_argv]
+    if bare: raw_argv = ["check", *raw_argv]
     parser = argparse.ArgumentParser(description="Validate a Brain project workspace or build a bounded Git review package")
     cmds = parser.add_subparsers(dest="command", required=True)
-    cmds.add_parser("check", help="validate quick or full workspace structure").add_argument("project", type=Path)
+    chk = cmds.add_parser("check", help="validate quick or full workspace structure")
+    for flag, kw in (("project", {"type": Path}), ("--mode", {"choices": MODES, "default": "auto", "help": "validation mode"})):
+        chk.add_argument(flag, **kw)
     rev = cmds.add_parser("review-package", help="build a read-only budgeted Git diff package")
     for flag, kw in (("project", {"type": Path}), ("--base", {"help": "base Git ref"}), ("--max-bytes", {"type": int, "default": DEFAULT_MAX_BYTES}),
                      ("--spec", {"help": "optional inside-repo spec path"}), ("--json", {"action": "store_true", "dest": "as_json"})):
@@ -477,15 +482,13 @@ def main(argv=None):
     args = parser.parse_args(raw_argv)
     try:
         if args.command == "check":
-            report = check_workspace(args.project)
+            report = check_workspace(args.project, mode=args.mode)
             print(json.dumps({"findings": report["findings"]} if (bare and report["mode"] == "full") else report, indent=2))
             return 1 if report["findings"] else 0
         pkg = build_review_package(args.project, base_ref=args.base, max_bytes=args.max_bytes, spec_path=args.spec)
-        if args.as_json:
-            print(json.dumps(pkg, indent=2))
+        if args.as_json: print(json.dumps(pkg, indent=2))
         else:
-            if hasattr(sys.stdout, "reconfigure"):
-                sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            if hasattr(sys.stdout, "reconfigure"): sys.stdout.reconfigure(encoding="utf-8", errors="replace")
             sys.stdout.write(render_review_markdown(pkg))
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
