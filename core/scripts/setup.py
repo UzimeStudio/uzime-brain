@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,21 @@ PROJECT_FOLDERS = (
 TRANSLATION = (
     "Shared Brain files stay in English. Replies come in your reply language. To read something in another language, "
     "ask for a translation of that note or section; it is produced for that request only and no translated copy is kept unless you ask for a file."
+)
+ME_LOCAL_V2_TEMPLATE = (
+    "# Local identity\n\n"
+    "Fill this file locally as `Me.local.md` in the root of your Brain vault. "
+    "It is user-owned and excluded from product Git tracking.\n\n"
+    "- Name:\n"
+    "- Reading language:\n"
+    "- Reply language:\n"
+    "- Time zone:\n"
+    "- Working preferences:\n\n"
+    "The language and time-zone lines repeat `[preferences]` (`reading_language`, `reply_language`, `time_zone`) "
+    "in portable `brain.toml`, which is what Brain's tools read. Keep them equal; `core/scripts/config.py` warns when they differ.\n\n"
+    "Keep secrets out of this file. Machine-local repository paths belong in local `machines.toml` "
+    "(for example `~/.config/uzime-brain/machines.toml`), while repository IDs and roles live in `brain.toml`. "
+    "Shared working principles live in `core/working-principles.md`.\n"
 )
 
 
@@ -89,21 +105,60 @@ def _explicit_client_dir(raw_value, label: str) -> Path | None:
     return target.resolve()
 
 
-def _mkdirs_checked(target_dir: Path, *, error_cls=ValueError) -> list[Path]:
+def _is_reparse_point(path: Path) -> bool:
+    target = Path(path)
+    if is_link(target):
+        return True
+    if os.name == "nt":
+        with suppress(OSError):
+            st = os.lstat(target)
+            if getattr(st, "st_reparse_tag", 0) & 0x20000000:
+                return True
+            if (getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) and not target.is_dir():
+                return True
+    return False
+
+
+def _has_link_or_reparse_ancestor(path: Path) -> bool:
+    target = Path(path)
+    if install_mod._has_user_link_ancestor(target):
+        return True
+    cur = target
+    while True:
+        if _is_reparse_point(cur) and not (sys.platform == "darwin" and cur.parent == Path("/") and cur.name in ("var", "tmp", "etc")):
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
+def _mkdirs_checked(
+    target_dir: Path,
+    *,
+    error_cls=ValueError,
+    link_msg="parent folder is a symbolic link or junction",
+    file_msg="ancestor exists and is not a directory",
+) -> list[Path]:
     missing, cur = [], target_dir
     while not os.path.lexists(cur):
         missing.append(cur)
         if cur.parent == cur:
             break
         cur = cur.parent
-    if install_mod._has_user_link_ancestor(cur):
-        raise error_cls("parent folder is a symbolic link or junction")
+    if _has_link_or_reparse_ancestor(cur):
+        raise error_cls(link_msg)
+    if not os.path.lexists(cur) or not cur.is_dir():
+        raise error_cls(file_msg)
     created = []
     try:
         for folder in reversed(missing):
+            if _is_reparse_point(folder.parent):
+                raise error_cls(link_msg)
             folder.mkdir()
             created.append(folder)
-    except OSError:
+            if _is_reparse_point(folder):
+                raise error_cls(link_msg)
+    except (OSError, ValueError):
         for folder in reversed(created):
             with suppress(OSError):
                 folder.rmdir()
@@ -225,8 +280,8 @@ def _validate_v2_config_text(brain_text, machines_text, expected_name, expected_
         load_config(brain_probe, machines_path=machines_probe if machines_probe is not None else False)
 
 
-def render_identity(args):
-    template = (TEMPLATES / "Me.local.md").read_text(encoding="utf-8")
+def render_identity(args, *, config_format="v1"):
+    template = ME_LOCAL_V2_TEMPLATE if config_format == "v2" else (TEMPLATES / "Me.local.md").read_text(encoding="utf-8")
     values = {
         "Name": f" {args.name}", "Reading language": f" {args.reading_language}",
         "Reply language": f" {args.reply_language}", "Time zone": f" {args.time_zone}",
@@ -241,14 +296,33 @@ def render_identity(args):
 
 
 def cmd_init(args):
-    vault = Path(args.vault).expanduser().absolute()
-    if install_mod._has_user_link_ancestor(vault):
-        raise Refusal("vault folder or ancestor is a symbolic link or junction; refusing to initialize")
-    if not vault.is_dir():
-        raise ValueError("vault folder does not exist")
     config_format = getattr(args, "format", "v1") or "v1"
     if config_format not in ("v1", "v2"):
         raise ValueError("format must be 'v1' or 'v2'")
+    if args.vault is None or not str(args.vault).strip():
+        raise ValueError("vault path must be a non-empty path")
+    raw_vault = Path(args.vault).expanduser().absolute()
+    vault = Path(os.path.abspath(raw_vault))
+    link_err = "vault folder or ancestor is a symbolic link or junction; refusing to initialize"
+    if _has_link_or_reparse_ancestor(raw_vault) or _has_link_or_reparse_ancestor(vault):
+        raise Refusal(link_err)
+    create_vault_folder = False
+    if config_format == "v1":
+        if not vault.is_dir():
+            raise ValueError("vault folder does not exist")
+    else:
+        if os.path.lexists(vault):
+            if not vault.is_dir():
+                raise Refusal("vault path exists and is not a directory; refusing to initialize")
+        else:
+            anc = vault.parent
+            while not os.path.lexists(anc):
+                if anc.parent == anc:
+                    break
+                anc = anc.parent
+            if not os.path.lexists(anc) or not anc.is_dir():
+                raise Refusal("vault ancestor exists and is not a directory; refusing to initialize")
+            create_vault_folder = True
     args.name = single_line("name", args.name)
     for field in ("reading_language", "reply_language"):
         if not LANGUAGE.fullmatch(getattr(args, field) or ""):
@@ -261,7 +335,7 @@ def cmd_init(args):
     machines_path = machines_text = vault_name = None
     if config_format == "v1":
         args.project_root = single_line("project-root", args.project_root)
-        files = {"vault.toml": render_config(args), "Me.local.md": render_identity(args)}
+        files = {"vault.toml": render_config(args), "Me.local.md": render_identity(args, config_format="v1")}
     else:
         project_root = single_line("project-root", args.project_root) if args.project_root is not None else None
         vault_name = single_line("vault-name", getattr(args, "vault_name", None) or vault.name or "brain", 100)
@@ -274,12 +348,19 @@ def cmd_init(args):
             vault_id = cand if ID_RE.fullmatch(cand) else "brain"
         files = {
             "brain.toml": render_brain_config(vault_name, vault_id, args.reading_language, args.reply_language, args.time_zone),
-            "Me.local.md": render_identity(args),
+            "Me.local.md": render_identity(args, config_format="v2"),
         }
         if (base_template := SCAFFOLD / "Projects.base").is_file():
             files["Projects.base"] = base_template.read_text(encoding="utf-8").replace("\r\n", "\n")
         if machines_arg := getattr(args, "machines", None):
-            machines_path = Path(machines_arg).expanduser().absolute()
+            if not str(machines_arg).strip():
+                raise ValueError("machines path must be a non-empty path")
+            raw_machines = Path(machines_arg).expanduser().absolute()
+            machines_path = Path(os.path.abspath(raw_machines))
+            if _has_link_or_reparse_ancestor(raw_machines) or _has_link_or_reparse_ancestor(machines_path):
+                raise Refusal("machines.toml or ancestor is a symbolic link or junction; refusing to initialize")
+            if machines_path == vault:
+                raise ValueError("machines.toml path cannot be the vault folder")
             machines_text = render_machines_config(project_root, default_vault=str(vault), vault_id=vault_id)
 
     existing = [name for name in files if os.path.lexists(vault / name)]
@@ -307,18 +388,30 @@ def cmd_init(args):
     report = {"vault": str(vault), "applied": args.apply, "files": file_map, "translation": TRANSLATION}
     if config_format == "v2":
         report["format"] = "v2"
+        report["create_folder"] = create_vault_folder
     if not args.apply:
         report["draft"] = draft_map
     else:
         written, created_dirs = [], []
         try:
+            if config_format == "v2" and create_vault_folder:
+                created_dirs.extend(
+                    _mkdirs_checked(
+                        vault,
+                        error_cls=Refusal,
+                        link_msg=link_err,
+                        file_msg="vault ancestor exists and is not a directory; refusing to initialize",
+                    )
+                )
+                if _has_link_or_reparse_ancestor(vault) or not vault.is_dir():
+                    raise Refusal(link_err)
             for name, text in files.items():
                 dest = vault / name
                 with open(dest, "x", encoding="utf-8", newline="\n") as stream:
                     stream.write(text)
                 written.append(dest)
             if machines_path is not None:
-                created_dirs = _mkdirs_checked(machines_path.parent)
+                created_dirs.extend(_mkdirs_checked(machines_path.parent))
                 with open(machines_path, "x", encoding="utf-8", newline="\n") as stream:
                     stream.write(machines_text)
                 written.append(machines_path)
