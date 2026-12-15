@@ -318,7 +318,13 @@ The checks in testing.md are planned. Revisit after the first phase.
         self.assert_finding('unknown severity or verdict')
 
     def test_shipping_needs_every_verdict_and_every_fix(self):
-        for row in ('| Rounding is wrong | High |  |  | |', '| Rounding is wrong | High | real |  | |'):
+        for row in (
+            '| Rounding is wrong | High |  |  | |',
+            '| Rounding is wrong | High | real |  | |',
+            '| Rounding is wrong | High | real | — | |',
+            '| Rounding is wrong | High | fix |  | |',
+            '| Rounding is wrong | High | fix | — | |',
+        ):
             with self.subTest(row=row):
                 self.setUp()
                 self.plan(rows=row)

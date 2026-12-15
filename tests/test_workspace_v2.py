@@ -461,6 +461,62 @@ class WorkspaceCheckModeTest(unittest.TestCase):
         self.assertEqual(workspace.check_workspace(self.root, mode="auto")["mode"], "full")
         self.assertEqual(workspace.check_workspace(self.root, mode="full")["mode"], "full")
 
+    def test_full_governance_triage_verdicts_fix_ignore_defer_and_shipped_gate(self):
+        make_full_workspace(self.root)
+        spec_tpl = (
+            "# Spec 0001 — Triage parity\n\n"
+            "Status: {status}\n"
+            "Mode: lite\n"
+            "Plan: specs/plans/0001-plan.md\n"
+            "Sensitive area: none\n"
+            "Self-check: done\n\n"
+            "## Acceptance criteria\n\n"
+            "- [ ] AC-1 — Reviewer triage actions work in workspace check.\n"
+        )
+        plan_tpl = (
+            "# Plan 0001 — Triage parity\n\n"
+            "Spec: 0001 (in specs/active/ until shipped, then in specs/done/)\n"
+            "Status: Approved\n"
+            "Approved by / on: Alex, 2026-12-15\n\n"
+            "## Triage\n\n"
+            "### Review round 1 — brain-reviewer, 2026-12-15\n"
+            "| Finding | Severity | Verdict | Fixed in | Note |\n"
+            "|---|---|---|---|---|\n"
+            "| F-1.1 [quality] — app.py:12 — Off-by-one | High | {fix_verdict} | {fixed_in} | Fix before ship |\n"
+            "| F-1.2 [quality] — app.py:30 — Naming | Low | ignore | — | Intentional domain term |\n"
+            "| F-1.3 [quality] — app.py:45 — Batch export | Medium | defer | — | B-4 in specs/backlog.md |\n"
+        )
+        active_spec = self.root / "specs/active/0001-triage-parity.md"
+        done_spec = self.root / "specs/done/0001-triage-parity.md"
+        plan_file = self.root / "specs/plans/0001-plan.md"
+
+        # 1. While Status: In progress, fix (with —), ignore (with —), and defer are accepted
+        active_spec.write_text(spec_tpl.format(status="In progress"), encoding="utf-8")
+        plan_file.write_text(plan_tpl.format(fix_verdict="fix", fixed_in="—"), encoding="utf-8")
+        res_in_progress = run_ws("check", self.root)
+        self.assertEqual(res_in_progress.returncode, 0, res_in_progress.stdout + res_in_progress.stderr)
+        self.assertEqual(json.loads(res_in_progress.stdout), {"mode": "full", "findings": []})
+
+        # 2. At Status: Shipped, fix (and real) with — or empty Fixed in are rejected
+        active_spec.unlink()
+        done_spec.write_text(spec_tpl.format(status="Shipped"), encoding="utf-8")
+        for verdict, empty_fixed in (("fix", "—"), ("fix", ""), ("real", "—")):
+            with self.subTest(verdict=verdict, fixed_in=empty_fixed):
+                plan_file.write_text(plan_tpl.format(fix_verdict=verdict, fixed_in=empty_fixed), encoding="utf-8")
+                res_unfixed = run_ws("check", self.root)
+                self.assertEqual(res_unfixed.returncode, 1, res_unfixed.stdout + res_unfixed.stderr)
+                findings = json.loads(res_unfixed.stdout)["findings"]
+                self.assertTrue(
+                    any(f["file"] == "specs/done/0001-triage-parity.md" and "Fixed in" in f["reason"] for f in findings),
+                    findings,
+                )
+
+        # 3. Once Fixed in records commit/evidence, fix passes at Shipped while ignore (with —) passes like noise
+        plan_file.write_text(plan_tpl.format(fix_verdict="fix", fixed_in="abc1234"), encoding="utf-8")
+        res_shipped = run_ws("check", self.root)
+        self.assertEqual(res_shipped.returncode, 0, res_shipped.stdout + res_shipped.stderr)
+        self.assertEqual(json.loads(res_shipped.stdout), {"mode": "full", "findings": []})
+
 
 class ReviewPackageTest(unittest.TestCase):
     def setUp(self):

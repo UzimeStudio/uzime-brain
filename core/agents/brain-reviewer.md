@@ -36,4 +36,4 @@ Include `- Unreviewed overflow files: <none | paths and reasons from ## Overflow
 - **One-pass lite verify (`clean+verify`):** Add the `Criterion ↔ proof` table (criterion, proving test, command) **only** when asked in lite mode outside sensitive areas (`SA-n: none`), with no user interface impact, and both stages `PASS`.
 
 End with `Fix rounds so far: <n>.` and
-`Next: TRIAGE — Person marks each finding fix, defer, or ignore.`
+`Next: TRIAGE — Person marks each finding fix (real), defer, or ignore (noise).`

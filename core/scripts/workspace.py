@@ -21,7 +21,7 @@ AGENTS_LINES = {"Mode": re.compile(r"^Mode: (lite|strict)\b", re.MULTILINE),
 ID_LINE, SPEC_NAME = re.compile(r"^- (BR|INV|SA)-(\d+) — ", re.MULTILINE), re.compile(r"(\d{4})-.+\.md")
 SPEC_STATUS, PLAN_STATUS = ("Draft", "Approved", "In progress", "Shipped"), ("Awaiting approval", "Approved", "Superseded")
 APPROVER, DECISION_STATUS = re.compile(r".*\S, \d{4}-\d{2}-\d{2}"), re.compile(r"Proposed|Accepted|Superseded by (\d{4})")
-SEVERITY, VERDICT = ("Critical", "High", "Medium", "Low", "Info"), ("real", "noise", "defer", "investigate")
+SEVERITY, VERDICT = ("Critical", "High", "Medium", "Low", "Info"), frozenset({"real", "fix", "noise", "ignore", "defer", "investigate"})
 EMPTY_TREE_SHA1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 DEFAULT_MAX_BYTES, SPEC_EXCERPT_BYTES, SUBCOMMANDS = 65_536, 4_000, ("check", "review-package")
 DIFF_CONFIG = ("-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.renames=true")
@@ -126,7 +126,7 @@ def _check_plan(path, add):
     for cells in _triage_rows(text):
         if len(cells) != 5:
             add(path, f"triage row needs five cells: {' | '.join(cells)}")
-        elif cells[1] not in SEVERITY or cells[2] not in VERDICT + ("",):
+        elif cells[1] not in SEVERITY or (cells[2] and cells[2] not in VERDICT):
             add(path, f"triage row has an unknown severity or verdict: {' | '.join(cells)}")
 
 def _check_specs(root, areas, add, *, full):
@@ -173,8 +173,8 @@ def _check_specs(root, areas, add, *, full):
                     add(path, f"a spec that is {status} needs its Plan file with `Status: Approved`")
                 elif status == "Shipped":
                     rows = [r for r in _triage_rows(read(plan)) if len(r) == 5]
-                    if any(not r[2] or (r[2] == "real" and not r[3]) for r in rows):
-                        add(path, "a Shipped spec's plan has a finding without a verdict, or a real one without Fixed in")
+                    if any(not r[2] or (r[2] in ("real", "fix") and not r[3].strip("—–- ")) for r in rows):
+                        add(path, "a Shipped spec's plan has a finding without a verdict, or a real/fix one without Fixed in")
                     if any(r[2] == "investigate" for r in rows):
                         add(path, "a Shipped spec cannot have a finding still marked investigate; record its final verdict")
 

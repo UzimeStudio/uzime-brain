@@ -1,3 +1,4 @@
+import re
 import sys
 import tomllib
 import unittest
@@ -11,6 +12,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from _common import split_frontmatter_raw  # noqa: E402
+import workspace  # noqa: E402
 
 CLAUDE_REVIEWER = ROOT / "core" / "agents" / "brain-reviewer.md"
 CODEX_REVIEWER = ROOT / "core" / "agents" / "codex" / "brain-reviewer.toml"
@@ -65,6 +67,32 @@ class ReviewerSyncAndSkillBudgetTests(unittest.TestCase):
         toml_norm = toml_data["developer_instructions"].rstrip("\n").encode("utf-8")
 
         self.assertEqual(md_norm, toml_norm, "brain-reviewer.md body and codex/brain-reviewer.toml developer_instructions diverged")
+
+    def test_reviewer_triage_vocabulary_matches_workspace_verdicts_and_parity(self):
+        md_text = _norm_newlines(CLAUDE_REVIEWER.read_text(encoding="utf-8"))
+        _, md_body, _ = split_frontmatter_raw(md_text, strict=True)
+        md_norm = md_body.lstrip("\n").rstrip("\n")
+
+        toml_text = _norm_newlines(CODEX_REVIEWER.read_text(encoding="utf-8"))
+        toml_data = tomllib.loads(toml_text)
+        toml_norm = toml_data["developer_instructions"].rstrip("\n")
+
+        self.assertEqual(md_norm.encode("utf-8"), toml_norm.encode("utf-8"))
+
+        for label, body in (("brain-reviewer.md", md_norm), ("codex/brain-reviewer.toml", toml_norm)):
+            triage_lines = [ln.strip("` ") for ln in body.splitlines() if "Next: TRIAGE" in ln]
+            self.assertEqual(len(triage_lines), 1, f"{label} must have exactly one Next: TRIAGE line")
+            line = triage_lines[0]
+            m = re.search(r"marks each finding (.+)\.$", line)
+            self.assertIsNotNone(m, f"unexpected Next: TRIAGE format in {label}: {line!r}")
+            named_actions = [w for w in re.findall(r"[a-z]+", m.group(1)) if w != "or"]
+            for action in named_actions:
+                self.assertIn(action, workspace.VERDICT, f"{label} triage action {action!r} rejected by workspace.VERDICT")
+            self.assertEqual(
+                set(named_actions),
+                {"fix", "defer", "ignore", "real", "noise"},
+                f"{label} Next: TRIAGE must list fix (real), defer, and ignore (noise)",
+            )
 
     def test_reviewer_body_is_lean_two_stage_without_fsm_baggage(self):
         md_text = _norm_newlines(CLAUDE_REVIEWER.read_text(encoding="utf-8"))
