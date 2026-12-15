@@ -372,6 +372,43 @@ class DetectTests(SetupBase):
         zone.write_text('../../etc/passwd; x\n', encoding='utf-8')
         self.assertIsNone(setup.detect_time_zone({}, missing, str(zone)))
 
+    def test_detect_wheel_mode_guards_site_packages_and_reports_configured_vault(self):
+        import setup as setup_mod
+
+        fake_lib = self.base / 'venv-lib'
+        fake_site_packages = fake_lib / 'site-packages'
+        (fake_site_packages / 'vault').mkdir(parents=True)
+        (fake_site_packages / 'vault/vault.toml').write_text('should not leak\n', encoding='utf-8')
+        (fake_lib / 'stray-repo/.git').mkdir(parents=True)
+
+        env = {k: v for k, v in self.env.items() if not k.startswith('UZIME_BRAIN_')}
+        report_unconf = setup_mod.detect(self.home, env, fake_site_packages)
+        self.assertIsNone(report_unconf['configured_vault'])
+        self.assertFalse(report_unconf['existing_files']['vault_toml']['exists'])
+        self.assertIsNone(report_unconf['existing_files']['vault_toml']['path'])
+        candidate_paths = [Path(item['path']).resolve() for item in report_unconf['project_root_candidates']]
+        self.assertNotIn(fake_lib.resolve(), candidate_paths)
+
+        # Configure a v2 vault in ~/.config/uzime-brain/machines.toml
+        v2_vault = self.base / 'portable-v2'
+        v2_vault.mkdir()
+        machines_file = self.home / '.config/uzime-brain/machines.toml'
+        init_res = self.run_setup(
+            'init', '--vault', v2_vault, '--format', 'v2', '--vault-name', 'Wheel Vault',
+            '--machines', machines_file, *ANSWERS[:8], '--apply',
+        )
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+
+        report_conf = setup_mod.detect(self.home, env, fake_site_packages)
+        cv = report_conf['configured_vault']
+        self.assertIsNotNone(cv)
+        self.assertEqual(Path(cv['vault_root']).resolve(), v2_vault.resolve())
+        self.assertEqual(Path(cv['config_path']).resolve(), (v2_vault / 'brain.toml').resolve())
+        self.assertEqual(Path(cv['machines_path']).resolve(), machines_file.resolve())
+        self.assertEqual(cv['schema_version'], 2)
+        self.assertTrue(report_conf['existing_files']['brain_toml']['exists'])
+        self.assertTrue(report_conf['existing_files']['identity']['exists'])
+
 
 if __name__ == '__main__':
     unittest.main()

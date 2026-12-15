@@ -42,16 +42,28 @@ class CIWorkflowTests(unittest.TestCase):
 
     def test_linux_and_platforms_run_all_core_checks_and_parallel_runner(self):
         required_commands = (
+            'core/scripts/setup.py detect',
+            'core/scripts/cli.py --version',
             'core/scripts/config.py examples/vault.toml',
+            'core/scripts/config.py examples/brain.toml --machines examples/machines.toml',
             'core/scripts/links.py .',
             'core/scripts/demo.py',
+            '--live-staleness',
             'tests/run_parallel.py',
+            'pip wheel --no-deps',
+            'setup scaffold --example --apply',
         )
         for job_name in ('linux', 'platforms', 'platforms-py314'):
             self.assertIn(job_name, self.jobs)
-            runs = '\n'.join(step.get('run', '') for step in self.jobs[job_name].get('steps', []))
+            steps = self.jobs[job_name].get('steps', [])
+            runs = '\n'.join(step.get('run', '') for step in steps)
             for command in required_commands:
                 self.assertIn(command, runs, f'{job_name} missing {command}')
+
+            # Pre-pip zero-dep check must run BEFORE installing requirements.txt
+            zero_dep_idx = next(i for i, s in enumerate(steps) if 'core/scripts/setup.py detect' in s.get('run', ''))
+            pip_idx = next(i for i, s in enumerate(steps) if 'pip install -r requirements.txt' in s.get('run', ''))
+            self.assertLess(zero_dep_idx, pip_idx, f'{job_name}: zero-dep step must run before pip install')
 
     def test_setup_python_uses_pip_cache_and_platforms_timeout_has_headroom(self):
         for job_name in ('linux', 'platforms', 'platforms-py314'):
@@ -79,6 +91,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertEqual(set(changes.get('env', {})), {'EVENT_NAME', 'REF', 'BEFORE', 'SHA'})
         run = changes['run']
         self.assertNotIn('${{', run)
+        self.assertNotIn('^docs/', run)
         self.assertNotRegex(run, r'git\s+diff[^\n]*\|\s*grep')
 
 

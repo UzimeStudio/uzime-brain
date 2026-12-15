@@ -19,11 +19,11 @@ from _common import (  # noqa: E402
     ID_RE, PRODUCT, Refusal, atomic_write, configure_utf8_stdio, emit_refusal, first_link_ancestor,
     format_install_spec, is_link, make_item_id, parse_targets, slugify, toml_basic_string, toml_literal_string, write_new_file,
 )
-from config import load_config, load_machines  # noqa: E402
+from config import SYMLINK_CONFIG_ERROR, load_config, load_machines, resolve_runtime_context  # noqa: E402
 
 TEMPLATES, SKILLS, AGENTS = PRODUCT / "core/templates", PRODUCT / "core/skills", PRODUCT / "core/agents"
 SCAFFOLD, EXAMPLE_INTRO = TEMPLATES / "vault", TEMPLATES / "example-vault"
-EXAMPLE_NOTES = PRODUCT / "measurement/vault/projects/shelf"
+EXAMPLE_NOTES = PRODUCT / "core/templates/example-vault/shelf"
 SCAFFOLD_FOLDERS = ("inbox", "areas")
 SCAFFOLD_FOLDERS_V2 = ("projects", "inbox", "areas", "wisdom", "wisdom/decisions", "wisdom/patterns", "wisdom/mistakes")
 PROCESS_SKILLS = ("build-feature", "brain-review", "fix-bug")
@@ -334,15 +334,84 @@ def scaffold_files(example, *, include_base=False):
     if include_base and (SCAFFOLD / "Projects.base").is_file():
         files["Projects.base"] = SCAFFOLD / "Projects.base"
     if example:
-        files.update({"example/" + p.relative_to(EXAMPLE_INTRO).as_posix(): p for p in sorted(EXAMPLE_INTRO.rglob("*.md"))})
-        files.update({"example/shelf/" + p.relative_to(EXAMPLE_NOTES).as_posix(): p for p in sorted(EXAMPLE_NOTES.rglob("*.md"))})
+        intro_files = [
+            p for p in (sorted(EXAMPLE_INTRO.rglob("*.md")) if EXAMPLE_INTRO.is_dir() else [])
+            if not (EXAMPLE_NOTES.is_relative_to(EXAMPLE_INTRO) and p.is_relative_to(EXAMPLE_NOTES))
+        ]
+        note_files = sorted(EXAMPLE_NOTES.rglob("*.md")) if EXAMPLE_NOTES.is_dir() else []
+        if not intro_files or not note_files:
+            raise ValueError(f"example vault templates are missing under {EXAMPLE_INTRO} or {EXAMPLE_NOTES}")
+        files.update({"example/" + p.relative_to(EXAMPLE_INTRO).as_posix(): p for p in intro_files})
+        files.update({"example/shelf/" + p.relative_to(EXAMPLE_NOTES).as_posix(): p for p in note_files})
     return files
 
 
+def _resolve_setup_vault_and_machines(vault_arg, machines_arg, *, op_name):
+    is_checkout = (PRODUCT / ".git").exists()
+    raw_machines = None
+    if machines_arg is not None:
+        if isinstance(machines_arg, str) and not machines_arg.strip():
+            raise ValueError("machines path must be a non-empty path")
+        raw_machines = Path(machines_arg).expanduser().absolute()
+        if install_mod._has_user_link_ancestor(raw_machines):
+            raise Refusal("machines.toml or ancestor is a symbolic link or junction")
+
+    if vault_arg is not None:
+        if isinstance(vault_arg, str) and not vault_arg.strip():
+            raise ValueError("vault path must be a non-empty path")
+        raw_vault = Path(vault_arg).expanduser().absolute()
+        if install_mod._has_user_link_ancestor(raw_vault):
+            raise Refusal(f"vault folder or ancestor is a symbolic link or junction; refusing to {op_name}")
+        vault_path = raw_vault.resolve()
+        machines_path = raw_machines.resolve() if raw_machines is not None else None
+        if machines_path is None and os.path.lexists(vault_path / "brain.toml") and not is_link(vault_path / "brain.toml") and (vault_path / "brain.toml").is_file():
+            with suppress(OSError, ValueError):
+                auto_ctx = resolve_runtime_context(product_root=PRODUCT)
+                cand_m = auto_ctx.get("machines_path")
+                if auto_ctx.get("vault_root") == vault_path and cand_m is not None and not install_mod._has_user_link_ancestor(cand_m):
+                    machines_path = cand_m.resolve()
+        return vault_path, machines_path
+
+    ctx = resolve_runtime_context(machines=raw_machines.resolve() if raw_machines is not None else None, product_root=PRODUCT)
+    cfg_err = ctx.get("config_error")
+    if cfg_err == SYMLINK_CONFIG_ERROR:
+        raise Refusal(cfg_err)
+
+    prod_vault = (PRODUCT / "vault").resolve()
+    has_explicit_env = bool((os.environ.get("UZIME_BRAIN_VAULT") or "").strip() or (os.environ.get("UZIME_BRAIN_CONFIG") or "").strip())
+    has_explicit_machines = raw_machines is not None or bool((os.environ.get("UZIME_BRAIN_MACHINES") or "").strip())
+    ctx_vault = ctx.get("vault_root")
+
+    if not is_checkout:
+        if ctx_vault is None or (ctx_vault == prod_vault and not has_explicit_env):
+            if cfg_err and str(prod_vault) not in cfg_err and "no vault" not in cfg_err.lower():
+                raise ValueError(cfg_err)
+            raise ValueError("pass --vault <dir> or configure default_vault in ~/.config/uzime-brain/machines.toml")
+
+    if cfg_err and (has_explicit_env or has_explicit_machines):
+        raise ValueError(cfg_err)
+
+    raw_vault = Path(ctx_vault) if ctx_vault is not None else (PRODUCT / "vault")
+    if raw_vault == prod_vault and is_checkout:
+        raw_fb = PRODUCT / "vault"
+        if is_link(raw_fb) or first_link_ancestor(raw_fb, PRODUCT) is not None:
+            raise Refusal(f"vault folder is a symbolic link or junction; refusing to {op_name}")
+    elif install_mod._has_user_link_ancestor(raw_vault):
+        raise Refusal(f"vault folder or ancestor is a symbolic link or junction; refusing to {op_name}")
+
+    vault_path = raw_vault.resolve()
+    if raw_machines is not None:
+        machines_path = raw_machines.resolve()
+    else:
+        cand_m = ctx.get("machines_path")
+        if cand_m is not None and install_mod._has_user_link_ancestor(cand_m):
+            raise Refusal("machines.toml or ancestor is a symbolic link or junction")
+        machines_path = cand_m.resolve() if cand_m is not None else None
+    return vault_path, machines_path
+
+
 def cmd_scaffold(args):
-    vault = Path(args.vault).expanduser().absolute()
-    if install_mod._has_user_link_ancestor(vault):
-        raise Refusal("vault folder or ancestor is a symbolic link or junction; refusing to scaffold")
+    vault, _ = _resolve_setup_vault_and_machines(getattr(args, "vault", None), getattr(args, "machines", None), op_name="scaffold")
     if is_link(vault / "vault.toml") or is_link(vault / "brain.toml"):
         raise Refusal("symlinked configuration files are not permitted")
     has_v1, has_v2 = (vault / "vault.toml").is_file(), (vault / "brain.toml").is_file()
@@ -402,13 +471,13 @@ def _write_mode_spec(output_path, items, mode):
     if mode not in ("link", "copy"):
         raise ValueError("mode must be 'link' or 'copy'")
     output = write_new_file(output_path, format_install_spec(items, schema_version=1 if mode == "link" else 2))
-    return output, f"preview it with core/scripts/install.py plan; nothing has been {'linked' if mode == 'link' else 'copied'}"
+    return output, f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been {'linked' if mode == 'link' else 'copied'}"
 
 
 def cmd_attribution(args):
     items = [{"id": make_item_id("claude-attribution", lbl), "kind": "json", "target": tgt, "set": {"attribution.commit": "", "attribution.pr": ""}} for lbl, tgt in parse_targets(args.target)]
     output = write_new_file(args.output, format_install_spec(items))
-    print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code", "next": "preview it with core/scripts/install.py plan; nothing has been changed"}, indent=2))
+    print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code", "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been changed"}, indent=2))
     return 0
 
 
@@ -462,8 +531,7 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
         raise Refusal("symlinked or non-regular brain.toml is not permitted")
     if install_mod._has_user_link_ancestor(machines_path):
         raise Refusal("machines.toml or ancestor is a symbolic link or junction")
-    with brain_file.open("rb") as stream:
-        brain_data = tomllib.load(stream)
+    brain_data = tomllib.loads(brain_file.read_text(encoding="utf-8-sig"))
     if brain_data.get("schema_version") != 2:
         return None
     raw_vid = (brain_data.get("vault") or {}).get("id")
@@ -487,7 +555,7 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
 
     if not machines_path.is_file():
         raise Refusal("machines.toml exists and is not a regular file")
-    raw_text = machines_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    raw_text = machines_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
     m_data = tomllib.loads(raw_text)
     if m_data.get("schema_version") != 1:
         raise Refusal("machines.toml schema_version must be integer 1")
@@ -500,13 +568,13 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
 
     updated = raw_text
     if need_default:
-        sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1(?:[ \t]*#[^\n]*)?)$", re.MULTILINE)
+        sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1[ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
         if not sv_re.search(updated):
             raise Refusal("machines.toml is missing top-level schema_version = 1 line")
         updated = sv_re.sub(lambda m: f"{m.group(1)}\ndefault_vault = {toml_basic_string(str(vault_path))}", updated, count=1)
     if need_vault_path:
         esc = re.escape(vault_id)
-        hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\](?:[ \t]*#[^\n]*)?)$", re.MULTILINE)
+        hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\][ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
         if hdr_re.search(updated):
             updated = hdr_re.sub(lambda m: f"{m.group(1)}\npath = {toml_basic_string(str(vault_path))}", updated, count=1)
         else:
@@ -522,20 +590,11 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
 def cmd_bootstrap(args):
     if args.apply and not args.plan_hash:
         raise ValueError("--apply requires --plan-hash from a preview run")
+    explicit_link = bool(getattr(args, "link", False))
+    if args.copy and explicit_link:
+        raise ValueError("cannot combine --copy and --link")
 
-    if args.vault:
-        raw_vault = Path(args.vault).expanduser().absolute()
-        if install_mod._has_user_link_ancestor(raw_vault):
-            raise Refusal("vault folder or ancestor is a symbolic link or junction; refusing to bootstrap")
-    else:
-        raw_vault = PRODUCT / "vault"
-        if is_link(raw_vault) or first_link_ancestor(raw_vault, PRODUCT) is not None:
-            raise Refusal("vault folder is a symbolic link or junction; refusing to bootstrap")
-    vault_path = raw_vault.resolve()
-    raw_machines = Path(args.machines).expanduser() if args.machines else None
-    if raw_machines is not None and install_mod._has_user_link_ancestor(raw_machines):
-        raise Refusal("machines.toml or ancestor is a symbolic link or junction")
-    machines_path = raw_machines.resolve() if raw_machines is not None else None
+    vault_path, machines_path = _resolve_setup_vault_and_machines(args.vault, args.machines, op_name="bootstrap")
 
     state = install_mod.check_state(Path(args.state).expanduser() if args.state else (vault_path / ".local/install"))
     install_mod.check_state_subpath(state, state / "backups")
@@ -581,10 +640,17 @@ def cmd_bootstrap(args):
         if codex_dir is not None and agents_dir is None:
             warnings.append(f"Codex directory found at {codex_dir}, but {cand_agents} does not exist yet; create ~/.agents or pass --agents-dir to install shared Codex skills")
 
-    skill_mode = "copy" if args.copy else "link"
-    file_symlinks_ok = False if args.copy else supports_file_symlinks()
-    agent_mode = "copy" if (args.copy or not file_symlinks_ok) else "link"
-    agent_mode_reason = "requested_copy" if args.copy else ("symlink_supported" if file_symlinks_ok else "windows_symlink_fallback")
+    is_checkout = (PRODUCT / ".git").exists()
+    use_copy = bool(args.copy or (not is_checkout and not explicit_link))
+    skill_mode = "copy" if use_copy else "link"
+    file_symlinks_ok = False if use_copy else supports_file_symlinks()
+    agent_mode = "copy" if (use_copy or not file_symlinks_ok) else "link"
+    if args.copy:
+        agent_mode_reason = "requested_copy"
+    elif not is_checkout and not explicit_link:
+        agent_mode_reason = "wheel_install_default"
+    else:
+        agent_mode_reason = "symlink_supported" if file_symlinks_ok else "windows_symlink_fallback"
 
     available_skills = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
     claude_agents, codex_agents = _discover_claude_agents(), _discover_codex_agents()
@@ -661,7 +727,7 @@ def cmd_bootstrap(args):
         },
         "summary": dict(sorted(Counter(step["action"] for step in plan["steps"]).items())),
         "steps": plan["steps"],
-        "rollback": f"python -B core/scripts/install.py rollback --state {state}",
+        "rollback": f"brain install rollback --state {state} (or python -B {PRODUCT / 'core/scripts/install.py'} rollback --state {state})",
     }
     if machines_binding is not None:
         report["machines_binding"] = machines_binding
@@ -781,9 +847,10 @@ def count_repositories(folder):
 
 def project_root_candidates(home, checkout):
     found = []
-    folders = [home / name for name in PROJECT_FOLDERS] + ([checkout.parent] if checkout.parent != home else [])
+    is_checkout = (checkout / ".git").exists()
+    folders = [home / name for name in PROJECT_FOLDERS] + ([checkout.parent] if is_checkout and checkout.parent != home else [])
     for folder in folders:
-        count = count_repositories(folder) - (1 if folder == checkout.parent and (checkout / ".git").exists() else 0)
+        count = count_repositories(folder) - (1 if folder == checkout.parent and is_checkout else 0)
         if count > 0 and not any(os.path.samefile(item["path"], folder) for item in found):
             found.append({"path": str(folder), "repositories": count})
     return sorted(found, key=lambda item: -item["repositories"])[:5]
@@ -813,15 +880,85 @@ def agent_facts(home, env):
     }
 
 
+def _detect_configured_vault(home, env, checkout):
+    cfg_env = (env.get("UZIME_BRAIN_CONFIG") or "").strip() or None
+    vlt_env = (env.get("UZIME_BRAIN_VAULT") or "").strip() or None
+    if "UZIME_BRAIN_MACHINES" in env:
+        raw_m = env["UZIME_BRAIN_MACHINES"]
+        m_arg = False if not raw_m.strip() else Path(raw_m)
+    else:
+        cand_m = home / ".config" / "uzime-brain" / "machines.toml"
+        m_arg = cand_m if (os.path.lexists(cand_m) and _is_nonlink_within(cand_m, home) and cand_m.is_file()) else False
+    saved_env = {k: os.environ.get(k) for k in ("UZIME_BRAIN_CONFIG", "UZIME_BRAIN_VAULT", "UZIME_BRAIN_MACHINES")}
+    try:
+        for k in saved_env:
+            if k in env:
+                os.environ[k] = env[k]
+            else:
+                os.environ.pop(k, None)
+        ctx = resolve_runtime_context(vault=vlt_env, config=cfg_env, machines=m_arg, product_root=checkout)
+    except Exception:
+        return None
+    finally:
+        for k, prev in saved_env.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+    ctx_vault = ctx.get("vault_root")
+    ctx_cfg_path = ctx.get("config_path")
+    ctx_machines = ctx.get("machines_path")
+    ctx_cfg = ctx.get("config")
+    if ctx_vault is None:
+        return None
+    prod_vault = (checkout / "vault").resolve()
+    is_checkout = (checkout / ".git").exists()
+    if not is_checkout and ctx_vault == prod_vault and vlt_env is None and cfg_env is None:
+        return None
+    if ctx_cfg_path is None and ctx_vault == prod_vault and vlt_env is None and cfg_env is None:
+        return None
+    if install_mod._has_user_link_ancestor(Path(ctx_vault)):
+        return None
+    return {
+        "vault_root": str(ctx_vault),
+        "config_path": str(ctx_cfg_path) if ctx_cfg_path is not None else None,
+        "machines_path": str(ctx_machines) if ctx_machines is not None else None,
+        "schema_version": ctx_cfg.get("schema_version") if isinstance(ctx_cfg, dict) else None,
+    }
+
+
 def detect(home, env, checkout):
+    is_checkout = (checkout / ".git").exists()
     name = run_quiet(["git", "config", "--global", "user.name"], env)
     languages, time_zone, roots = detect_languages(env), detect_time_zone(env), project_root_candidates(home, checkout)
+    configured_vault = _detect_configured_vault(home, env, checkout)
     try:
         import markdown_it  # noqa: F401
         import yaml  # noqa: F401
         requirements = True
     except ImportError:
         requirements = False
+    if is_checkout:
+        existing_files = exists_flags(
+            stop_root=checkout,
+            vault_toml=checkout / "vault/vault.toml",
+            brain_toml=checkout / "vault/brain.toml",
+            identity=checkout / "vault/Me.local.md",
+        )
+    elif configured_vault is not None:
+        cv_root = Path(configured_vault["vault_root"])
+        existing_files = exists_flags(
+            stop_root=cv_root,
+            vault_toml=cv_root / "vault.toml",
+            brain_toml=cv_root / "brain.toml",
+            identity=cv_root / "Me.local.md",
+        )
+    else:
+        existing_files = {
+            "vault_toml": {"path": None, "exists": False},
+            "brain_toml": {"path": None, "exists": False},
+            "identity": {"path": None, "exists": False},
+        }
     report = {
         "checks": {"python": sys.version.split()[0], "python_executable": sys.executable, "python_ok": sys.version_info >= (3, 12), "windows_store_alias": is_windows_store_python(sys.executable), "git": run_quiet(["git", "--version"], env), "requirements_importable": requirements},
         "identity": {"name": {"value": name, "source": "git config --global user.name"} if name else None},
@@ -829,7 +966,8 @@ def detect(home, env, checkout):
         "time_zone": time_zone,
         "project_root_candidates": roots,
         "agents": agent_facts(home, env),
-        "existing_files": exists_flags(stop_root=checkout, vault_toml=checkout / "vault/vault.toml", brain_toml=checkout / "vault/brain.toml", identity=checkout / "vault/Me.local.md"),
+        "configured_vault": configured_vault,
+        "existing_files": existing_files,
     }
     report["missing"] = [f for f, v in (("name", report["identity"]["name"]), ("languages", languages), ("time_zone", time_zone), ("project_root", roots)) if not v]
     return report
@@ -862,7 +1000,8 @@ def main(argv=None):
     init.add_argument("--apply", action="store_true")
 
     scaffold = commands.add_parser("scaffold", help="add the Vault Map, Log, Projects list, inbox, areas and templates that are missing; dry run unless --apply")
-    scaffold.add_argument("--vault", type=Path, required=True)
+    scaffold.add_argument("--vault", type=Path, default=None, help="vault directory (defaults to configured vault or <checkout>/vault)")
+    scaffold.add_argument("--machines", type=Path, default=None, help="optional local machines.toml path for zero-flag vault discovery")
     scaffold.add_argument("--format", choices=("v1", "v2"), default=None, help="override layout format; defaults to v2 when brain.toml exists, else v1")
     scaffold.add_argument("--example", action="store_true", help="also add a fictional example project under example/")
     scaffold.add_argument("--apply", action="store_true")
@@ -899,6 +1038,7 @@ def main(argv=None):
         bootstrap.add_argument(flag, type=Path, default=None, help=desc)
     bootstrap.add_argument("--with-mcp", action="store_true", help="register the read-only MCP server with resolved absolute paths")
     bootstrap.add_argument("--copy", action="store_true", help="use managed copy mode instead of symlinks/junctions for skills and agents")
+    bootstrap.add_argument("--link", action="store_true", help="use symlink/junction mode for skills (and agents where supported) even when installed from a wheel")
     bootstrap.add_argument("--python", default=None, help="override absolute Python executable path for MCP registration")
     bootstrap.add_argument("--apply", action="store_true", help="apply the previewed bootstrap plan (requires --plan-hash)")
     bootstrap.add_argument("--plan-hash", default=None, help="SHA-256 plan_hash returned by a bootstrap preview")

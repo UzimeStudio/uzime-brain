@@ -28,8 +28,7 @@ _ENV_LINKS = frozenset(
 
 
 def load_catalog():
-    with (RULES / "catalog.toml").open("rb") as stream:
-        data = tomllib.load(stream)
+    data = tomllib.loads((RULES / "catalog.toml").read_text(encoding="utf-8-sig"))
     if type(data.get("schema_version")) is not int or data["schema_version"] != 1:
         raise ValueError("catalog schema_version must be integer 1")
     rules = {}
@@ -77,7 +76,7 @@ def cmd_spec(args):
         raise ValueError("output path must not traverse a symbolic link")
     output = write_new_file(raw_out, build_spec(rules, chosen, targets))
     print(json.dumps({"spec": str(output), "rules": chosen, "targets": [str(path) for _, path in targets],
-                      "next": "preview it with core/scripts/install.py plan; nothing has been installed"}, indent=2))
+                      "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been installed"}, indent=2))
     return 0
 
 

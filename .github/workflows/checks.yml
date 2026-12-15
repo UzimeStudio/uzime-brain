@@ -21,7 +21,7 @@ jobs:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       has_code_changes: ${{ steps.changes.outputs.has_code_changes }}
     strategy:
@@ -55,7 +55,7 @@ jobs:
             exit 0
           fi
           CHANGED="$(git diff --name-only "$BEFORE" "$SHA")"
-          if [[ -n "$CHANGED" ]] && grep -vqE '\.md$|^docs/' <<< "$CHANGED"; then
+          if [[ -n "$CHANGED" ]] && grep -vqE '\.md$' <<< "$CHANGED"; then
             echo "has_code_changes=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_code_changes=false" >> "$GITHUB_OUTPUT"
@@ -65,16 +65,62 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: 'pip'
           cache-dependency-path: requirements.txt
+      - name: Check zero-dependency entrypoints before pip install
+        shell: bash
+        run: |
+          python -B core/scripts/setup.py detect
+          python -B core/scripts/cli.py --version
       - name: Install lint dependency
         run: python -m pip install -r requirements.txt
-      - name: Check example configuration
-        run: python core/scripts/config.py examples/vault.toml
+      - name: Check example configuration (v1 and v2)
+        shell: bash
+        run: |
+          python -B core/scripts/config.py examples/vault.toml
+          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
-        run: python core/scripts/links.py .
-      - name: Run isolated fictional example
-        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
+        run: python -B core/scripts/links.py .
+      - name: Run isolated fictional examples
+        shell: bash
+        env:
+          DEMO_ROOT: ${{ runner.temp }}/brain-demo
+          DEMO_LIVE_ROOT: ${{ runner.temp }}/brain-demo-live
+        run: |
+          python -B core/scripts/demo.py "$DEMO_ROOT"
+          python -B core/scripts/demo.py "$DEMO_LIVE_ROOT" --live-staleness
       - name: Run deterministic tests
         run: python -B tests/run_parallel.py -j 4
+      - name: Smoke test isolated wheel install outside repository
+        shell: bash
+        env:
+          WHEEL_SCRATCH: ${{ runner.temp }}/brain-wheel-smoke
+        run: |
+          set -euo pipefail
+          rm -rf "$WHEEL_SCRATCH"
+          mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
+          python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
+          rm -rf build uzime_brain.egg-info
+          python -m venv "$WHEEL_SCRATCH/venv"
+          if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
+            VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/Scripts/brain.exe"
+          else
+            VENV_PY="$WHEEL_SCRATCH/venv/bin/python"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/bin/brain"
+          fi
+          "$VENV_PY" -m pip install "$WHEEL_SCRATCH/dist/"*.whl
+          cd "$WHEEL_SCRATCH/work"
+          export HOME="$WHEEL_SCRATCH/home"
+          export USERPROFILE="$WHEEL_SCRATCH/home"
+          unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
+          MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
+          "$BRAIN_BIN" --version
+          "$BRAIN_BIN" setup detect
+          "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
+          "$BRAIN_BIN" setup scaffold --example --apply
+          test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
+          cd /
+          rm -rf "$WHEEL_SCRATCH"
   platforms:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: linux
@@ -86,7 +132,7 @@ jobs:
          github.event_name == 'workflow_dispatch' ||
          needs.linux.outputs.has_code_changes == 'true')))
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -104,16 +150,62 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: 'pip'
           cache-dependency-path: requirements.txt
+      - name: Check zero-dependency entrypoints before pip install
+        shell: bash
+        run: |
+          python -B core/scripts/setup.py detect
+          python -B core/scripts/cli.py --version
       - name: Install lint dependency
         run: python -m pip install -r requirements.txt
-      - name: Check example configuration
-        run: python core/scripts/config.py examples/vault.toml
+      - name: Check example configuration (v1 and v2)
+        shell: bash
+        run: |
+          python -B core/scripts/config.py examples/vault.toml
+          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
-        run: python core/scripts/links.py .
-      - name: Run isolated fictional example
-        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
+        run: python -B core/scripts/links.py .
+      - name: Run isolated fictional examples
+        shell: bash
+        env:
+          DEMO_ROOT: ${{ runner.temp }}/brain-demo
+          DEMO_LIVE_ROOT: ${{ runner.temp }}/brain-demo-live
+        run: |
+          python -B core/scripts/demo.py "$DEMO_ROOT"
+          python -B core/scripts/demo.py "$DEMO_LIVE_ROOT" --live-staleness
       - name: Run deterministic tests
         run: python -B tests/run_parallel.py -j 4
+      - name: Smoke test isolated wheel install outside repository
+        shell: bash
+        env:
+          WHEEL_SCRATCH: ${{ runner.temp }}/brain-wheel-smoke
+        run: |
+          set -euo pipefail
+          rm -rf "$WHEEL_SCRATCH"
+          mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
+          python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
+          rm -rf build uzime_brain.egg-info
+          python -m venv "$WHEEL_SCRATCH/venv"
+          if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
+            VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/Scripts/brain.exe"
+          else
+            VENV_PY="$WHEEL_SCRATCH/venv/bin/python"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/bin/brain"
+          fi
+          "$VENV_PY" -m pip install "$WHEEL_SCRATCH/dist/"*.whl
+          cd "$WHEEL_SCRATCH/work"
+          export HOME="$WHEEL_SCRATCH/home"
+          export USERPROFILE="$WHEEL_SCRATCH/home"
+          unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
+          MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
+          "$BRAIN_BIN" --version
+          "$BRAIN_BIN" setup detect
+          "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
+          "$BRAIN_BIN" setup scaffold --example --apply
+          test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
+          cd /
+          rm -rf "$WHEEL_SCRATCH"
   platforms-py314:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: linux
@@ -124,7 +216,7 @@ jobs:
        github.event_name == 'workflow_dispatch') &&
       (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -142,13 +234,59 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: 'pip'
           cache-dependency-path: requirements.txt
+      - name: Check zero-dependency entrypoints before pip install
+        shell: bash
+        run: |
+          python -B core/scripts/setup.py detect
+          python -B core/scripts/cli.py --version
       - name: Install lint dependency
         run: python -m pip install -r requirements.txt
-      - name: Check example configuration
-        run: python core/scripts/config.py examples/vault.toml
+      - name: Check example configuration (v1 and v2)
+        shell: bash
+        run: |
+          python -B core/scripts/config.py examples/vault.toml
+          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
-        run: python core/scripts/links.py .
-      - name: Run isolated fictional example
-        run: python core/scripts/demo.py "${{ runner.temp }}/brain-demo"
+        run: python -B core/scripts/links.py .
+      - name: Run isolated fictional examples
+        shell: bash
+        env:
+          DEMO_ROOT: ${{ runner.temp }}/brain-demo
+          DEMO_LIVE_ROOT: ${{ runner.temp }}/brain-demo-live
+        run: |
+          python -B core/scripts/demo.py "$DEMO_ROOT"
+          python -B core/scripts/demo.py "$DEMO_LIVE_ROOT" --live-staleness
       - name: Run deterministic tests
         run: python -B tests/run_parallel.py -j 4
+      - name: Smoke test isolated wheel install outside repository
+        shell: bash
+        env:
+          WHEEL_SCRATCH: ${{ runner.temp }}/brain-wheel-smoke
+        run: |
+          set -euo pipefail
+          rm -rf "$WHEEL_SCRATCH"
+          mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
+          python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
+          rm -rf build uzime_brain.egg-info
+          python -m venv "$WHEEL_SCRATCH/venv"
+          if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
+            VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/Scripts/brain.exe"
+          else
+            VENV_PY="$WHEEL_SCRATCH/venv/bin/python"
+            BRAIN_BIN="$WHEEL_SCRATCH/venv/bin/brain"
+          fi
+          "$VENV_PY" -m pip install "$WHEEL_SCRATCH/dist/"*.whl
+          cd "$WHEEL_SCRATCH/work"
+          export HOME="$WHEEL_SCRATCH/home"
+          export USERPROFILE="$WHEEL_SCRATCH/home"
+          unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
+          MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
+          "$BRAIN_BIN" --version
+          "$BRAIN_BIN" setup detect
+          "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
+          "$BRAIN_BIN" setup scaffold --example --apply
+          test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
+          cd /
+          rm -rf "$WHEEL_SCRATCH"

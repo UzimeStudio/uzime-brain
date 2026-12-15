@@ -462,6 +462,248 @@ class InstallV2Tests(unittest.TestCase):
         self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
         self.assertEqual(opencode_json.read_text(encoding='utf-8'), original)
 
+    def test_unquoted_toml_dotted_keys_flatten_preserve_siblings_and_rollback(self):
+        claude_json = self.home / '.claude.json'
+        original_claude = (
+            json.dumps(
+                {
+                    'mcpServers': {
+                        'existing': {'command': 'node', 'args': ['server.js']},
+                        'github': {'command': 'gh-mcp'},
+                    }
+                },
+                indent=2,
+            )
+            + '\n'
+        )
+        claude_json.write_text(original_claude, encoding='utf-8')
+
+        opencode_dir = self.home / '.config/opencode'
+        opencode_dir.mkdir(parents=True, exist_ok=True)
+        opencode_json = opencode_dir / 'opencode.json'
+        original_oc = json.dumps({'mcp': {'keep': {'type': 'local', 'command': ['echo'], 'enabled': True}}}, indent=2) + '\n'
+        opencode_json.write_text(original_oc, encoding='utf-8')
+
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "mcp-claude"\n'
+            'kind = "json"\n'
+            f'target = {json.dumps(str(claude_json))}\n'
+            '[item.set]\n'
+            'mcpServers.uzime-brain.type = "stdio"\n'
+            'mcpServers.uzime-brain.command = "C:\\\\Python312\\\\python.exe"\n'
+            'mcpServers.uzime-brain.args = ["-B", "C:\\\\brain\\\\core\\\\scripts\\\\mcp.py"]\n\n'
+            '[[item]]\n'
+            'id = "mcp-opencode"\n'
+            'kind = "json"\n'
+            f'target = {json.dumps(str(opencode_json))}\n'
+            '[item.set]\n'
+            '"mcp.uzime-brain" = { type = "local", command = ["python", "-B", "mcp.py"], enabled = true }\n',
+            'unquoted-dotted.toml',
+        )
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            [c['path'] for c in plan['steps'][0]['changes']],
+            ['mcpServers.uzime-brain.type', 'mcpServers.uzime-brain.command', 'mcpServers.uzime-brain.args'],
+        )
+        self.assertEqual([c['path'] for c in plan['steps'][1]['changes']], ['mcp.uzime-brain'])
+
+        self.assertEqual(self.apply(spec, plan['plan_hash']).returncode, 0)
+        after_claude = json.loads(claude_json.read_text(encoding='utf-8'))
+        self.assertEqual(after_claude['mcpServers']['existing'], {'command': 'node', 'args': ['server.js']})
+        self.assertEqual(after_claude['mcpServers']['github'], {'command': 'gh-mcp'})
+        self.assertEqual(after_claude['mcpServers']['uzime-brain']['command'], 'C:\\Python312\\python.exe')
+
+        after_oc = json.loads(opencode_json.read_text(encoding='utf-8'))
+        self.assertIn('keep', after_oc['mcp'])
+        self.assertEqual(after_oc['mcp']['uzime-brain']['type'], 'local')
+        self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(claude_json.read_text(encoding='utf-8'), original_claude)
+        self.assertEqual(opencode_json.read_text(encoding='utf-8'), original_oc)
+
+        empty_tbl = self.write_spec(
+            'schema_version = 2\n\n[[item]]\nid = "empty-tbl"\nkind = "json"\n'
+            f'target = {json.dumps(str(claude_json))}\n[item.set.mcpServers]\n',
+            'empty-tbl.toml',
+        )
+        self.assertEqual(self.run_install('plan', empty_tbl).returncode, 1)
+
+    def test_utf8_bom_spec_ledger_json_target_and_line1_hash_block(self):
+        claude_json = self.home / '.claude.json'
+        claude_json.write_bytes(b'\xef\xbb\xbf{"mcpServers": {"keep": {"command": "x"}}}\n')
+
+        config_toml = self.home / '.codex/config.toml'
+        block_v1 = "[mcp_servers.uzime-brain]\ncommand = 'py1'\n"
+        block_v2 = "[mcp_servers.uzime-brain]\ncommand = 'py2'\n"
+        rendered_v1 = install_mod.render_block('mcp-codex', block_v1, style='hash')
+        # Line-1 hash managed block prefixed directly by UTF-8 BOM
+        config_toml.write_bytes(b'\xef\xbb\xbf' + rendered_v1.encode('utf-8'))
+
+        block_src = self.base / 'codex-bom.toml'
+        block_src.write_bytes(b'\xef\xbb\xbf' + block_v2.encode('utf-8'))
+
+        spec = self.base / 'bom-spec.toml'
+        spec_text = (
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "mcp-claude"\nkind = "json"\n'
+            f'target = {json.dumps(str(claude_json))}\n'
+            '[item.set]\n'
+            'mcpServers.uzime-brain.command = "python"\n\n'
+            '[[item]]\nid = "mcp-codex"\nkind = "block"\n'
+            f'target = {json.dumps(str(config_toml))}\n'
+            f'source = {json.dumps(str(block_src))}\n'
+        )
+        spec.write_bytes(b'\xef\xbb\xbf' + spec_text.encode('utf-8'))
+
+        res, plan = self.plan(spec)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual([s['action'] for s in plan['steps']], ['set_json', 'replace_block'])
+        self.assertEqual(self.apply(spec, plan['plan_hash']).returncode, 0)
+
+        # Prefix ledger.json with UTF-8 BOM and verify status & rollback still work cleanly
+        ledger_path = self.state / 'ledger.json'
+        ledger_path.write_bytes(b'\xef\xbb\xbf' + ledger_path.read_bytes())
+        st = self.status(check_drift=True)
+        self.assertFalse(st['has_drift'])
+
+        self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
+        self.assertEqual(json.loads(claude_json.read_text(encoding='utf-8-sig')), {'mcpServers': {'keep': {'command': 'x'}}})
+        self.assertEqual(tomllib.loads(config_toml.read_text(encoding='utf-8-sig'))['mcp_servers']['uzime-brain']['command'], 'py1')
+
+    def test_windows_83_short_paths_canonicalized_and_symlink_parent_distinguished(self):
+        long_dir = self.base / 'long_directory_name_client'
+        long_dir.mkdir()
+        src = self.base / 'agent-src.md'
+        src.write_text('v1\n', encoding='utf-8')
+        rule_a = self.base / 'rule-a.md'
+        rule_b = self.base / 'rule-b.md'
+        rule_a.write_text('Rule A.\n', encoding='utf-8')
+        rule_b.write_text('Rule B.\n', encoding='utf-8')
+
+        alt_dir = None
+        if os.name == 'nt':
+            import ctypes
+            buf = ctypes.create_unicode_buffer(512)
+            rc = ctypes.windll.kernel32.GetShortPathNameW(str(long_dir), buf, 512)
+            if rc and buf.value and os.path.normcase(buf.value) != os.path.normcase(str(long_dir)):
+                alt_dir = Path(buf.value)
+
+        if alt_dir is not None:
+            short_copy_target = alt_dir / 'agents/reviewer.md'
+            long_copy_target = long_dir / 'agents/reviewer.md'
+            spec_short = self.write_spec(
+                'schema_version = 2\n\n[[item]]\nid = "rev"\nkind = "copy"\ncreate_folder = true\n'
+                f'target = {json.dumps(str(short_copy_target))}\nsource = {json.dumps(str(src))}\n',
+                'short-copy.toml',
+            )
+            self.assertEqual(self.apply(spec_short).returncode, 0)
+            src.write_text('v2\n', encoding='utf-8')
+            spec_long = self.write_spec(
+                'schema_version = 2\n\n[[item]]\nid = "rev"\nkind = "copy"\ncreate_folder = true\n'
+                f'target = {json.dumps(str(long_copy_target))}\nsource = {json.dumps(str(src))}\n',
+                'long-copy.toml',
+            )
+            res_upd, plan_upd = self.plan(spec_long, use_state=True)
+            self.assertEqual(res_upd.returncode, 0, res_upd.stderr)
+            self.assertEqual(plan_upd['steps'][0]['action'], 'replace_copy')
+            self.assertEqual(self.apply(spec_long, plan_upd['plan_hash'], use_state=True).returncode, 0)
+            self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+            # Two block items targeting 8.3 and long spellings of the same file plan sequentially without symlink error
+            spec_both = self.write_spec(
+                'schema_version = 2\n\n'
+                '[[item]]\nid = "ra"\nkind = "block"\n'
+                f'target = {json.dumps(str(alt_dir / "CLAUDE.md"))}\nsource = {json.dumps(str(rule_a))}\n\n'
+                '[[item]]\nid = "rb"\nkind = "block"\n'
+                f'target = {json.dumps(str(long_dir / "CLAUDE.md"))}\nsource = {json.dumps(str(rule_b))}\n',
+                'short-long-blocks.toml',
+            )
+            res_b, plan_b = self.plan(spec_both)
+            self.assertEqual(res_b.returncode, 0, res_b.stderr)
+            self.assertEqual([s['action'] for s in plan_b['steps']], ['create_file', 'append_block'])
+
+        # An actual symlink/junction parent MUST still emit "via a symlinked parent directory"
+        link_parent = self.base / 'linked-client'
+        if os.name == 'nt':
+            import _winapi
+            _winapi.CreateJunction(str(long_dir), str(link_parent))
+            self.addCleanup(lambda: os.rmdir(link_parent) if link_parent.is_junction() else None)
+        else:
+            try:
+                link_parent.symlink_to(long_dir, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                return
+        spec_sym = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\nid = "ra"\nkind = "block"\n'
+            f'target = {json.dumps(str(long_dir / "AGENTS.md"))}\nsource = {json.dumps(str(rule_a))}\n\n'
+            '[[item]]\nid = "rb"\nkind = "block"\n'
+            f'target = {json.dumps(str(link_parent / "AGENTS.md"))}\nsource = {json.dumps(str(rule_b))}\n',
+            'sym-parent.toml',
+        )
+        res_sym, plan_sym = self.plan(spec_sym)
+        self.assertEqual(res_sym.returncode, 1)
+        self.assertEqual(plan_sym['steps'][1]['action'], 'refuse')
+        self.assertIn('via a symlinked parent directory', plan_sym['steps'][1]['reason'])
+
+    def test_ledger_owned_link_relinks_across_wheel_venv_upgrades_and_refuses_foreign_link(self):
+        venv1_skill = self.base / 'venv1/Lib/site-packages/core/skills/setup'
+        venv2_skill = self.base / 'venv2/Lib/site-packages/core/skills/setup'
+        venv3_skill = self.base / 'venv3/Lib/site-packages/core/skills/setup'
+        for idx, folder in enumerate((venv1_skill, venv2_skill, venv3_skill), start=1):
+            folder.mkdir(parents=True)
+            (folder / 'SKILL.md').write_text(f'wheel v{idx}\n', encoding='utf-8')
+
+        target = self.home / '.claude/skills/setup'
+        self.addCleanup(lambda: install_mod.remove_link(target) if install_mod.is_link(target) else None)
+
+        def make_spec(src, name):
+            return self.write_spec(
+                'schema_version = 2\n\n[[item]]\nid = "setup-claude"\nkind = "link"\ncreate_folder = true\n'
+                f'target = {json.dumps(str(target))}\nsource = {json.dumps(str(src))}\n',
+                name,
+            )
+
+        spec1 = make_spec(venv1_skill, 'venv1.toml')
+        self.assertEqual(self.apply(spec1).returncode, 0)
+        self.assertEqual((target / 'SKILL.md').read_text(encoding='utf-8'), 'wheel v1\n')
+
+        # Without --state, non-git wheel source cannot prove ownership -> refused
+        spec2 = make_spec(venv2_skill, 'venv2.toml')
+        res_no_state, plan_no_state = self.plan(spec2, use_state=False)
+        self.assertEqual(res_no_state.returncode, 1)
+        self.assertEqual(plan_no_state['steps'][0]['action'], 'refuse')
+
+        # With --state, ledger proves Brain installed target -> replace_link succeeds
+        res_v2, plan_v2 = self.plan(spec2, use_state=True)
+        self.assertEqual(res_v2.returncode, 0, res_v2.stderr)
+        self.assertEqual(plan_v2['steps'][0]['action'], 'replace_link')
+        self.assertEqual(self.apply(spec2, plan_v2['plan_hash'], use_state=True).returncode, 0)
+        self.assertEqual((target / 'SKILL.md').read_text(encoding='utf-8'), 'wheel v2\n')
+        self.assertFalse(self.status(check_drift=True)['has_drift'])
+
+        # Simulate old venv2 deleted before venv3 upgrade (dangling link owned by ledger)
+        shutil.rmtree(self.base / 'venv2')
+        spec3 = make_spec(venv3_skill, 'venv3.toml')
+        res_v3, plan_v3 = self.plan(spec3, use_state=True)
+        self.assertEqual(res_v3.returncode, 0, res_v3.stderr)
+        self.assertEqual(plan_v3['steps'][0]['action'], 'replace_link')
+        self.assertEqual(self.apply(spec3, plan_v3['plan_hash'], use_state=True).returncode, 0)
+        self.assertEqual((target / 'SKILL.md').read_text(encoding='utf-8'), 'wheel v3\n')
+
+        # If user replaces the link with their own custom folder link, ledger ownership fails and refuses
+        custom_skill = self.base / 'my-custom-setup'
+        custom_skill.mkdir()
+        install_mod.remove_link(target)
+        install_mod.make_link(target, custom_skill, True)
+        res_foreign, plan_foreign = self.plan(spec1, use_state=True)
+        self.assertEqual(res_foreign.returncode, 1)
+        self.assertEqual(plan_foreign['steps'][0]['action'], 'refuse')
+
     def test_state_subdir_junction_or_symlink_refuses_write_outside_state(self):
         target = self.home / '.claude/CLAUDE.md'
         target.write_text('# Existing\n', encoding='utf-8')

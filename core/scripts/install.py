@@ -124,21 +124,49 @@ def _valid_json_value(value, *, allow_v2=False):
     return isinstance(value, dict) and all(isinstance(k, str) and bool(k) and _valid_json_value(v, allow_v2=True) for k, v in value.items())
 
 
+def _flatten_json_settings(item_id, values, *, allow_v2):
+    exp = "a string, boolean, integer, list of strings or nested JSON object" if allow_v2 else "a string, boolean or integer"
+    flat = {}
+
+    def _add(dotted_key, val):
+        if dotted_key in flat:
+            raise Refusal(f"item {item_id}: duplicate setting {dotted_key!r}")
+        flat[dotted_key] = _clone_json(val)
+
+    def _walk_unquoted(prefix, mapping):
+        if not mapping:
+            raise Refusal(f"item {item_id}: setting {prefix!r} must be a non-empty table of dotted settings")
+        for subkey, subval in mapping.items():
+            full_key = f"{prefix}.{subkey}"
+            if not isinstance(subkey, str) or "." in subkey or not KEY.fullmatch(subkey):
+                raise Refusal(f"item {item_id}: setting {full_key!r} must be a dotted key with {exp} value")
+            if isinstance(subval, dict):
+                _walk_unquoted(full_key, subval)
+            else:
+                if not _valid_json_value(subval, allow_v2=True):
+                    raise Refusal(f"item {item_id}: setting {full_key!r} must be a dotted key with {exp} value")
+                _add(full_key, subval)
+
+    for key, value in values.items():
+        if not isinstance(key, str) or not KEY.fullmatch(key) or not _valid_json_value(value, allow_v2=allow_v2):
+            raise Refusal(f"item {item_id}: setting {key!r} must be a dotted key with {exp} value")
+        if allow_v2 and "." not in key and isinstance(value, dict):
+            _walk_unquoted(key, value)
+        else:
+            _add(key, value)
+    return flat
+
+
 def json_settings(item_id, entry, *, allow_string_lists=False):
     values = entry.get("set")
     if entry.get("source") is not None or not isinstance(values, dict) or not values:
         raise Refusal(f"item {item_id}: a json item needs a non-empty [item.set] table and no source")
-    for key, value in values.items():
-        if not isinstance(key, str) or not KEY.fullmatch(key) or not _valid_json_value(value, allow_v2=allow_string_lists):
-            exp = "a string, boolean, integer, list of strings or nested JSON object" if allow_string_lists else "a string, boolean or integer"
-            raise Refusal(f"item {item_id}: setting {key!r} must be a dotted key with {exp} value")
-    return {key: _clone_json(value) for key, value in values.items()}
+    return _flatten_json_settings(item_id, values, allow_v2=allow_string_lists)
 
 
 def load_spec(path):
     path = Path(path).resolve()
-    with path.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     schema_version = data.get("schema_version")
     if type(schema_version) is not int or schema_version not in (1, 2):
         raise Refusal("schema_version must be integer 1 or 2")
@@ -187,7 +215,7 @@ def load_spec(path):
             item["marker_style"] = marker_style or block_style_for_target(target)
             if not source.is_file() or source.stat().st_size > MAX_SOURCE:
                 raise Refusal(f"item {item_id}: source must be a file of at most {MAX_SOURCE} bytes")
-            text = source.read_bytes().decode("utf-8").replace("\r\n", "\n").strip("\n")
+            text = source.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").strip("\n")
             if f"BEGIN {MARKER}:" in text or f"END {MARKER}:" in text:
                 raise Refusal(f"item {item_id}: source must not contain managed-block markers")
             item["content"] = text + "\n"
@@ -384,7 +412,7 @@ def read_target(path):
         raise Refusal("target exists and is not a regular file")
     raw = path.read_bytes()
     try:
-        text = raw.decode("utf-8")
+        text = raw.removeprefix(b"\xef\xbb\xbf").decode("utf-8")
     except UnicodeDecodeError as error:
         raise Refusal("target is not UTF-8 text") from error
     crlf = "\r\n" in text
@@ -406,7 +434,7 @@ def _has_user_link_ancestor(path):
 def plan_missing_folders(target, create_folder, virtual):
     missing, cur = [], target.parent
     while not os.path.lexists(cur):
-        if cur in virtual or cur.parent == cur:
+        if _norm_path_key(cur) in virtual or cur.parent == cur:
             raise Refusal("target folder does not exist")
         missing.append(cur)
         cur = cur.parent
@@ -421,8 +449,23 @@ def plan_missing_folders(target, create_folder, virtual):
     return list(reversed(missing))
 
 
+def _canonical_nonlink_path(path):
+    p = Path(os.path.normpath(str(path)))
+    anc = p.parent
+    tail = [p.name]
+    while not os.path.lexists(anc) and anc.parent != anc:
+        tail.append(anc.name)
+        anc = anc.parent
+    if os.path.lexists(anc) and not _has_user_link_ancestor(anc):
+        base = anc.resolve()
+        for part in reversed(tail):
+            base = base / part
+        return base
+    return p
+
+
 def _norm_path_key(path):
-    return os.path.normcase(os.path.normpath(str(Path(path))))
+    return os.path.normcase(str(_canonical_nonlink_path(path)))
 
 
 def latest_ledger_record(ledger, kind, item_id, target):
@@ -437,6 +480,23 @@ def latest_ledger_record(ledger, kind, item_id, target):
     return None
 
 
+def _ledger_owns_link(ledger, item_id, target):
+    prev = latest_ledger_record(ledger, "link", item_id, target)
+    if prev is None or not prev.get("source"):
+        return False
+    try:
+        cur_link = link_text(target)
+    except OSError:
+        return False
+    rec_src = Path(prev["source"])
+    if _norm_path_key(cur_link) == _norm_path_key(rec_src):
+        return True
+    with suppress(OSError):
+        if cur_link.resolve() == rec_src.resolve():
+            return True
+    return False
+
+
 def _attach_planned_folders(result, missing):
     if missing:
         result["create_folder"] = str(missing[-1])
@@ -447,33 +507,39 @@ def _attach_planned_folders(result, missing):
 def plan_item(item, virtual=None, ledger=None):
     virtual = {} if virtual is None else virtual
     target = item["target"]
+    canon_target = _canonical_nonlink_path(target)
+    vkey = os.path.normcase(str(canon_target))
 
     def exists():
-        return target in virtual or os.path.lexists(target)
+        return vkey in virtual or os.path.lexists(target)
 
     def read():
-        if target in virtual:
-            if virtual[target][0] != "file":
+        if vkey in virtual:
+            if virtual[vkey][0] != "file":
                 raise Refusal("target exists and is not a regular file")
-            return virtual[target][1:]
+            return virtual[vkey][1:]
         return read_target(target)
 
     def remember(text, crlf):
-        virtual[target] = ("file", (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"), text, crlf)
+        virtual[vkey] = ("file", (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"), text, crlf)
 
     result = {"id": item["id"], "kind": item["kind"], "target": str(target)}
     if item["source"] is not None:
         result["source"] = str(item["source"])
     try:
-        literal_target = Path(os.path.normpath(str(target)))
         parent_real = target.parent.resolve()
         if item.get("source") is not None and parent_real.is_relative_to(Path(item["source"]).resolve()):
             raise Refusal("target parent resolves inside source")
         phys_key = ("__physical__", os.path.normcase(str(parent_real / target.name)))
+        has_link_anc = _has_user_link_ancestor(target.parent)
         prior = virtual.get(phys_key)
-        if prior is not None and os.path.normcase(str(prior)) != os.path.normcase(str(literal_target)):
-            raise Refusal("target resolves to the same physical path as another item via a symlinked parent directory")
-        virtual.setdefault(phys_key, literal_target)
+        if prior is not None:
+            prior_vkey, prior_has_link = prior
+            if prior_vkey != vkey:
+                if prior_has_link or has_link_anc:
+                    raise Refusal("target resolves to the same physical path as another item via a symlinked parent directory")
+                raise Refusal("target resolves to the same physical path as another item")
+        virtual.setdefault(phys_key, (vkey, has_link_anc))
 
         if item["kind"] == "json":
             result["settings"] = item["set"]
@@ -514,14 +580,14 @@ def plan_item(item, virtual=None, ledger=None):
                     remember(block_after(item, result["action"], text)[0], crlf)
         elif item["kind"] == "copy":
             result.update(source_sha256=item["source_sha256"], is_dir=item["is_dir"])
-            if target in virtual:
-                if virtual[target] != ("copy", item["source_sha256"], item["is_dir"]):
+            if vkey in virtual:
+                if virtual[vkey] != ("copy", item["source_sha256"], item["is_dir"]):
                     raise Refusal("target already exists and conflicts with an earlier item in this plan")
                 result["action"] = "unchanged"
             elif not os.path.lexists(target):
                 _attach_planned_folders(result, plan_missing_folders(target, item.get("create_folder", False), virtual))
                 result.update(action="create_copy", current_sha256=None)
-                virtual[target] = ("copy", item["source_sha256"], item["is_dir"])
+                virtual[vkey] = ("copy", item["source_sha256"], item["is_dir"])
             else:
                 if is_link(target):
                     raise Refusal("target is a symbolic link; refusing to replace it")
@@ -535,25 +601,25 @@ def plan_item(item, virtual=None, ledger=None):
                     prev = latest_ledger_record(ledger, "copy", item["id"], target)
                     if prev is not None and prev.get("installed_sha256") == current_sha and bool(prev.get("is_dir")) == item["is_dir"]:
                         result["action"] = "replace_copy"
-                        virtual[target] = ("copy", item["source_sha256"], item["is_dir"])
+                        virtual[vkey] = ("copy", item["source_sha256"], item["is_dir"])
                     elif ledger is None:
                         raise Refusal("target already exists and differs from source; pass --state to verify ownership before replacing")
                     else:
                         raise Refusal("copied target was edited by hand or not installed by Brain; resolve it before updating")
         else:
-            if target in virtual:
-                if virtual[target] != ("link", item["source"]):
+            if vkey in virtual:
+                if virtual[vkey] != ("link", item["source"]):
                     raise Refusal("target already exists and is not this link; it will not be replaced")
                 result["action"] = "unchanged"
             elif not os.path.lexists(target):
                 _attach_planned_folders(result, plan_missing_folders(target, item.get("create_folder", False), virtual))
                 result["action"] = "create_link"
-                virtual[target] = ("link", item["source"])
-            elif is_link(target) and target.resolve() == item["source"]:
+                virtual[vkey] = ("link", item["source"])
+            elif is_link(target) and target.exists() and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
-            elif is_link(target) and same_brain_item(target, item["source"]):
+            elif is_link(target) and (same_brain_item(target, item["source"]) or _ledger_owns_link(ledger, item["id"], target)):
                 result.update(action="replace_link", current_link=os.readlink(target))
-                virtual[target] = ("link", item["source"])
+                virtual[vkey] = ("link", item["source"])
             else:
                 raise Refusal("target already exists and is not this link; it will not be replaced")
     except Refusal as error:
@@ -591,7 +657,7 @@ def load_ledger(state):
     path = check_state_subpath(state, Path(state) / "ledger.json")
     if not path.exists():
         return {"runs": []}
-    ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(ledger, dict) or not isinstance(ledger.get("runs"), list):
         raise Refusal("install ledger must contain a runs list; restore a valid ledger first")
     for run in ledger["runs"]:
@@ -744,7 +810,8 @@ def apply_step(item, step, backups):
             if current != step["current_link"]:
                 raise Refusal("the link changed after the preview and will not be replaced")
             prev_type = "junction" if target.is_junction() else "symlink"
-            prev_dir = target.is_junction() or link_text(target).is_dir()
+            cur_target = link_text(target)
+            prev_dir = target.is_junction() or (cur_target.is_dir() if os.path.lexists(cur_target) else item["source"].is_dir())
             link_type = replace_link_with(target, item["source"], item["source"].is_dir(), previous_link=current, previous_link_type=prev_type, previous_is_dir=prev_dir)
             record.update(previous_link=current, previous_link_type=prev_type, previous_is_dir=prev_dir, link_type=link_type)
             return record
@@ -983,7 +1050,7 @@ def _current_source_sha(kind, source_raw):
         if kind == "block":
             if not source.is_file() or source.stat().st_size > MAX_SOURCE:
                 return None
-            return sha(source.read_bytes().decode("utf-8").replace("\r\n", "\n").strip("\n") + "\n")
+            return sha(source.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").strip("\n") + "\n")
         if not source.exists() or is_link(source):
             return None
         return compute_copy_sha256(source, max_file_bytes=MAX_SOURCE, max_total_bytes=MAX_COPY_TOTAL)
@@ -1073,7 +1140,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="show what would change; writes nothing")
     plan.add_argument("spec", type=Path)
-    plan.add_argument("--state", type=Path, help="optional install state folder to verify ownership of existing copy items")
+    plan.add_argument("--state", type=Path, help="optional install state folder to verify ownership of existing copy or link items")
     apply = commands.add_parser("apply", help="apply a previewed plan")
     apply.add_argument("spec", type=Path)
     apply.add_argument("--state", type=Path, required=True)

@@ -608,6 +608,111 @@ class PortableVaultV2Tests(unittest.TestCase):
         for client in ('claude', 'codex', 'cursor', 'opencode', 'pi'):
             self.assertIn(client, report['agents'])
 
+    def test_zero_flag_scaffold_and_bootstrap_use_configured_v2_vault_and_machines(self):
+        init_res = self.run_setup(
+            'init', '--vault', self.vault, '--format', 'v2', '--vault-name', 'Zero Flag Brain',
+            '--machines', self.machines, '--name', 'Ada Lovelace',
+            '--reading-language', 'en', '--reply-language', 'en', '--time-zone', 'UTC', '--apply',
+        )
+        self.assertEqual(init_res.returncode, 0, init_res.stderr)
+
+        pi_dir = self.base / 'pi-zero'
+        pi_dir.mkdir()
+        claude_dir = self.base / 'claude-zero'
+        claude_dir.mkdir()
+        env = dict(os.environ, UZIME_BRAIN_MACHINES=str(self.machines))
+        env.pop('UZIME_BRAIN_VAULT', None)
+        env.pop('UZIME_BRAIN_CONFIG', None)
+
+        with patch.dict(os.environ, env, clear=True):
+            # Zero-flag scaffold --example --apply resolves vault via machines.toml and copies all 6 example files
+            sc = self.run_setup('scaffold', '--example', '--apply')
+            self.assertEqual(sc.returncode, 0, sc.stderr)
+            self.assertTrue((self.vault / 'example/About this example.md').is_file())
+            self.assertTrue((self.vault / 'example/shelf/shelf.md').is_file())
+            self.assertTrue((self.vault / 'example/shelf/compiled/Shelf - Overview.md').is_file())
+            self.assertTrue((self.vault / 'example/shelf/notes/Shelf - Idea.md').is_file())
+
+            # Zero-flag bootstrap --with-mcp resolves both vault and machines.toml
+            boot = self.run_setup('bootstrap', '--claude-dir', claude_dir, '--pi-dir', pi_dir, '--with-mcp', '--copy')
+            self.assertEqual(boot.returncode, 0, boot.stderr)
+            report = json.loads(boot.stdout)
+            self.assertEqual(Path(report['vault']).resolve(), self.vault.resolve())
+            self.assertEqual(Path(report['machines']).resolve(), self.machines.resolve())
+            self.assertEqual(Path(report['mcp']['vault']).resolve(), self.vault.resolve())
+            self.assertEqual(Path(report['mcp']['machines']).resolve(), self.machines.resolve())
+            self.assertIn('brain install rollback', report['rollback'])
+
+    def test_wheel_mode_defaults_to_copy_allows_explicit_link_and_never_falls_back_to_site_packages_vault(self):
+        fake_pkg = self.base / 'fake-site-packages'
+        (fake_pkg / 'core/skills/setup').mkdir(parents=True)
+        (fake_pkg / 'core/skills/setup/SKILL.md').write_text('---\nname: setup\n---\n', encoding='utf-8')
+        (fake_pkg / 'core/agents').mkdir(parents=True)
+        (fake_pkg / 'core/agents/brain-reviewer.md').write_text('---\nname: brain-reviewer\n---\n', encoding='utf-8')
+        (fake_pkg / 'core/scripts').mkdir(parents=True)
+        (fake_pkg / 'core/scripts/mcp.py').write_text('# stub\n', encoding='utf-8')
+
+        empty_home = self.base / 'wheel-home'
+        empty_home.mkdir()
+        pi_dir = self.base / 'wheel-pi'
+        pi_dir.mkdir()
+        env = dict(os.environ, HOME=str(empty_home), USERPROFILE=str(empty_home), UZIME_BRAIN_MACHINES='')
+        env.pop('UZIME_BRAIN_VAULT', None)
+        env.pop('UZIME_BRAIN_CONFIG', None)
+
+        with patch.object(setup_mod, 'PRODUCT', fake_pkg), \
+                patch.object(setup_mod, 'SKILLS', fake_pkg / 'core/skills'), \
+                patch.object(setup_mod, 'AGENTS', fake_pkg / 'core/agents'), \
+                patch.dict(os.environ, env, clear=True):
+            # Unconfigured zero-flag bootstrap & scaffold in wheel mode refuse instead of targeting site-packages/vault
+            r_boot = self.run_setup('bootstrap', '--pi-dir', pi_dir)
+            self.assertEqual(r_boot.returncode, 2)
+            self.assertIn('pass --vault <dir> or configure default_vault', r_boot.stderr)
+            self.assertFalse((fake_pkg / 'vault').exists())
+
+            r_scaf = self.run_setup('scaffold')
+            self.assertEqual(r_scaf.returncode, 2)
+            self.assertIn('pass --vault <dir> or configure default_vault', r_scaf.stderr)
+
+            # With --vault, wheel bootstrap defaults skill_mode & agent_mode to copy
+            r_def = self.run_setup('bootstrap', '--vault', self.vault, '--pi-dir', pi_dir)
+            self.assertEqual(r_def.returncode, 0, r_def.stderr)
+            rep_def = json.loads(r_def.stdout)
+            self.assertEqual(rep_def['modes'], {'skills': 'copy', 'agents': 'copy', 'agent_mode_reason': 'wheel_install_default'})
+
+            # Explicit --link in wheel mode uses link mode for skills
+            r_lnk = self.run_setup('bootstrap', '--vault', self.vault, '--pi-dir', pi_dir, '--link')
+            self.assertEqual(r_lnk.returncode, 0, r_lnk.stderr)
+            rep_lnk = json.loads(r_lnk.stdout)
+            self.assertEqual(rep_lnk['modes']['skills'], 'link')
+
+            # Combining --copy and --link is rejected
+            r_both = self.run_setup('bootstrap', '--vault', self.vault, '--pi-dir', pi_dir, '--copy', '--link')
+            self.assertEqual(r_both.returncode, 2)
+            self.assertIn('cannot combine --copy and --link', r_both.stderr)
+
+    def test_scaffold_example_raises_when_example_notes_missing_and_machines_binding_handles_bom_and_spaces(self):
+        empty_notes = self.base / 'empty-example-notes'
+        empty_notes.mkdir()
+        with patch.object(setup_mod, 'EXAMPLE_NOTES', empty_notes):
+            with self.assertRaises(ValueError):
+                setup_mod.scaffold_files(True, include_base=True)
+
+        # BOM-prefixed brain.toml + BOM-prefixed machines.toml with trailing spaces (no # comment)
+        (self.vault / 'brain.toml').write_bytes(
+            b'\xef\xbb\xbfschema_version = 2\n[vault]\nname = "BOM Vault"\nid = "bom-vault"\n'
+            b'[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n[repos]\n'
+        )
+        self.machines.parent.mkdir(parents=True, exist_ok=True)
+        self.machines.write_bytes(b'\xef\xbb\xbfschema_version = 1   \n\n[vaults.bom-vault]   \n\n[repos]\n')
+
+        synced = setup_mod._sync_v2_machines_binding(self.vault, self.machines, apply=True)
+        self.assertEqual(synced['action'], 'update')
+        self.assertFalse(self.machines.read_bytes().startswith(b'\xef\xbb\xbf'))
+        parsed = tomllib.loads(self.machines.read_text(encoding='utf-8'))
+        self.assertEqual(Path(parsed['default_vault']).resolve(), self.vault.resolve())
+        self.assertEqual(Path(parsed['vaults']['bom-vault']['path']).resolve(), self.vault.resolve())
+
 
 class LiveStalenessDemoTests(unittest.TestCase):
     def test_live_staleness_json_human_formatting_and_cp1252_turkish_stdio(self):

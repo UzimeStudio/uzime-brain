@@ -10,9 +10,9 @@ https://github.com/engindemirog/ai-native-engineering-workspace
 
 The Project Start interview order (core/skills/project-start), the gated
 process it writes into a project (core/skills/project-start/templates/docs/process.md
-and the new-feature, feature-analyze, feature-plan, feature-build,
-feature-review, feature-verify, change-request and fix-bug skills) and several
-pilot lessons are adapted from ANEW, which is distributed under this license:
+and the build-feature, brain-review and fix-bug skills (consolidated in 0.2.0
+from the 0.1.0 stage skills)) and several pilot lessons are adapted from ANEW,
+which is distributed under this license:
 
 MIT License
 
