@@ -1,4 +1,4 @@
-import argparse, datetime, json, os, re, sys, tomllib
+import argparse, datetime, json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
@@ -60,6 +60,12 @@ def _resolve_repo_paths(project_path):
 
 
 def _match_vault_repo(repo_root, common_dir, *, config_path=None, vault_path=None, machines_path=None):
+    if config_path is not None and brain_config._is_blank_path(config_path):
+        raise ValueError("config path must be a non-empty path")
+    if vault_path is not None and brain_config._is_blank_path(vault_path):
+        raise ValueError("vault path must be a non-empty path")
+    if machines_path is not None and machines_path is not False and brain_config._is_blank_path(machines_path):
+        raise ValueError("machines_path must be a non-empty path")
     if config_path is not None or vault_path is not None:
         target = Path(config_path if config_path is not None else vault_path).expanduser()
         if config_path is None and target.is_dir() and not is_link(target):
@@ -75,8 +81,8 @@ def _match_vault_repo(repo_root, common_dir, *, config_path=None, vault_path=Non
         vroot = Path(vault_path).expanduser().resolve() if vault_path is not None else Path(loaded.get("vault_root", cfg_path.parent)).resolve()
     else:
         ctx = brain_config.resolve_runtime_context(machines=machines_path, cwd=repo_root)
-        explicit_env = any(os.environ.get(k) for k in ("UZIME_BRAIN_CONFIG", "UZIME_BRAIN_VAULT", "UZIME_BRAIN_MACHINES"))
-        if ctx["config_error"] is not None and (machines_path is not None or explicit_env):
+        explicit_env = brain_config.has_explicit_override(machines=machines_path)
+        if ctx["config_error"] is not None and (explicit_env or ctx["config_error"] == brain_config.SYMLINK_CONFIG_ERROR):
             raise ValueError(ctx["config_error"])
         if (loaded := ctx["config"]) is None:
             return None
@@ -326,7 +332,7 @@ def draft_path(project_path, slug, *, config_path=None, vault_path=None, machine
     if not (safe_slug := slugify(slug, max_len=64, fallback="")):
         raise ValueError("slug must contain at least one ASCII letter or digit")
     if today is None:
-        date_str = datetime.date.today().isoformat()
+        date_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     elif isinstance(today, datetime.datetime):
         date_str = today.date().isoformat()
     elif isinstance(today, datetime.date):
@@ -395,7 +401,7 @@ def main(argv=None):
         cmd = sub.add_parser(name)
         cmd.add_argument("project", type=Path, nargs="?", default=Path("."))
         for flag in ("--config", "--vault", "--machines"):
-            cmd.add_argument(flag, type=Path, default=None)
+            cmd.add_argument(flag, default=None)
         cmd.add_argument("--brief", action="store_true") if name == "status" else cmd.add_argument("--slug", required=True)
         cmd.add_argument("--json", action="store_true", dest="as_json")
     init_cmd = sub.add_parser("init-local")
@@ -413,7 +419,7 @@ def main(argv=None):
         elif args.command == "init-local":
             res = init_local(args.project, apply=args.apply)
             print(json.dumps(res, indent=2, ensure_ascii=False, sort_keys=True) if args.as_json else f"{res['status']}: {res['savepoints_dir']} ({len(res['actions'])} action(s))")
-    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+    except (OSError, ValueError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0

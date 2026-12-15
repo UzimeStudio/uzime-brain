@@ -651,6 +651,7 @@ project_root = {json.dumps(vault_ws.as_posix())}
         with tempfile.TemporaryDirectory() as outside_tmp:
             outside = Path(outside_tmp).resolve()
             fake_product = outside / "product"
+            (fake_product / ".git").mkdir(parents=True)
             (fake_product / "vault").mkdir(parents=True)
             (fake_product / "vault/README.md").write_text("# Unconfigured product vault\n", encoding="utf-8")
             unmapped_cwd = outside / "scratch"
@@ -826,6 +827,67 @@ path = {json.dumps(work_vault.as_posix())}
             ctx_dir_cfg = config_mod.resolve_runtime_context(config=self.vault, cwd=ext_alpha, product_root=fake_product)
             self.assertEqual(ctx_dir_cfg["vault_root"], self.vault)
             self.assertEqual(ctx_dir_cfg["config_path"], self.brain)
+
+            # Wheel install in site-packages (no .git) never leaks site-packages/vault when unconfigured
+            wheel_product = outside / "site-packages"
+            wheel_product.mkdir()
+            ctx_wheel = config_mod.resolve_runtime_context(
+                cwd=unmapped_cwd, product_root=wheel_product, machines=False
+            )
+            self.assertIsNone(ctx_wheel["vault_root"])
+            self.assertIsNone(ctx_wheel["config_error"])
+
+    def test_git_bash_home_utf8_bom_whitespace_envs_and_broken_config_no_parent_exposure(self):
+        # 1) Windows Git Bash nonexistent POSIX HOME falls back to USERPROFILE
+        default_m = self.isolated_home / ".config/uzime-brain/machines.toml"
+        default_m.parent.mkdir(parents=True, exist_ok=True)
+        default_m.write_bytes(
+            b"\xef\xbb\xbf"
+            + (
+                f"schema_version = 1\ndefault_vault = {json.dumps(self.vault.as_posix())}\n\n"
+                f"[vaults.studio-main]\npath = {json.dumps(self.vault.as_posix())}\n\n"
+                f"[repos.alpha]\npath = {json.dumps(self.alpha.as_posix())}\n"
+            ).encode("utf-8")
+        )
+        # UTF-8 BOM on brain.toml and Me.local.md (line-1 Reading language mismatch)
+        self.brain.write_bytes(b"\xef\xbb\xbf" + BRAIN_TOML.encode("utf-8"))
+        (self.vault / "Me.local.md").write_bytes(b"\xef\xbb\xbf- Reading language: tr\n- Reply language: en\n")
+
+        with mock.patch.object(config_mod.os, "name", "nt"), mock.patch.dict(
+            os.environ,
+            {"HOME": "/c/nonexistent-gitbash-home", "USERPROFILE": str(self.isolated_home)},
+            clear=False,
+        ):
+            cand = config_mod._default_machines_candidate()
+            self.assertEqual(cand.resolve(), default_m.resolve())
+            outside_cwd = self.base / "unmapped-cwd"
+            outside_cwd.mkdir()
+            ctx = config_mod.resolve_runtime_context(cwd=outside_cwd)
+            self.assertIsNone(ctx["config_error"])
+            self.assertEqual(ctx["vault_root"], self.vault)
+            self.assertEqual(ctx["config"]["repos"], {"alpha": self.alpha})
+
+        warnings = config_mod.identity_warnings(self.brain, {"reading_language": "en", "reply_language": "en", "time_zone": "UTC"})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Reading language", warnings[0])
+
+        # BOM v1 vault.toml also loads cleanly
+        v1_bom = self.base / "bom-v1.toml"
+        v1_bom.write_bytes(b"\xef\xbb\xbf" + V1_TOML.encode("utf-8"))
+        self.assertEqual(config_mod.load_config(v1_bom)["schema_version"], 1)
+
+        # 2) Whitespace-only UZIME_BRAIN_{VAULT,CONFIG,MACHINES} rejected
+        for env_key in ("UZIME_BRAIN_VAULT", "UZIME_BRAIN_CONFIG", "UZIME_BRAIN_MACHINES"):
+            with self.subTest(env_key=env_key), mock.patch.dict(os.environ, {env_key: "   "}, clear=False):
+                bad_ctx = config_mod.resolve_runtime_context(cwd=self.base)
+                self.assertIsNotNone(bad_ctx["config_error"])
+                self.assertIn("must be a non-empty path", bad_ctx["config_error"])
+
+        # 3) Missing or symlinked explicit --config NEVER exposes raw_cfg.parent as vault_root
+        missing_cfg = self.isolated_home / "typo_brain.toml"
+        ctx_typo = config_mod.resolve_runtime_context(config=missing_cfg, machines=False)
+        self.assertIsNotNone(ctx_typo["config_error"])
+        self.assertIsNone(ctx_typo["vault_root"])
 
 
 if __name__ == "__main__":

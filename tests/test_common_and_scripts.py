@@ -382,6 +382,35 @@ class CommonModuleTests(unittest.TestCase):
                         self.assertIsNone(d_meta)
                         self.assertEqual(d_err, "frontmatter keys must be unique strings")
 
+    def test_canonical_version_constant_and_stdlib_yaml_surrogate_and_scalar_parity(self):
+        self.assertEqual(getattr(_common, "__version__", None), "0.2.0")
+
+        surrogate_note = "---\ntitle: \"Poison \\uD800\"\n---\nBody.\n"
+        empty_maps_note = "---\nextra: {}\nspaced: {  }\nurl: https://example.com\ntask: repo-file:TODO.md\n---\nBody.\n"
+        unquoted_colon_notes = (
+            "---\ntitle: Project: Overview\n---\nBody.\n",
+            "---\ntitle: Trailing:\n---\nBody.\n",
+        )
+        for disable_yaml in (False, True):
+            with self.subTest(disable_yaml=disable_yaml):
+                ctx = patch.dict(sys.modules, {"yaml": None}) if disable_yaml else redirect_stderr(io.StringIO())
+                with ctx:
+                    s_meta, s_err = _common.parse_frontmatter_checked(surrogate_note)
+                    self.assertIsNone(s_meta)
+                    self.assertIsNotNone(s_err)
+
+                    m_meta, m_err = _common.parse_frontmatter_checked(empty_maps_note)
+                    self.assertIsNone(m_err)
+                    self.assertEqual(m_meta["extra"], {})
+                    self.assertEqual(m_meta["spaced"], {})
+                    self.assertEqual(m_meta["url"], "https://example.com")
+                    self.assertEqual(m_meta["task"], "repo-file:TODO.md")
+
+                    for bad_colon in unquoted_colon_notes:
+                        c_meta, c_err = _common.parse_frontmatter_checked(bad_colon)
+                        self.assertIsNone(c_meta, bad_colon)
+                        self.assertIsNotNone(c_err, bad_colon)
+
 
 class PickRefactorTests(unittest.TestCase):
     def setUp(self):
@@ -562,6 +591,57 @@ class SourcesCacheAndSelectorTests(unittest.TestCase):
         self.assertEqual(result["source_commit"], digit_sha)
         # Reaches git baseline lookup instead of failing YAML int type validation
         self.assertEqual(result["reasons"], ["baseline commit is unavailable in the mapped repository"])
+
+    def test_select_notes_scans_sibling_wisdom_deduplicates_dotdot_and_resolves_8dot3(self):
+        wisdom_dir = self.vault / "wisdom/patterns"
+        wisdom_dir.mkdir(parents=True)
+        backed_w = wisdom_dir / "BackedRule.md"
+        backed_w.write_text(
+            f"---\ntitle: BackedRule\ntype: wisdom\nrepo: alpha\nsource_paths: [a1.py]\n"
+            f"source_commit: {self.head_a}\nverified_on: 2026-11-01\n---\nBody.\n",
+            encoding="utf-8",
+        )
+        plain_w = wisdom_dir / "PlainRule.md"
+        plain_w.write_text("---\ntitle: PlainRule\ntype: wisdom\n---\nBody.\n", encoding="utf-8")
+
+        all_res = run_script("sources.py", self.config_path, "--projects", self.projects)
+        self.assertEqual(all_res.returncode, 0, all_res.stderr)
+        payload = json.loads(all_res.stdout)
+        self.assertEqual({Path(r["note"]).name for r in payload["results"]}, {"A1.md", "A2.md", "B1.md", "BackedRule.md"})
+        self.assertEqual({Path(s["note"]).name for s in payload["skipped"]}, {"PlainRule.md"})
+
+        # Passing compiled/../compiled/A1.md alongside --projects must deduplicate to a single A1.md entry
+        dotdot_a1 = self.projects / "alpha/compiled/../compiled/A1.md"
+        cfg = sources_mod.load_config(self.config_path)
+        deduped = sources_mod._select_notes(cfg, [dotdot_a1], self.projects, "alpha")
+        self.assertEqual([p.name for p in deduped].count("A1.md"), 1)
+        self.assertEqual({p.name for p in deduped}, {"A1.md", "A2.md", "BackedRule.md"})
+
+        if os.name == "nt":
+            import ctypes
+
+            long_vault = self.base / "VeryLongVaultDirectoryForShortPathTest"
+            long_projects = long_vault / "projects"
+            long_compiled = long_projects / "alpha/compiled"
+            long_compiled.mkdir(parents=True)
+            long_note = self._write_note(long_compiled / "ShortCheck.md", "alpha", "a1.py", self.head_a)
+            buf = ctypes.create_unicode_buffer(512)
+            rc = ctypes.windll.kernel32.GetShortPathNameW(str(long_compiled), buf, 512)
+            if rc and Path(buf.value) != long_compiled:
+                short_compiled = Path(buf.value)
+                self.assertEqual(
+                    sources_mod.note_repo_ids(
+                        None,
+                        note_path=short_compiled / "Broken.md",
+                        projects_root=long_projects.resolve(),
+                    ),
+                    {"alpha"},
+                )
+                short_selected = sources_mod._select_notes(
+                    cfg, [short_compiled / "ShortCheck.md"], long_projects, "alpha"
+                )
+                self.assertEqual(len(short_selected), 1)
+                self.assertEqual(short_selected[0], long_note.resolve())
 
 
 class MigrateRefactorTests(unittest.TestCase):

@@ -283,6 +283,69 @@ sys.exit(pick.main())
             self.assertIn('symbolic link', refused.stderr)
             self.assertEqual(list(outside_dir.iterdir()), [])
 
+    def test_uzime_brain_machines_empty_disables_default_and_worktree_resolve_and_bom(self):
+        fake_home = self.base / 'fake-home-empty'
+        default_machines = fake_home / '.config/uzime-brain/machines.toml'
+        default_machines.parent.mkdir(parents=True)
+        default_machines.write_text(
+            f'schema_version = 1\n[repos.my-app]\npath = {json.dumps(self.app.as_posix())}\n',
+            encoding='utf-8',
+        )
+        brain = self.vault / 'brain.toml'
+        brain.write_bytes(
+            b'\xef\xbb\xbf'
+            + (
+                'schema_version = 2\n\n[vault]\nname = "Studio"\nid = "studio-main"\n\n'
+                '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n'
+            ).encode('utf-8')
+        )
+        # 1) UZIME_BRAIN_MACHINES="" must NOT fall back to ~/.config/uzime-brain/machines.toml
+        disabled_env = dict(os.environ, HOME=str(fake_home), USERPROFILE=str(fake_home), UZIME_BRAIN_MACHINES='')
+        refused_empty = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--id', 'extra', '--path', str(self.app)],
+            cwd=self.base, capture_output=True, text=True, env=disabled_env,
+        )
+        self.assertEqual(refused_empty.returncode, 2)
+        self.assertIn('UZIME_BRAIN_MACHINES', refused_empty.stderr)
+
+        # 2) Explicit --machines with BOM machines.toml & BOM brain.toml succeeds and strips BOM on rewrite
+        bom_machines = self.base / 'bom-machines.toml'
+        bom_machines.write_bytes(b'\xef\xbb\xbfschema_version = 1\n')
+        mapped = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--machines', str(bom_machines), '--id', 'my-app', '--path', str(self.app), '--apply'],
+            cwd=self.base, capture_output=True, text=True, env=disabled_env,
+        )
+        self.assertEqual(mapped.returncode, 0, mapped.stderr)
+        self.assertFalse(bom_machines.read_bytes().startswith(b'\xef\xbb\xbf'))
+        self.assertFalse(brain.read_bytes().startswith(b'\xef\xbb\xbf'))
+        self.assertEqual(load_config(brain, machines_path=bom_machines)['repos']['my-app'], self.app)
+
+        # 3) pick.py resolve inside a linked git worktree of a mapped repo resolves cleanly
+        mapped_nested = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(brain), '--machines', str(bom_machines), '--id', 'tool-two', '--path', str(self.nested), '--apply'],
+            cwd=self.base, capture_output=True, text=True, env=disabled_env,
+        )
+        self.assertEqual(mapped_nested.returncode, 0, mapped_nested.stderr)
+        subprocess.run(
+            ['git', '-C', str(self.nested), '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', 'add', '-A'],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ['git', '-C', str(self.nested), '-c', 'user.name=T', '-c', 'user.email=t@e.invalid', 'commit', '-m', 'init'],
+            check=True, capture_output=True,
+        )
+        wt = self.base / 'tool-worktree'
+        subprocess.run(['git', '-C', str(self.nested), 'worktree', 'add', '--quiet', '-b', 'wt-br', str(wt)], check=True, capture_output=True)
+        (wt / 'sub').mkdir()
+        wt_res = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'resolve', str(brain), '--machines', str(bom_machines), '--cwd', str(wt / 'sub')],
+            cwd=self.base, capture_output=True, text=True,
+        )
+        self.assertEqual(wt_res.returncode, 0, wt_res.stderr)
+        wt_payload = json.loads(wt_res.stdout)
+        self.assertEqual(wt_payload['id'], 'tool-two')
+        self.assertEqual(wt_payload['relative'], 'sub')
+
 
 if __name__ == '__main__':
     unittest.main()

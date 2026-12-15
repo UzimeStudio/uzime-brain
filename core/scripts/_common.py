@@ -9,6 +9,7 @@ import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+__version__ = "0.2.0"
 PRODUCT = Path(__file__).resolve().parents[2]
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL_RE = re.compile(r"[a-z0-9]{1,16}")
@@ -430,12 +431,31 @@ def get_unique_safe_loader(raw_string_keys=()):
     return UniqueSafeLoader
 
 
+def _contains_lone_surrogate(text: str) -> bool:
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _reject_lone_surrogates(value) -> None:
+    if isinstance(value, str):
+        if _contains_lone_surrogate(value):
+            raise ValueError("invalid Unicode escape in YAML frontmatter")
+    elif isinstance(value, list):
+        for item in value:
+            _reject_lone_surrogates(item)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(k, str) and _contains_lone_surrogate(k):
+                raise ValueError("invalid Unicode escape in YAML frontmatter")
+            _reject_lone_surrogates(v)
+
+
 def parse_frontmatter(raw_yaml, *, raw_string_keys=()):
     import yaml
 
     data = yaml.load(raw_yaml, Loader=get_unique_safe_loader(raw_string_keys))
     if not isinstance(data, dict):
         raise ValueError("frontmatter must be a mapping")
+    _reject_lone_surrogates(data)
     return data
 
 
@@ -507,10 +527,15 @@ def _unescape_double_quoted_yaml(value: str) -> str:
     try:
         decoded = json.loads(value)
         if isinstance(decoded, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in decoded):
+                raise ValueError("invalid Unicode escape in YAML frontmatter")
             return decoded
     except json.JSONDecodeError:
         pass
-    return _YAML_ESCAPE_RE.sub(_replace_yaml_escape, inner)
+    decoded = _YAML_ESCAPE_RE.sub(_replace_yaml_escape, inner)
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in decoded):
+        raise ValueError("invalid Unicode escape in YAML frontmatter")
+    return decoded
 
 
 def _unquote_single_quoted_yaml(value: str) -> str:
@@ -607,6 +632,12 @@ def _parse_yaml_scalar(raw: str, *, preserve_raw_string: bool = False):
         if not value.endswith("]"):
             raise ValueError("unclosed flow sequence in YAML frontmatter")
         return _parse_yaml_flow_list(value[1:-1])
+    if value[0] == "{":
+        if value.endswith("}") and not value[1:-1].strip():
+            return {}
+        raise ValueError("unsupported or unclosed flow mapping in YAML frontmatter")
+    if ": " in value or ":\t" in value or value.endswith(":"):
+        raise ValueError("unquoted mapping colon is not permitted in YAML plain scalar")
     if value in ("true", "True", "TRUE"):
         return True
     if value in ("false", "False", "FALSE"):
@@ -793,6 +824,7 @@ def _parse_frontmatter_stdlib(raw_yaml: str, *, raw_string_keys=()) -> dict:
     result, next_idx = _parse_yaml_mapping(entries, 0, 0, key_set)
     if next_idx != len(entries):
         raise ValueError("unexpected indentation in YAML frontmatter")
+    _reject_lone_surrogates(result)
     return result
 
 

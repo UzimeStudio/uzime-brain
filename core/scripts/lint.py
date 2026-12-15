@@ -310,7 +310,8 @@ def _resolve_supersedes_entry(item, raw_target, by_abs_path, by_key):
     normalized = inner.replace("\\", "/").lstrip("./")
     for key in (inner, normalized):
         if key in by_key:
-            return set(by_key[key]), True
+            others = set(by_key[key]) - {item["label"]}
+            return (others if others else set(by_key[key])), True
     return set(), looks_local
 
 
@@ -464,14 +465,14 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
 def main(argv=None):
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Resolve project notes through an explicit local or portable repository map")
-    parser.add_argument("config", type=Path)
+    parser.add_argument("config")
     parser.add_argument("projects", type=Path, help="Project-note directory; only its Markdown files are inspected")
-    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    parser.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     parser.add_argument("--wisdom", type=Path, default=None, help="Optional wisdom-note directory to lint alongside projects (auto-discovered at <vault>/wisdom when omitted)")
     args = parser.parse_args(argv)
     try:
         report = lint_projects(args.config, args.projects, wisdom_path=args.wisdom, machines_path=args.machines)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot lint repository mappings: {error}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))

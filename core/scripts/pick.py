@@ -18,10 +18,11 @@ from _common import (
     configure_utf8_stdio,
     first_link_ancestor,
     is_link,
+    run_git,
     slugify,
     toml_basic_string,
 )
-from config import _default_machines_candidate, load_config, load_machines, resolve_vault_config
+from config import _default_machines_candidate, load_config, load_machines, match_repo_for_cwd, resolve_vault_config
 
 _ENV_LINKS = frozenset(
     anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
@@ -41,7 +42,8 @@ def find_repositories(root, depth):
     while queue and len(found) < LIMIT:
         folder, level = queue.popleft()
         try:
-            entries = sorted(os.scandir(folder), key=lambda entry: entry.name)
+            with os.scandir(folder) as it:
+                entries = sorted(it, key=lambda entry: entry.name)
         except OSError:
             continue
         for entry in entries:
@@ -107,15 +109,20 @@ def relative_or_absolute(path, root):
 
 def _resolve_target_machines(explicit_machines):
     if explicit_machines is not None:
-        if isinstance(explicit_machines, str) and not explicit_machines.strip():
+        if (isinstance(explicit_machines, str) and not explicit_machines.strip()) or (
+            isinstance(explicit_machines, Path) and not str(explicit_machines).strip()
+        ):
             raise ValueError("machines_path must be a non-empty path")
         return Path(explicit_machines).expanduser().absolute(), False
     env_val = os.environ.get("UZIME_BRAIN_MACHINES")
     if env_val is not None:
-        if env_val != "" and not env_val.strip():
+        if env_val == "":
+            raise ValueError(
+                "UZIME_BRAIN_MACHINES is empty, which disables default machines.toml discovery; pass --machines PATH explicitly"
+            )
+        if not env_val.strip():
             raise ValueError("machines_path must be a non-empty path")
-        if env_val.strip():
-            return Path(env_val).expanduser().absolute(), True
+        return Path(env_val).expanduser().absolute(), True
     return _default_machines_candidate().absolute(), True
 
 
@@ -135,8 +142,7 @@ def _check_machines_link_safety(raw_machines: Path) -> Path:
 
 def cmd_map(args):
     config_path, _ = resolve_vault_config(args.config)
-    with config_path.open("rb") as stream:
-        raw_cfg = tomllib.load(stream)
+    raw_cfg = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
     is_v2 = raw_cfg.get("schema_version") is not True and raw_cfg.get("schema_version") == 2
     machines_path = None
     raw_machines = None
@@ -214,13 +220,13 @@ def cmd_map(args):
     orig_brain = config_path.read_bytes() if needs_brain_declare else None
     try:
         if existed:
-            text = orig_target.decode("utf-8")
+            text = orig_target.decode("utf-8-sig")
             separator = "" if not text or text.endswith("\n") else "\n"
             atomic_write(target, (text + separator + entry).encode("utf-8"))
         else:
             atomic_write(target, new_machines_content.encode("utf-8"))
         if needs_brain_declare:
-            b_text = orig_brain.decode("utf-8")
+            b_text = orig_brain.decode("utf-8-sig")
             b_sep = "" if not b_text or b_text.endswith("\n") else "\n"
             atomic_write(config_path, (b_text + b_sep + brain_entry).encode("utf-8"))
         reloaded = load_config(config_path, machines_path=machines_path) if is_v2 else load_config(config_path)
@@ -264,20 +270,22 @@ def cmd_resolve(args):
         print(json.dumps(report, indent=2))
         return 0
     cwd = Path(args.cwd if args.cwd is not None else ".").expanduser().resolve()
-    matches = [
-        (len(repo_path.parts), repo_id, repo_path)
-        for repo_id, repo_path in config["repos"].items()
-        if cwd.is_relative_to(repo_path)
-    ]
-    if not matches:
+    repo_id, repo_path = match_repo_for_cwd(config, cwd)
+    if repo_id is None or repo_path is None:
         raise ValueError(f"{cwd} is not inside any mapped repository")
-    _, repo_id, repo_path = max(matches, key=lambda item: (item[0], item[1]))
+    wt_root = None
+    if cwd.is_relative_to(repo_path):
+        relative = cwd.relative_to(repo_path).as_posix()
+    else:
+        top = run_git(cwd, "rev-parse", "--show-toplevel", timeout=10)
+        wt_root = Path(top.stdout.strip()).resolve() if top.returncode == 0 and top.stdout.strip() else None
+        relative = cwd.relative_to(wt_root).as_posix() if (wt_root is not None and cwd.is_relative_to(wt_root)) else "."
     report = {
         "id": repo_id,
         "path": str(repo_path),
         "cwd": str(cwd),
-        "relative": cwd.relative_to(repo_path).as_posix(),
-        "has_process": (repo_path / "docs/process.md").is_file(),
+        "relative": relative,
+        "has_process": (repo_path / "docs/process.md").is_file() or (wt_root is not None and (wt_root / "docs/process.md").is_file()),
     }
     print(json.dumps(report, indent=2))
     return 0
@@ -288,25 +296,25 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="List local Git repositories under the project root and map a chosen one")
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="show candidate repositories; reads folder names only, writes nothing")
-    listing.add_argument("config", type=Path)
-    listing.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    listing.add_argument("config")
+    listing.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     listing.add_argument("--depth", type=int, default=2, choices=range(1, 5), metavar="1-4")
     mapping = commands.add_parser("map", help="append one repository entry to vault.toml or machines.toml (dry run unless --apply)")
-    mapping.add_argument("config", type=Path)
-    mapping.add_argument("--machines", type=Path, default=None, help="Optional machines.toml target when config is brain.toml (defaults to UZIME_BRAIN_MACHINES or ~/.config/uzime-brain/machines.toml)")
+    mapping.add_argument("config")
+    mapping.add_argument("--machines", default=None, help="Optional machines.toml target when config is brain.toml (defaults to UZIME_BRAIN_MACHINES or ~/.config/uzime-brain/machines.toml)")
     mapping.add_argument("--id", required=True)
     mapping.add_argument("--path", required=True)
     mapping.add_argument("--apply", action="store_true")
     resolve = commands.add_parser("resolve", help="resolve a mapped repository by id or working directory; writes nothing")
-    resolve.add_argument("config", type=Path)
-    resolve.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    resolve.add_argument("config")
+    resolve.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     target = resolve.add_mutually_exclusive_group()
     target.add_argument("--id", help="mapped repository id from vault.toml or machines.toml")
     target.add_argument("--cwd", type=Path, help="directory inside a mapped repository (defaults to current directory)")
     args = parser.parse_args(argv)
     try:
         return {"list": cmd_list, "map": cmd_map, "resolve": cmd_resolve}[args.command](args)
-    except (OSError, ValueError, UnicodeDecodeError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, UnicodeDecodeError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as error:
         print(f"Cannot run picker command: {error}", file=sys.stderr)
         return 2
 

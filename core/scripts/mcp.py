@@ -7,12 +7,12 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _common import has_symlink_ancestor, is_link, iter_markdown_notes, parse_frontmatter_checked, resolve_within_root  # noqa: E402
+from _common import __version__, has_symlink_ancestor, is_link, iter_markdown_notes, parse_frontmatter_checked, resolve_within_root  # noqa: E402
 import config as config_mod  # noqa: E402
 from savepoint import get_savepoint_status  # noqa: E402
 from search import _import_sources, load_vault_config, search_vault  # noqa: E402
 
-SERVER_INFO = {"name": "uzime-brain", "version": "0.2.0"}
+SERVER_INFO = {"name": "uzime-brain", "version": __version__}
 SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05")
 READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
@@ -85,6 +85,11 @@ def _resolve_vault_root(vault_root: Path | str) -> Path:
 def resolve_vault_note(vault_root: Path, raw_path: str) -> tuple[Path, str]:
     root = _resolve_vault_root(vault_root)
     resolved = resolve_within_root(root, raw_path)
+    rel_parts = resolved.relative_to(root).parts
+    if any(part.startswith(".") for part in rel_parts):
+        raise ValueError("hidden files and directories are not permitted")
+    if resolved.suffix.lower() not in (".md", ".base"):
+        raise ValueError("only Markdown (.md) and Obsidian base (.base) vault notes can be read")
     if is_link(resolved):
         raise ValueError("symlinked notes and directories are not permitted")
     if not os.path.lexists(resolved):
@@ -198,10 +203,12 @@ def list_projects(vault_root: Path | str, *, config_path: Path | str | None = No
             continue
         meta, _, note_repos = _extract_note_meta(note)
         kind = meta.get("type") if isinstance(meta, dict) else None
-        if kind != "savepoint":
+        if kind not in ("savepoint", "project"):
             buckets = written_by_repo if kind == "written" else compiled_by_repo
             for rid in note_repos:
                 if rid in repo_id_set:
+                    if len(parts) >= 3 and parts[0] == rid and parts[1] in ("compiled", "notes"):
+                        continue
                     buckets[rid].add(note)
 
     sources_mod = _import_sources() if check_freshness else None
@@ -351,7 +358,7 @@ def _call_tool(name: str, args: dict, *, vault_root: Path, config_path: Path | N
 
 
 def _write_frame(out_stream, message: dict) -> None:
-    out_stream.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    out_stream.write(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", errors="replace") + b"\n")
     out_stream.flush()
 
 
@@ -421,14 +428,24 @@ def serve(vault_root: Path | str, *, config_path: Path | str | None = None,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only stdio JSON-RPC 2.0 MCP server for uzime-brain")
-    parser.add_argument("--vault", type=Path, default=None, help="Vault root directory (auto-discovered when omitted)")
-    parser.add_argument("--config", type=Path, default=None, help="Explicit brain.toml or vault.toml path")
-    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml path for portable vaults")
+    parser.add_argument("--vault", default=None, help="Vault root directory (auto-discovered when omitted)")
+    parser.add_argument("--config", default=None, help="Explicit brain.toml or vault.toml path")
+    parser.add_argument("--machines", default=None, help="Optional machines.toml path for portable vaults")
     args = parser.parse_args(argv)
     try:
         ctx = config_mod.resolve_runtime_context(
-            vault=args.vault, config=args.config if args.config is not None else args.vault,
-            machines=args.machines, cwd=Path.cwd())
+            vault=args.vault, config=args.config, machines=args.machines, cwd=Path.cwd()
+        )
+        if ctx["config_error"] is not None and (
+            config_mod.has_explicit_override(vault=args.vault, config=args.config, machines=args.machines)
+            or ctx["config_error"] == config_mod.SYMLINK_CONFIG_ERROR
+        ):
+            raise ValueError(ctx["config_error"])
+        if ctx["vault_root"] is None:
+            raise ValueError(
+                ctx["config_error"]
+                or "no Brain vault configured; pass --vault <dir> or configure default_vault in ~/.config/uzime-brain/machines.toml"
+            )
         return serve(ctx["vault_root"],
                      config_path=ctx["config_path"] if ctx["config_path"] is not None else args.config,
                      machines_path=ctx["machines_path"] if ctx["machines_path"] is not None else args.machines)

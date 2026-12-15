@@ -41,11 +41,15 @@ def _reject_if_link(path):
         raise ValueError(SYMLINK_CONFIG_ERROR)
 
 
+def _is_blank_path(value) -> bool:
+    return (isinstance(value, str) and not value.strip()) or (isinstance(value, Path) and not str(value).strip())
+
+
 def _default_machines_candidate() -> Path:
     if os.name == "nt" and str(DEFAULT_MACHINES_PATH).startswith(("~/", "~\\")):
         home = os.environ.get("HOME")
         userprofile = os.environ.get("USERPROFILE")
-        if home and home != userprofile:
+        if home and home != userprofile and Path(home).is_dir():
             return Path(home) / str(DEFAULT_MACHINES_PATH)[2:]
     return DEFAULT_MACHINES_PATH.expanduser()
 
@@ -68,7 +72,7 @@ def _discover_machines_path():
 
 
 def resolve_vault_config(vault_or_config, *, machines_path=None):
-    if isinstance(vault_or_config, str) and not vault_or_config.strip():
+    if _is_blank_path(vault_or_config):
         raise ValueError("config path must be a non-empty path")
     target = Path(vault_or_config).expanduser()
     _reject_if_link(target)
@@ -87,7 +91,7 @@ def resolve_vault_config(vault_or_config, *, machines_path=None):
     else:
         config_path = target.resolve()
     if machines_path is not None and machines_path is not False:
-        if isinstance(machines_path, str) and not machines_path.strip():
+        if _is_blank_path(machines_path):
             raise ValueError("machines_path must be a non-empty path")
         m_target = Path(machines_path).expanduser()
         _reject_if_link(m_target)
@@ -107,13 +111,12 @@ def _load_repo_paths(table, base, label):
 
 
 def _read_machines_data(machines_path):
-    if isinstance(machines_path, str) and not machines_path.strip():
+    if _is_blank_path(machines_path):
         raise ValueError("machines_path must be a non-empty path")
     raw_machines = Path(machines_path).expanduser()
     _reject_if_link(raw_machines)
     machines_file = raw_machines.resolve()
-    with machines_file.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = tomllib.loads(machines_file.read_text(encoding="utf-8-sig"))
     version = data.get("schema_version")
     if type(version) is not int or version != 1:
         raise ValueError("machines.toml schema_version must be integer 1")
@@ -265,8 +268,7 @@ def load_config(path_or_dir, *, machines_path=None):
         path_or_dir,
         machines_path=None if machines_path is False else machines_path,
     )
-    with config_path.open("rb") as stream:
-        data = tomllib.load(stream)
+    data = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
     version = data.get("schema_version")
     if type(version) is not int or version not in (1, 2):
         raise ValueError("schema_version must be integer 1 or 2")
@@ -404,8 +406,7 @@ def _select_vault_from_machines(m_path: Path, active_cwd: Path):
             existing_named_vaults.append(vpath)
         try:
             v_cfg_path, _ = resolve_vault_config(vpath)
-            with v_cfg_path.open("rb") as stream:
-                v_raw = tomllib.load(stream)
+            v_raw = tomllib.loads(v_cfg_path.read_text(encoding="utf-8-sig"))
             v_ver = v_raw.get("schema_version")
             v_cfg = load_config(v_cfg_path, machines_path=m_path if v_ver == 2 else False)
         except (OSError, ValueError, tomllib.TOMLDecodeError):
@@ -448,25 +449,46 @@ def _ctx(vault_root, *, config_path=None, machines_path=None, config=None, confi
     }
 
 
+def has_explicit_override(*, vault=None, config=None, machines=None) -> bool:
+    if vault is not None or config is not None or (machines is not None and machines is not False):
+        return True
+    for key in ("UZIME_BRAIN_VAULT", "UZIME_BRAIN_CONFIG", "UZIME_BRAIN_MACHINES"):
+        val = os.environ.get(key)
+        if val is not None and val != "":
+            return True
+    return False
+
+
 def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None, product_root=PRODUCT) -> dict:
     active_cwd = Path(cwd if cwd is not None else Path.cwd()).expanduser().resolve()
     prod_root = Path(product_root if product_root is not None else PRODUCT).expanduser().resolve()
-    fallback_vault = (prod_root / "vault").resolve()
+    is_checkout = (prod_root / ".git").exists()
+    fallback_vault = (prod_root / "vault").resolve() if is_checkout else None
 
-    if config is not None and isinstance(config, str) and not config.strip():
-        return _ctx(fallback_vault, config_error="config path must be a non-empty path")
-    if vault is not None and isinstance(vault, str) and not vault.strip():
-        return _ctx(fallback_vault, config_error="vault path must be a non-empty path")
+    if config is not None and _is_blank_path(config):
+        return _ctx(None, config_error="config path must be a non-empty path")
+    if vault is not None and _is_blank_path(vault):
+        return _ctx(None, config_error="vault path must be a non-empty path")
 
-    explicit_config = config if config is not None else (os.environ.get("UZIME_BRAIN_CONFIG") or None)
-    explicit_vault = vault if vault is not None else (os.environ.get("UZIME_BRAIN_VAULT") or None)
+    env_cfg = os.environ.get("UZIME_BRAIN_CONFIG")
+    if config is None and env_cfg is not None and env_cfg != "" and not env_cfg.strip():
+        return _ctx(None, config_error="config path must be a non-empty path")
+    env_vault = os.environ.get("UZIME_BRAIN_VAULT")
+    if vault is None and env_vault is not None and env_vault != "" and not env_vault.strip():
+        return _ctx(None, config_error="vault path must be a non-empty path")
+    env_machines = os.environ.get("UZIME_BRAIN_MACHINES")
+    if machines is None and env_machines is not None and env_machines != "" and not env_machines.strip():
+        return _ctx(None, config_error="machines_path must be a non-empty path")
+
+    explicit_config = config if config is not None else (env_cfg or None)
+    explicit_vault = vault if vault is not None else (env_vault or None)
 
     config_error = None
     machines_arg, explicit_machines_path = None, None
     if machines is False:
         machines_arg = False
     elif machines is not None:
-        if isinstance(machines, str) and not machines.strip():
+        if _is_blank_path(machines):
             config_error = "machines_path must be a non-empty path"
         else:
             m_target = Path(machines).expanduser()
@@ -478,28 +500,42 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
 
     vault_root = config_path = preloaded_cfg = matched_repo_id = matched_repo_path = None
     explicit_v_raw = Path(explicit_vault).expanduser() if explicit_vault is not None else None
-    if explicit_v_raw is not None and is_link(explicit_v_raw):
-        vault_root = explicit_v_raw.absolute()
-        config_error = config_error or SYMLINK_CONFIG_ERROR
+    explicit_v_dir = None
+    if explicit_v_raw is not None:
+        if is_link(explicit_v_raw):
+            vault_root = explicit_v_raw.absolute()
+            config_error = config_error or SYMLINK_CONFIG_ERROR
+        elif explicit_v_raw.is_file() and explicit_v_raw.suffix.lower() == ".toml":
+            if is_link(explicit_v_raw.parent):
+                config_error = config_error or SYMLINK_CONFIG_ERROR
+            else:
+                explicit_v_dir = explicit_v_raw.resolve().parent
+        elif explicit_v_raw.is_dir():
+            explicit_v_dir = explicit_v_raw.resolve()
+        else:
+            vault_root = explicit_v_raw.resolve() if os.path.lexists(explicit_v_raw) else explicit_v_raw.absolute()
+            config_error = config_error or f"vault directory is missing or inaccessible: {explicit_v_raw}"
 
     if explicit_config is not None:
         raw_cfg = Path(explicit_config).expanduser()
         if is_link(raw_cfg):
-            vault_root = vault_root or (explicit_v_raw.resolve() if explicit_v_raw is not None else raw_cfg.absolute().parent)
+            vault_root = explicit_v_dir
             config_error = config_error or SYMLINK_CONFIG_ERROR
         elif raw_cfg.is_dir():
-            vault_root = vault_root or (explicit_v_raw.resolve() if explicit_v_raw is not None else raw_cfg.resolve())
             if config_error is None:
                 config_path, config_error = _inspect_vault_dir(raw_cfg)
+                if config_path is None and config_error is None:
+                    config_error = f"no brain.toml or vault.toml found in {raw_cfg.resolve()}"
+            vault_root = explicit_v_dir if config_error is not None else (explicit_v_dir or raw_cfg.resolve())
         else:
             config_path = raw_cfg.resolve()
-            vault_root = vault_root or (explicit_v_raw.resolve() if explicit_v_raw is not None else config_path.parent)
+            vault_root = explicit_v_dir
     elif explicit_v_raw is not None and config_error is None:
         if explicit_v_raw.is_file() and explicit_v_raw.suffix.lower() == ".toml":
             config_path = explicit_v_raw.resolve()
-            vault_root = config_path.parent
+            vault_root = explicit_v_dir
         else:
-            vault_root = explicit_v_raw.resolve() if os.path.lexists(explicit_v_raw) else explicit_v_raw.absolute()
+            vault_root = explicit_v_dir
             config_path, config_error = _inspect_vault_dir(explicit_v_raw)
     elif explicit_v_raw is None:
         walk_vault, walk_cfg, walk_err = _walk_cwd_for_vault(active_cwd, prod_root)
@@ -516,7 +552,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
                         vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
             except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
                 config_error = str(error)
-        if vault_root is None:
+        if vault_root is None and is_checkout:
             raw_fb = prod_root / "vault"
             if is_link(raw_fb):
                 vault_root, config_error = raw_fb.absolute(), config_error or SYMLINK_CONFIG_ERROR
@@ -527,16 +563,17 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
     final_machines = loaded_cfg["machines_path"] if loaded_cfg is not None else explicit_machines_path
     if loaded_cfg is None and config_error is None:
         try:
-            if config_path is None:
+            if config_path is None and vault_root is not None:
                 config_path, config_error = _inspect_vault_dir(vault_root)
             if config_path is not None and config_error is None:
                 loaded_cfg = load_config(config_path, machines_path=machines_arg)
-                if explicit_vault is None:
-                    vault_root = loaded_cfg["vault_root"]
+                vault_root = explicit_v_dir if explicit_v_dir is not None else loaded_cfg["vault_root"]
                 final_machines = loaded_cfg["machines_path"]
                 matched_repo_id, matched_repo_path = match_repo_for_cwd(loaded_cfg, active_cwd)
         except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
             config_error, loaded_cfg = str(error), None
+            if explicit_config is not None and explicit_v_dir is None:
+                vault_root = None
 
     return _ctx(
         vault_root,
@@ -562,7 +599,7 @@ def identity_warnings(config_path, preferences):
     if is_link(identity):
         return []
     try:
-        text = identity.read_text(encoding="utf-8")
+        text = identity.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return []
     warnings = []
@@ -578,8 +615,8 @@ def identity_warnings(config_path, preferences):
 
 def main():
     parser = argparse.ArgumentParser(description="Read and validate an explicit local or portable vault configuration")
-    parser.add_argument("config", type=Path, help="Path to vault.toml, brain.toml, or a vault directory containing one")
-    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    parser.add_argument("config", help="Path to vault.toml, brain.toml, or a vault directory containing one")
+    parser.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     args = parser.parse_args()
     try:
         config_path, resolved_machines = resolve_vault_config(args.config, machines_path=args.machines)

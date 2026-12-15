@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -517,6 +518,63 @@ class SearchFreshnessAndBackendTests(unittest.TestCase):
         self.assertGreaterEqual(report["total_indexed"], 500)
         self.assertEqual(report["results"][0]["path"], "bulk/target.md")
         self.assertLess(elapsed, 5.0, f"500-note search took {elapsed:.2f}s")
+
+    def test_skips_top_level_templates_and_example_and_isolates_surrogate_and_handles_8dot3_and_broken_config(self):
+        # 1) Top-level templates/ and example/ skipped, while nested projects/.../templates/ is kept
+        (self.vault / "templates").mkdir()
+        (self.vault / "templates/Area note.md").write_text("# Boilernoise Area\n", encoding="utf-8")
+        (self.vault / "example/shelf").mkdir(parents=True)
+        (self.vault / "example/shelf/shelf.md").write_text("# Boilernoise Shelf\n", encoding="utf-8")
+        (self.notes_dir / "templates").mkdir()
+        (self.notes_dir / "templates/email.md").write_text(
+            "---\ntitle: Email Template\ntype: written\nrepo: demo\n---\n\nBoilernoise real project template.\n",
+            encoding="utf-8",
+        )
+        res = search.search_vault(self.vault, "boilernoise", check_freshness=False)
+        self.assertEqual([r["path"] for r in res["results"]], ["projects/demo/compiled/templates/email.md"])
+
+        # 2) Poisoned surrogate escape in one note does not crash stdlib FTS5 search
+        (self.vault / "poison.md").write_text(
+            '---\ntitle: "Poison \\uD800"\ntype: compiled\nrepo: demo\n---\n\nsurrogateneedle\n',
+            encoding="utf-8",
+        )
+        (self.vault / "healthy.md").write_text(
+            "---\ntitle: Healthy\ntype: written\n---\n\nsurrogateneedle\n",
+            encoding="utf-8",
+        )
+        with mock.patch.dict(sys.modules, {"yaml": None}):
+            s_res = search.search_vault(self.vault, "surrogateneedle", check_freshness=True)
+        self.assertIn("healthy.md", {r["path"] for r in s_res["results"]})
+
+        # 3) Windows 8.3 short path resolved by _resolve_qmd_path
+        if os.name == "nt":
+            import ctypes
+
+            long_vault = self.root / "VeryLongVaultDirectoryForQmdShortPath"
+            long_sub = long_vault / "projects/demo/compiled"
+            long_sub.mkdir(parents=True)
+            long_note = long_sub / "auth.md"
+            long_note.write_text("# Auth\n", encoding="utf-8")
+            buf = ctypes.create_unicode_buffer(512)
+            rc = ctypes.windll.kernel32.GetShortPathNameW(str(long_note), buf, 512)
+            if rc and Path(buf.value) != long_note:
+                resolved_qmd = search._resolve_qmd_path(long_vault.resolve(), buf.value)
+                self.assertEqual(resolved_qmd, long_note.resolve())
+
+        # 4) Broken --config and empty --vault in search.main fail rc=2 without indexing parent/cwd
+        fake_home = self.root / "fake_home_leak"
+        fake_home.mkdir()
+        (fake_home / "private.md").write_text("# TopSecretHomeToken\n", encoding="utf-8")
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+            rc_cfg = search.main(["TopSecretHomeToken", "--config", str(fake_home / "typo.toml"), "--no-freshness"])
+        self.assertEqual(rc_cfg, 2)
+        self.assertNotIn("TopSecretHomeToken", out_buf.getvalue())
+
+        err_empty = io.StringIO()
+        with contextlib.redirect_stderr(err_empty):
+            rc_empty = search.main(["needle", "--vault", ""])
+        self.assertEqual(rc_empty, 2)
 
 
 if __name__ == "__main__":

@@ -514,6 +514,65 @@ class McpSubprocessStdioTests(unittest.TestCase):
         )
         self.assertTrue(resp["result"]["isError"])
 
+    def test_security_boundaries_hidden_backups_double_bucketing_surrogates_and_version(self):
+        import _common
+
+        self.assertEqual(mcp.SERVER_INFO["version"], _common.__version__)
+
+        # 1) Hidden paths (.local/install/backups/*.bak, .obsidian, dotfiles) and non-.md/.base rejected
+        backup_dir = self.vault / ".local/install/backups/run-1"
+        backup_dir.mkdir(parents=True)
+        (backup_dir / "mcp-claude.bak").write_text('{"token": "SECRET"}', encoding="utf-8")
+        (self.vault / ".obsidian").mkdir()
+        (self.vault / ".obsidian/workspace.md").write_text("# Hidden md\n", encoding="utf-8")
+        (self.vault / ".secret.md").write_text("# Dot note\n", encoding="utf-8")
+        (self.vault / "notes.txt").write_text("plain text\n", encoding="utf-8")
+        (self.vault / "Projects.base").write_text("views: []\n", encoding="utf-8")
+
+        for forbidden in (
+            ".local/install/backups/run-1/mcp-claude.bak",
+            ".obsidian/workspace.md",
+            ".secret.md",
+            "vault.toml",
+            "notes.txt",
+        ):
+            with self.subTest(forbidden=forbidden):
+                with self.assertRaises(ValueError):
+                    mcp.read_note(self.vault, forbidden)
+
+        base_res = mcp.read_note(self.vault, "Projects.base")
+        self.assertEqual(base_res["path"], "Projects.base")
+        self.assertIn("views:", base_res["content"])
+
+        # 2) Untyped note in projects/<rid>/notes/ and written-typed note in compiled/ are NEVER double-bucketed
+        (self.vault / "projects/demo/notes/untyped.md").write_text(
+            "---\ntitle: Untyped\nrepo: demo\n---\n\nUntyped note.\n",
+            encoding="utf-8",
+        )
+        (self.vault / "projects/demo/compiled/written_in_compiled.md").write_text(
+            "---\ntitle: WrittenInCompiled\ntype: written\nrepo: demo\n---\n\nBody.\n",
+            encoding="utf-8",
+        )
+        listing = mcp.list_projects(self.vault, check_freshness=False)
+        demo_row = listing["projects"][0]
+        # compiled/ has auth.md + written_in_compiled.md = 2; notes/ has ideas.md + untyped.md = 2
+        self.assertEqual(demo_row["compiled"], 2)
+        self.assertEqual(demo_row["written"], 2)
+
+        # 3) _write_frame never crashes on lone UTF-16 surrogates
+        buf = io.BytesIO()
+        mcp._write_frame(buf, {"jsonrpc": "2.0", "id": 1, "result": {"bad": "x\ud800y"}})
+        decoded_frame = json.loads(buf.getvalue().decode("utf-8"))
+        self.assertEqual(decoded_frame["id"], 1)
+
+        # 4) Broken --config and empty --vault in mcp.main exit rc=2 immediately without serving parent
+        fake_home = self.root / "mcp_home_leak"
+        fake_home.mkdir()
+        err_buf = io.StringIO()
+        with mock.patch.object(sys, "stderr", err_buf):
+            self.assertEqual(mcp.main(["--config", str(fake_home / "missing.toml")]), 2)
+            self.assertEqual(mcp.main(["--vault", ""]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

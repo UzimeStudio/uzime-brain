@@ -704,6 +704,34 @@ class SavepointTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not inside a Git working tree", err)
 
+    def test_draft_path_uses_utc_date_and_main_catches_timeout_and_empty_vault(self):
+        repo = self.base / "utc-repo"
+        self._clone_single(repo)
+
+        class FakeDateTime(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if tz is datetime.timezone.utc:
+                    return datetime.datetime(2026, 12, 31, 23, 30, tzinfo=datetime.timezone.utc)
+                return datetime.datetime(2027, 1, 1, 2, 30)
+
+        with mock.patch.object(savepoint.datetime, "datetime", FakeDateTime):
+            p = savepoint.draft_path(repo, "utc-boundary")
+        self.assertEqual(p.name, "2026-12-31-utc-boundary.md")
+
+        err_buf = io.StringIO()
+        with mock.patch.object(savepoint, "get_savepoint_status", side_effect=subprocess.TimeoutExpired(["git"], 10)):
+            with contextlib.redirect_stderr(err_buf):
+                rc_timeout = savepoint.main(["status", str(repo)])
+        self.assertEqual(rc_timeout, 1)
+        self.assertIn("timed out", err_buf.getvalue())
+
+        err_empty = io.StringIO()
+        with contextlib.redirect_stderr(err_empty):
+            rc_empty = savepoint.main(["status", str(repo), "--vault", ""])
+        self.assertEqual(rc_empty, 1)
+        self.assertIn("non-empty path", err_empty.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -319,7 +319,7 @@ def _resolve_diff_base(root, branch, head, base_ref):
     if head is None:
         return None, None, "unborn"
     sym = _git(root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", timeout=10)
-    cands = ([sym.stdout.strip()] if sym.returncode == 0 and sym.stdout.strip() else []) + ["main", "master"]
+    cands = [r for r in (sym.stdout.strip() if sym.returncode == 0 else "", "main", "master") if r and not r.startswith("-")]
     default = next((r for r in cands if _git(root, "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}", timeout=10).returncode == 0), None)
     if default and branch not in (default, default.split("/", 1)[-1]):
         mb = _git(root, "merge-base", default, head, timeout=10)
@@ -488,7 +488,7 @@ def main(argv=None):
                 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
             sys.stdout.write(render_review_markdown(pkg))
         return 0
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot check the workspace: {error}", file=sys.stderr)
         return 2
 

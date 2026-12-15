@@ -662,6 +662,38 @@ class ReviewPackageTest(unittest.TestCase):
         self.assertIn("+x = 1", pkg["diff"])
         self.assertGreaterEqual(len(calls), 2)
 
+    def test_resolve_diff_base_ignores_dash_prefixed_origin_head_and_main_catches_timeout(self):
+        self._seed_brownfield("feat/test")
+        scripts_dir = str(ROOT / "core/scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workspace
+
+        real_git = workspace._git
+        seen_rev_parse = []
+
+        def fake_git(root, *args, **kwargs):
+            if "symbolic-ref" in args:
+                return types.SimpleNamespace(returncode=0, stdout="-evil-ref\n", stderr="")
+            if "rev-parse" in args:
+                seen_rev_parse.append(args)
+            return real_git(root, *args, **kwargs)
+
+        head = git(self.root, "rev-parse", "HEAD").stdout.strip()
+        with mock.patch.object(workspace, "_git", side_effect=fake_git):
+            diff_base, label, scope = workspace._resolve_diff_base(self.root, "feat/test", head, None)
+        self.assertEqual((diff_base, label, scope), (head, "HEAD", "working-tree"))
+        self.assertFalse(any(any(str(a).startswith("-evil-ref") for a in call) for call in seen_rev_parse), seen_rev_parse)
+
+        import contextlib
+        import io
+        err_buf = io.StringIO()
+        with mock.patch.object(workspace, "build_review_package", side_effect=subprocess.TimeoutExpired(["git"], 15)):
+            with contextlib.redirect_stderr(err_buf):
+                rc = workspace.main(["review-package", str(self.root)])
+        self.assertEqual(rc, 2)
+        self.assertIn("timed out", err_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

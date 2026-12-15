@@ -17,6 +17,7 @@ import config as config_mod  # noqa: E402
 _HEADING_RE = re.compile(r"^#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$")
 _FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 _TOKEN_RE = re.compile(r"[^\s\"'()]+")
+_VAULT_SKIP_TOP_DIRS = frozenset({"templates", "example"})
 _FTS_SCHEMA = """
 CREATE VIRTUAL TABLE notes_fts USING fts5(
     path UNINDEXED, repo UNINDEXED, note_type UNINDEXED, title_raw UNINDEXED, validity UNINDEXED,
@@ -109,6 +110,9 @@ def iter_safe_vault_notes(vault_root: Path) -> list[Path]:
     """Return sorted non-symlink `.md` files strictly inside `vault_root`."""
     notes: list[Path] = []
     for path in iter_markdown_notes(vault_root):
+        rel_parts = path.relative_to(vault_root).parts
+        if len(rel_parts) >= 2 and rel_parts[0] in _VAULT_SKIP_TOP_DIRS:
+            continue
         if not is_link(path):
             try:
                 notes.append(resolve_within_root(vault_root, path.relative_to(vault_root)))
@@ -245,16 +249,36 @@ def _resolve_qmd_path(vault_root: Path, raw_path: str) -> Path | None:
             raw_str = raw_str[1:]
     if PureWindowsPath(raw_str).drive or Path(raw_str).is_absolute():
         cand = Path(os.path.abspath(raw_str))
-        if not cand.is_relative_to(vault_root):
-            return None
-        raw_str = cand.relative_to(vault_root).as_posix()
+        vroot = vault_root.resolve()
+        if not cand.is_relative_to(vroot):
+            rel_parts_rev: list[str] = []
+            cur = cand
+            matched_root = False
+            while True:
+                if is_link(cur):
+                    return None
+                if os.path.lexists(cur) and cur.resolve() == vroot:
+                    matched_root = True
+                    break
+                if cur.parent == cur:
+                    break
+                rel_parts_rev.append(cur.name)
+                cur = cur.parent
+            if not matched_root:
+                return None
+            raw_str = "/".join(reversed(rel_parts_rev))
+        else:
+            raw_str = cand.relative_to(vroot).as_posix()
     try:
         resolved = resolve_within_root(vault_root, raw_str)
     except ValueError:
         return None
     if not resolved.is_file() or resolved.suffix.lower() != ".md" or is_link(resolved):
         return None
-    if any(part.startswith(".") or part in SKIP_DIRS for part in resolved.relative_to(vault_root).parts):
+    rel_parts = resolved.relative_to(vault_root.resolve()).parts
+    if any(part.startswith(".") or part in SKIP_DIRS for part in rel_parts):
+        return None
+    if len(rel_parts) >= 2 and rel_parts[0] in _VAULT_SKIP_TOP_DIRS:
         return None
     return resolved
 
@@ -375,9 +399,9 @@ def main(argv: list[str] | None = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Search Brain vault Markdown notes with Turkish FTS5 and live Git freshness")
     parser.add_argument("query", nargs="+", help="Search query terms")
-    parser.add_argument("--vault", type=Path, default=None, help="Vault root directory (auto-discovered when omitted)")
-    parser.add_argument("--config", type=Path, default=None, help="Explicit brain.toml or vault.toml path")
-    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml path for portable vaults")
+    parser.add_argument("--vault", default=None, help="Vault root directory (auto-discovered when omitted)")
+    parser.add_argument("--config", default=None, help="Explicit brain.toml or vault.toml path")
+    parser.add_argument("--machines", default=None, help="Optional machines.toml path for portable vaults")
     parser.add_argument("--repo", help="Filter results to notes referencing this repository id")
     parser.add_argument("--type", dest="note_type", help="Filter results to a specific note type")
     parser.add_argument("--limit", type=int, default=8, help="Maximum results to return (1..50, default 8)")
@@ -387,8 +411,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         ctx = config_mod.resolve_runtime_context(
-            vault=args.vault, config=args.config if args.config is not None else args.vault,
-            machines=args.machines, cwd=Path.cwd())
+            vault=args.vault, config=args.config, machines=args.machines, cwd=Path.cwd()
+        )
+        if ctx["config_error"] is not None and (
+            config_mod.has_explicit_override(vault=args.vault, config=args.config, machines=args.machines)
+            or ctx["config_error"] == config_mod.SYMLINK_CONFIG_ERROR
+        ):
+            raise ValueError(ctx["config_error"])
+        if ctx["vault_root"] is None:
+            raise ValueError(
+                ctx["config_error"]
+                or "no Brain vault configured; pass --vault <dir> or configure default_vault in ~/.config/uzime-brain/machines.toml"
+            )
         report = search_vault(
             ctx["vault_root"], " ".join(args.query),
             config_path=ctx["config_path"] if ctx["config_path"] is not None else args.config,

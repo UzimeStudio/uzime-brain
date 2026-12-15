@@ -345,6 +345,18 @@ path = "alpha"
         self.assertEqual([Path(r["note"]).name for r in results], [contract.name])
         self.assertEqual(results[0]["state"], "cannot_verify")
 
+        # Source-backed wisdom note under sibling wisdom/ is also scanned by --projects
+        backed_w = self.wisdom / "CrossWisdom.md"
+        backed_w.write_text(
+            f"---\ntitle: CrossWisdom\ntype: wisdom\nrepo: alpha\nsource_paths: [src/api.py]\n"
+            f"source_commit: {self.head_a}\nverified_on: 2026-11-01\n---\nBody.\n",
+            encoding="utf-8",
+        )
+        with_w = call_main(sources_mod, self.brain, "--machines", self.machines_all, "--projects", self.projects, "--repo", "alpha")
+        self.assertEqual(with_w.returncode, 0, with_w.stderr)
+        self.assertEqual({Path(r["note"]).name for r in json.loads(with_w.stdout)["results"]}, {contract.name, "CrossWisdom.md"})
+        backed_w.unlink()
+
     def test_finalize_repo_cache_invalidates_multi_repo_note_on_any_head_drift(self):
         cfg = config_mod.load_config(self.brain, machines_path=self.machines_all)
         contract = self.write_contract()

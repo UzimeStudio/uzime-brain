@@ -420,6 +420,114 @@ class BrainCliTests(unittest.TestCase):
         self.assertEqual(bad_links.returncode, 2)
         self.assertIn("--vault", bad_links.stderr)
 
+    def test_security_boundaries_trailing_passthrough_globals_setup_default_vault_and_brief_project_error(self):
+        # 1) Broken --config NEVER exposes parent directory; empty/whitespace --vault/--config/--machines rejected
+        leak_parent = self.root / "home_leak_dir"
+        leak_parent.mkdir()
+        (leak_parent / "leak.md").write_text("# TopSecretParentToken\n", encoding="utf-8")
+        bad_cfg = self._run_cli_inproc("--config", str(leak_parent / "typo.toml"), "search", "TopSecretParentToken", "--no-freshness")
+        self.assertEqual(bad_cfg.returncode, 2)
+        self.assertNotIn("TopSecretParentToken", bad_cfg.stdout)
+
+        for bad_args in (
+            ("--vault", "", "status"),
+            ("--config", "   ", "status"),
+            ("--machines", "", "status"),
+            ("status", "--vault", ""),
+            ("lint", "--vault", ""),
+        ):
+            with self.subTest(bad_args=bad_args):
+                res = self._run_cli_inproc(*bad_args)
+                self.assertEqual(res.returncode, 2)
+
+        ws_env_res = self._run_cli_inproc("status", env={"UZIME_BRAIN_VAULT": "   "})
+        self.assertEqual(ws_env_res.returncode, 2)
+
+        # --vault <dir>/vault.toml (file path) works cleanly
+        toml_vault_res = self._run_cli_inproc("--vault", str(self.vault / "vault.toml"), "status")
+        self.assertEqual(toml_vault_res.returncode, 0, toml_vault_res.stderr)
+        self.assertTrue(json.loads(toml_vault_res.stdout)["configured"])
+
+        # 2) Trailing --vault / --config / --machines AFTER passthrough subcommands
+        for trailing_cmd in (
+            ("lint", "--vault", str(self.vault)),
+            ("index", "--vault", str(self.vault)),
+            ("review", "--json-queue", "--vault", str(self.vault)),
+            ("pick", "list", "--vault", str(self.vault)),
+            ("config", "--vault", str(self.vault)),
+            ("links", "--vault", str(self.vault)),
+            ("refresh", "projects/demo/compiled/billing.md", "--inspected", "src/billing.py", "--vault", str(self.vault)),
+        ):
+            with self.subTest(trailing_cmd=trailing_cmd):
+                t_res = self._run_cli_inproc(*trailing_cmd)
+                self.assertEqual(t_res.returncode, 0, f"{trailing_cmd}: {t_res.stderr}")
+
+        mig_repo = self.repos_root / "mig"
+        shutil.copytree(self._tpl_repo, mig_repo)
+        (self.vault / "vault.toml").write_text(
+            (self.vault / "vault.toml").read_text(encoding="utf-8") + '\n[repos.mig]\npath = "mig"\n',
+            encoding="utf-8",
+        )
+        obs_src = self.root / "obsidian_src"
+        obs_src.mkdir()
+        (obs_src / "Note.md").write_text("---\ntitle: Note\n---\n\nBody.\n", encoding="utf-8")
+        mig_res = self._run_cli_inproc("migrate", str(obs_src), "--repo", "mig", "--card", "Note.md", "--vault", str(self.vault))
+        self.assertEqual(mig_res.returncode, 0, mig_res.stderr)
+
+        # 3) brain setup scaffold / bootstrap auto-supply resolved default_vault (and machines for bootstrap)
+        v2_vault = self.root / "v2-auto-vault"
+        v2_vault.mkdir()
+        (v2_vault / "brain.toml").write_text(
+            'schema_version = 2\n\n[vault]\nname = "AutoV2"\nid = "autov2"\n\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n',
+            encoding="utf-8",
+        )
+        fake_home = self.root / "setup-home"
+        machines = fake_home / ".config/uzime-brain/machines.toml"
+        machines.parent.mkdir(parents=True)
+        machines.write_text(
+            f'schema_version = 1\ndefault_vault = {json.dumps(v2_vault.as_posix())}\n\n'
+            f'[vaults.autov2]\npath = {json.dumps(v2_vault.as_posix())}\n',
+            encoding="utf-8",
+        )
+        captured_setup = []
+        fake_setup = types.ModuleType("setup")
+        fake_setup.main = lambda: (captured_setup.append(list(sys.argv)), 0)[1]
+        clean_env = {
+            "HOME": str(fake_home),
+            "USERPROFILE": str(fake_home),
+            "UZIME_BRAIN_VAULT": "",
+            "UZIME_BRAIN_CONFIG": "",
+            "UZIME_BRAIN_MACHINES": "",
+        }
+        with tempfile.TemporaryDirectory() as ext_tmp:
+            outside_cwd = Path(ext_tmp).resolve()
+            with mock.patch.dict(sys.modules, {"setup": fake_setup}):
+                sc_res = self._run_cli_inproc("setup", "scaffold", cwd=outside_cwd, env={**clean_env, "UZIME_BRAIN_MACHINES": str(machines)})
+                bs_res = self._run_cli_inproc("setup", "bootstrap", "--with-mcp", cwd=outside_cwd, env={**clean_env, "UZIME_BRAIN_MACHINES": str(machines)})
+            self.assertEqual(sc_res.returncode, 0, sc_res.stderr)
+            self.assertEqual(bs_res.returncode, 0, bs_res.stderr)
+            self.assertEqual(captured_setup[0], ["setup.py", "scaffold", "--vault", str(v2_vault)])
+            self.assertEqual(
+                captured_setup[1],
+                ["setup.py", "bootstrap", "--with-mcp", "--vault", str(v2_vault), "--machines", str(machines.resolve())],
+            )
+
+            # 4) Explicit --project failure on brain brief exits rc=2, and queryless brief excludes templates/ & example/
+            (self.vault / "templates").mkdir()
+            (self.vault / "templates/Area note.md").write_text("# Template Boilerplate\n", encoding="utf-8")
+            (self.vault / "example/shelf").mkdir(parents=True)
+            (self.vault / "example/shelf/shelf.md").write_text("# Example Shelf\n", encoding="utf-8")
+
+            bad_brief_proj = self._run_cli_inproc("brief", "--vault", str(self.vault), "--project", str(self.root / "nonexistent-proj"))
+            self.assertEqual(bad_brief_proj.returncode, 2)
+            self.assertIn("Error:", bad_brief_proj.stderr)
+
+            clean_brief = self._run_cli_inproc("brief", "--vault", str(self.vault), cwd=outside_cwd)
+            self.assertEqual(clean_brief.returncode, 0, clean_brief.stderr)
+            brief_paths = [m["path"] for m in json.loads(clean_brief.stdout)["matches"]]
+            self.assertTrue(all(not p.startswith(("templates/", "example/")) for p in brief_paths), brief_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

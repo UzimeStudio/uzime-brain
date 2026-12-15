@@ -528,11 +528,12 @@ def note_repo_ids(meta: dict | None, *, note_path: Path | None = None, projects_
     if declared:
         return declared
     if note_path is not None and projects_root is not None:
-        n_path = Path(note_path)
-        p_root = Path(projects_root)
-        if not n_path.is_relative_to(p_root):
-            n_path = Path(os.path.abspath(n_path))
-            p_root = Path(os.path.abspath(p_root))
+        n_path = Path(os.path.abspath(note_path))
+        p_root = Path(os.path.abspath(projects_root))
+        if not is_link(p_root):
+            p_root = p_root.resolve()
+        if not has_user_link(n_path):
+            n_path = n_path.resolve()
         if n_path.is_relative_to(p_root):
             parts = n_path.relative_to(p_root).parts
             if len(parts) >= 2:
@@ -540,24 +541,36 @@ def note_repo_ids(meta: dict | None, *, note_path: Path | None = None, projects_
     return set()
 
 
+def _canonical_note_path(note) -> tuple[str, Path]:
+    norm = Path(os.path.normpath(os.path.abspath(note)))
+    canon = norm.resolve() if (not is_link(norm) and not has_user_link(norm)) else norm
+    return os.path.normcase(str(canon)), canon
+
+
 def _select_notes(config, explicit_notes, projects_path, repo_filter):
     selected = []
     seen = set()
     for note in explicit_notes:
-        resolved = note.absolute()
-        if resolved not in seen:
-            seen.add(resolved)
-            selected.append(resolved)
+        key, canon = _canonical_note_path(note)
+        if key not in seen:
+            seen.add(key)
+            selected.append(canon)
     projects = None
     if projects_path is not None:
-        projects = Path(projects_path).resolve()
+        projects_raw = Path(projects_path).expanduser()
+        if is_link(projects_raw):
+            raise ValueError("symlinked projects directory is not inspected")
+        projects = projects_raw.resolve()
         if not projects.is_dir():
             raise ValueError("projects directory is missing or inaccessible")
-        for note in iter_markdown_notes(projects):
-            resolved = note.absolute()
-            if resolved not in seen:
-                seen.add(resolved)
-                selected.append(resolved)
+        for folder in (projects, sibling_wisdom(projects)):
+            if folder is None:
+                continue
+            for note in iter_markdown_notes(folder):
+                key, canon = _canonical_note_path(note)
+                if key not in seen:
+                    seen.add(key)
+                    selected.append(canon)
     if not selected and projects_path is None:
         raise ValueError("provide one or more note paths or --projects")
     if repo_filter is None:
@@ -581,16 +594,16 @@ def _select_notes(config, explicit_notes, projects_path, repo_filter):
 def main(argv=None):
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Read-only source-change check for explicitly selected notes")
-    parser.add_argument("config", type=Path)
+    parser.add_argument("config")
     parser.add_argument("notes", type=Path, nargs="*")
-    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    parser.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     parser.add_argument("--projects", type=Path, help="Project-note folder to inspect")
     parser.add_argument("--repo", help="Check only notes for this repository id from the configuration")
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config, machines_path=args.machines)
         notes = _select_notes(config, args.notes, args.projects, args.repo)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot read configuration: {error}", file=sys.stderr)
         return 2
     repo_cache = {}

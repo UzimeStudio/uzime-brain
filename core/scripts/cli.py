@@ -7,7 +7,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _common import configure_utf8_stdio, is_link, run_git  # noqa: E402
+from _common import __version__, configure_utf8_stdio, is_link, run_git  # noqa: E402
 import config as config_mod  # noqa: E402
 from mcp import SERVER_INFO, check_sources, list_projects, read_note, savepoint_status, serve as serve_mcp  # noqa: E402
 from search import (  # noqa: E402
@@ -38,9 +38,9 @@ _TYPE_PRIORITY = {"project": 0, "compiled": 1, "wisdom": 2, "written": 3}
 
 def _add_vault_globals(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
     default = argparse.SUPPRESS if suppress_default else None
-    parser.add_argument("--vault", type=Path, default=default, help="Vault root directory (or UZIME_BRAIN_VAULT)")
-    parser.add_argument("--config", type=Path, default=default, help="Explicit brain.toml or vault.toml path")
-    parser.add_argument("--machines", type=Path, default=default, help="Optional machines.toml path (or UZIME_BRAIN_MACHINES)")
+    parser.add_argument("--vault", default=default, help="Vault root directory (or UZIME_BRAIN_VAULT)")
+    parser.add_argument("--config", default=default, help="Explicit brain.toml or vault.toml path")
+    parser.add_argument("--machines", default=default, help="Optional machines.toml path (or UZIME_BRAIN_MACHINES)")
 
 
 def _add_query_filters(parser: argparse.ArgumentParser, *, default_limit: int) -> None:
@@ -55,16 +55,28 @@ def _add_query_filters(parser: argparse.ArgumentParser, *, default_limit: int) -
 def _resolve_context(args: argparse.Namespace, *, cwd: Path | None = None) -> dict:
     exp_vault, exp_cfg = getattr(args, "vault", None), getattr(args, "config", None)
     return config_mod.resolve_runtime_context(
-        vault=exp_vault, config=exp_cfg if exp_cfg is not None else exp_vault,
+        vault=exp_vault, config=exp_cfg,
         machines=getattr(args, "machines", None), cwd=cwd if cwd is not None else Path.cwd())
 
 
-def _ctx_paths(args: argparse.Namespace, ctx: dict) -> tuple[Path, Path | None, Path | None]:
+def _ctx_paths(args: argparse.Namespace, ctx: dict, *, explicit: bool = False) -> tuple[Path, Path | None, Path | None]:
+    exp_v, exp_c, exp_m = getattr(args, "vault", None), getattr(args, "config", None), getattr(args, "machines", None)
+    if ctx["config_error"] is not None and (
+        explicit
+        or config_mod.has_explicit_override(vault=exp_v, config=exp_c, machines=exp_m)
+        or ctx["config_error"] == config_mod.SYMLINK_CONFIG_ERROR
+    ):
+        raise ValueError(ctx["config_error"])
     vault = ctx["vault_root"]
+    if vault is None:
+        raise ValueError(
+            ctx["config_error"]
+            or "no Brain vault configured; pass --vault <dir> or configure default_vault in ~/.config/uzime-brain/machines.toml"
+        )
     if is_link(vault):
         raise ValueError(config_mod.SYMLINK_CONFIG_ERROR)
-    cfg = ctx["config_path"] if ctx["config_path"] is not None else getattr(args, "config", None)
-    machines = ctx["machines_path"] if ctx["machines_path"] is not None else getattr(args, "machines", None)
+    cfg = ctx["config_path"] if ctx["config_path"] is not None else (Path(exp_c).expanduser() if exp_c is not None else None)
+    machines = ctx["machines_path"] if ctx["machines_path"] is not None else (Path(exp_m).expanduser() if exp_m is not None else None)
     return vault, cfg, machines
 
 
@@ -171,12 +183,18 @@ def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path
                 stale_warnings.append({"path": None, "state": "cannot_verify", "reasons": [str(error)], "affected_paths": []})
 
     active_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
-    sp_target = project or repo or (str(matched_repo_path) if matched_repo_path is not None else None) or _cwd_git_toplevel(active_cwd)
+    sp_target = (
+        project
+        if project is not None
+        else (repo or (str(matched_repo_path) if matched_repo_path is not None else None) or _cwd_git_toplevel(active_cwd))
+    )
     sp_payload = None
-    if sp_target:
+    if project is not None or sp_target:
         try:
             sp_payload, _ = savepoint_status(root, sp_target, config_path=config_path, machines_path=machines_path, brief=True)
-        except Exception as error:  # noqa: BLE001 — brief degrades gracefully if savepoint fails
+        except Exception as error:  # noqa: BLE001 — brief degrades gracefully unless explicit --project failed
+            if project is not None:
+                raise
             sp_payload = {"available": False, "status": "error", "project": sp_target, "error": str(error)}
 
     return {
@@ -216,7 +234,7 @@ def _format_brief_text(brief: dict) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="brain", description="Unified CLI for uzime-brain (search, brief, MCP server, and vault scripts)")
-    parser.add_argument("--version", action="version", version=f"{SERVER_INFO['name']} {SERVER_INFO['version']}")
+    parser.add_argument("--version", action="version", version=f"{SERVER_INFO['name']} {__version__}")
     _add_vault_globals(parser)
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -313,17 +331,85 @@ def _reject_globals(command: str, flags: list[str]) -> None:
         raise ValueError(f"global flag(s) {', '.join(flags)} cannot be forwarded to 'brain {command}'; pass explicit subcommand arguments instead")
 
 
+_FLAG_LABELS = {"--vault": "vault path", "--config": "config path", "--machines": "machines_path"}
+
+
+def _validate_global_flag_val(flag: str, val: str | Path | None) -> str | None:
+    if val is None:
+        return None
+    text = str(val)
+    if not text.strip():
+        raise ValueError(f"{_FLAG_LABELS[flag]} must be a non-empty path")
+    return text
+
+
+def _find_flag_value(argv: list[str], flag: str) -> str | None:
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "--":
+            break
+        if tok == flag:
+            if idx + 1 >= len(argv):
+                raise ValueError(f"argument {flag}: expected one argument")
+            return argv[idx + 1]
+        if tok.startswith(flag + "="):
+            return tok[len(flag) + 1:]
+        idx += 1
+    return None
+
+
+def _hoist_trailing_globals(
+    rest: list[str], exp_v: str | None, exp_c: str | None, exp_m: str | None
+) -> tuple[list[str], str | None, str | None, str | None]:
+    cleaned: list[str] = []
+    vals = {"--vault": exp_v, "--config": exp_c, "--machines": exp_m}
+    idx = 0
+    while idx < len(rest):
+        tok = rest[idx]
+        if tok == "--":
+            cleaned.extend(rest[idx:])
+            break
+        matched_flag = None
+        matched_val = None
+        if tok in _GLOBAL_VALUE_FLAGS:
+            if idx + 1 >= len(rest):
+                raise ValueError(f"argument {tok}: expected one argument")
+            matched_flag, matched_val = tok, rest[idx + 1]
+            idx += 2
+        else:
+            for f in _GLOBAL_VALUE_FLAGS:
+                if tok.startswith(f + "="):
+                    matched_flag, matched_val = f, tok[len(f) + 1:]
+                    idx += 1
+                    break
+        if matched_flag is not None:
+            checked = _validate_global_flag_val(matched_flag, matched_val)
+            if vals[matched_flag] is not None and vals[matched_flag] != checked:
+                raise ValueError(f"conflicting {matched_flag} values supplied before and after subcommand")
+            vals[matched_flag] = checked
+            continue
+        cleaned.append(tok)
+        idx += 1
+    return cleaned, vals["--vault"], vals["--config"], vals["--machines"]
+
+
 def _apply_passthrough_globals(command: str, rest: list[str], global_args: argparse.Namespace) -> list[str]:
     if any(tok in ("-h", "--help") for tok in rest):
         return list(rest)
-    exp_v, exp_c, exp_m = getattr(global_args, "vault", None), getattr(global_args, "config", None), getattr(global_args, "machines", None)
+    exp_v = _validate_global_flag_val("--vault", getattr(global_args, "vault", None))
+    exp_c = _validate_global_flag_val("--config", getattr(global_args, "config", None))
+    exp_m = _validate_global_flag_val("--machines", getattr(global_args, "machines", None))
+    if command not in ("savepoint", "setup"):
+        rest, exp_v, exp_c, exp_m = _hoist_trailing_globals(rest, exp_v, exp_c, exp_m)
     exp_all = [f for f, v in (("--vault", exp_v), ("--config", exp_c), ("--machines", exp_m)) if v is not None]
     exp_targets = [f for f in exp_all if f in ("--vault", "--config")]
 
     def _ctx_target() -> tuple[str, Path]:
-        ctx = _resolve_context(global_args)
-        vroot = ctx["vault_root"]
-        return str(ctx["config_path"] if ctx["config_path"] is not None else (exp_c or vroot)), vroot
+        ns = argparse.Namespace(vault=exp_v, config=exp_c, machines=exp_m)
+        ctx = _resolve_context(ns)
+        vroot, cfg_p, _ = _ctx_paths(ns, ctx)
+        return str(cfg_p if cfg_p is not None else (exp_c or vroot)), vroot
 
     def _with_machines(fwd: list[str]) -> list[str]:
         if exp_m is not None and not _has_flag(fwd, "--machines"):
@@ -338,7 +424,11 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
         if exp_v is not None:
             _reject_globals(command, ["--vault"] if rest else [])
             return [str(Path(exp_v).expanduser())]
-        return [str(_resolve_context(global_args)["vault_root"])] if not rest else list(rest)
+        if not rest:
+            ns = argparse.Namespace(vault=exp_v, config=exp_c, machines=exp_m)
+            vroot, _, _ = _ctx_paths(ns, _resolve_context(ns))
+            return [str(vroot)]
+        return list(rest)
     if command == "savepoint":
         if next((t for t in rest if not t.startswith("-")), None) in ("status", "draft-path"):
             fwd = list(rest)
@@ -350,6 +440,10 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
         return list(rest)
     if command == "setup":
         first_pos, fwd, bad = next((t for t in rest if not t.startswith("-")), None), list(rest), []
+        for check_flag in ("--vault", "--machines"):
+            sub_val = _find_flag_value(fwd, check_flag)
+            if sub_val is not None:
+                _validate_global_flag_val(check_flag, sub_val)
         if exp_c is not None:
             bad.append("--config")
         if exp_v is not None:
@@ -365,6 +459,15 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
             else:
                 bad.append("--machines")
         _reject_globals(command, bad)
+        if first_pos in ("scaffold", "bootstrap") and not _has_flag(fwd, "--vault"):
+            sub_m = _find_flag_value(fwd, "--machines") if first_pos == "bootstrap" else None
+            eff_m = sub_m if sub_m is not None else (exp_m if first_pos == "bootstrap" else None)
+            ns = argparse.Namespace(vault=None, config=None, machines=eff_m)
+            ctx = _resolve_context(ns)
+            vroot, _, resolved_m = _ctx_paths(ns, ctx)
+            fwd.extend(["--vault", str(vroot)])
+            if first_pos == "bootstrap" and not _has_flag(fwd, "--machines") and resolved_m is not None:
+                fwd.extend(["--machines", str(resolved_m)])
         return fwd
     if command == "config":
         pos, fwd = _positionals(rest, ("--machines",)), list(rest)
@@ -471,8 +574,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             exp_m = getattr(args, "machines", None)
             if args.projects is not None or (args.notes and _is_config_or_vault_arg(args.notes[0]) and len(args.notes) > 1):
-                fwd = list(args.notes) if args.notes else [str((ctx := _resolve_context(args))["config_path"] or ctx["vault_root"])]
+                if args.notes:
+                    fwd = list(args.notes)
+                else:
+                    ctx = _resolve_context(args)
+                    vroot, cfg_p, _ = _ctx_paths(args, ctx)
+                    fwd = [str(cfg_p or vroot)]
                 if exp_m is not None:
+                    _validate_global_flag_val("--machines", exp_m)
                     fwd.extend(["--machines", str(Path(exp_m).expanduser())])
                 if args.projects:
                     fwd.extend(["--projects", str(args.projects)])
@@ -483,7 +592,7 @@ def main(argv: list[str] | None = None) -> int:
             if len(args.notes) == 1 and _is_config_or_vault_arg(args.notes[0]):
                 ctx = config_mod.resolve_runtime_context(vault=getattr(args, "vault", None), config=args.notes[0],
                                                          machines=exp_m, cwd=Path.cwd())
-                vault, cfg, machines, note_list = *_ctx_paths(args, ctx), None
+                vault, cfg, machines, note_list = *_ctx_paths(args, ctx, explicit=True), None
             else:
                 vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
                 note_list = args.notes or None

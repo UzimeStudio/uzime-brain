@@ -173,6 +173,37 @@ path = {json.dumps(repo)}
         self.assertEqual([x['note'] for x in report['expired_review_at']], ['wisdom/Old.md'])
         self.assertEqual(report['superseded_active'], [{'note': 'wisdom/Old.md', 'superseded_by': ['wisdom/New.md']}])
 
+    def test_supersedes_same_title_on_rejected_note_does_not_emit_false_self_cycle(self):
+        sys.path.insert(0, str(ROOT / 'core/scripts'))
+        import lint as lint_mod
+
+        vault_dir = self.base / 'same-title-vault'
+        proj_dir = vault_dir / 'projects'
+        wis_dir = vault_dir / 'wisdom/decisions'
+        proj_dir.mkdir(parents=True)
+        wis_dir.mkdir(parents=True)
+        (wis_dir / '2025-auth.md').write_text(
+            '---\ntitle: "Auth Token Policy"\ntype: wisdom\nvalidity: rejected\n'
+            'rejected_reason: "Replaced by rotation policy"\nrejected_at: 2026-01-10\n---\nOld.\n',
+            encoding='utf-8',
+        )
+        (wis_dir / '2026-auth.md').write_text(
+            '---\ntitle: "Auth Token Policy"\ntype: wisdom\nvalidity: current\n'
+            'supersedes: "Auth Token Policy"\n---\nNew.\n',
+            encoding='utf-8',
+        )
+        report = lint_mod.lint_projects(self.config, proj_dir, today='2026-12-09')
+        self.assertEqual(report['findings'], [])
+
+        # Genuine single-note self-supersede by title still triggers cycle finding
+        (wis_dir / '2026-self.md').write_text(
+            '---\ntitle: "Solo Self Cycle"\ntype: wisdom\nvalidity: current\n'
+            'supersedes: "Solo Self Cycle"\n---\nSelf.\n',
+            encoding='utf-8',
+        )
+        bad = lint_mod.lint_projects(self.config, proj_dir, today='2026-12-09')
+        self.assertTrue(any('supersedes cycle detected' in f['reason'] for f in bad['findings']), bad['findings'])
+
 
 if __name__ == '__main__':
     unittest.main()
