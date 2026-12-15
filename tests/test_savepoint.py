@@ -732,6 +732,50 @@ class SavepointTests(unittest.TestCase):
         self.assertEqual(rc_empty, 1)
         self.assertIn("non-empty path", err_empty.getvalue())
 
+    def test_folder_mismatch_formats_windows_backslash_paths_without_double_escaping(self):
+        repo = self.base / "win-fmt"
+        head = self._clone_single(repo)
+        recorded_win = r"C:\Users\alice\repos\win-fmt"
+        live_win = r"C:\Users\bob\repos\win-fmt"
+
+        _, _, folder_mm, _, _, drift_msgs = savepoint._compute_drift(
+            repo,
+            {"repo_root": live_win, "branch": "main", "head": None},
+            {"folder": recorded_win},
+            [],
+        )
+        self.assertTrue(folder_mm)
+        self.assertEqual(
+            drift_msgs,
+            [f"folder mismatch: savepoint recorded '{recorded_win}', live repo root is '{live_win}'"],
+        )
+        self.assertNotIn(r"\\", drift_msgs[0])
+
+        sp_file = repo / ".brain-local" / "savepoints" / "2026-12-08-win.md"
+        write_savepoint(
+            sp_file,
+            {"type": "savepoint", "branch": "main", "head": head, "folder": json.dumps(recorded_win)},
+        )
+        fake_home = self.base / "isolated-home"
+        fake_home.mkdir(parents=True, exist_ok=True)
+        isolated_env = {
+            "HOME": str(fake_home),
+            "USERPROFILE": str(fake_home),
+            "UZIME_BRAIN_VAULT": "",
+            "UZIME_BRAIN_CONFIG": "",
+            "UZIME_BRAIN_MACHINES": "",
+        }
+        out_buf = io.StringIO()
+        with mock.patch.dict(os.environ, isolated_env, clear=False), contextlib.redirect_stdout(out_buf):
+            status = savepoint.get_savepoint_status(repo)
+            rc = savepoint.main(["status", str(repo), "--json"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(status["folder_mismatch"])
+        self.assertIn(f"'{recorded_win}'", status["mismatches"][0])
+        self.assertIn(f"'{repo}'", status["mismatches"][0])
+        self.assertNotIn(r"\\", status["mismatches"][0])
+        self.assertNotIn(r"\\\\", out_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

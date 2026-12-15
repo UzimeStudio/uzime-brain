@@ -528,6 +528,118 @@ class BrainCliTests(unittest.TestCase):
             brief_paths = [m["path"] for m in json.loads(clean_brief.stdout)["matches"]]
             self.assertTrue(all(not p.startswith(("templates/", "example/")) for p in brief_paths), brief_paths)
 
+    def _isolated_env(self, subdir: str = "isolated-home") -> dict[str, str]:
+        fake_home = self.root / subdir
+        fake_home.mkdir(parents=True, exist_ok=True)
+        machines = fake_home / ".config" / "uzime-brain" / "machines.toml"
+        return {
+            "HOME": str(fake_home),
+            "USERPROFILE": str(fake_home),
+            "UZIME_BRAIN_VAULT": "",
+            "UZIME_BRAIN_CONFIG": "",
+            "UZIME_BRAIN_MACHINES": str(machines) if machines.exists() else "",
+        }
+
+    def test_help_savepoint_describes_real_subcommands_without_plan(self):
+        sub_env = {k: v for k, v in os.environ.items() if not k.startswith("UZIME_BRAIN_")}
+        sub_env.update(self._isolated_env("help-home"))
+        res = self._run_cli_subproc("--help", env=sub_env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        norm_help = " ".join(res.stdout.split())
+        self.assertNotIn("Inspect, plan, or initialize", norm_help)
+        self.assertIn(
+            "Inspect status, draft paths, or initialize local savepoints (status, draft-path, init-local)",
+            norm_help,
+        )
+
+    def test_brief_text_shows_no_savepoint_recorded_and_affected_paths(self):
+        (self.repo / "src/billing.py").write_text("RATE = 2\n", encoding="utf-8", newline="\n")
+        res = self._run_cli_inproc(
+            "brief", "--vault", str(self.vault), "ucret", "--repo", "demo", "--text",
+            env=self._isolated_env("brief-no-sp-home"),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("## Latest savepoint", res.stdout)
+        self.assertIn("- (no savepoint recorded yet)", res.stdout)
+        self.assertIn(f"Branch `main` at `{self.commit[:7]}`", res.stdout)
+        self.assertIn("## Stale or unverifiable warnings", res.stdout)
+        self.assertIn("[src/billing.py]", res.stdout)
+
+        multi_rendered = cli_mod._format_brief_text(
+            {
+                "vault": str(self.vault),
+                "query": None,
+                "match_mode": "recent",
+                "matches": [],
+                "stale_warnings": [
+                    {
+                        "path": "projects/demo/compiled/refund.md",
+                        "state": "review_needed",
+                        "reasons": ["declared sources changed"],
+                        "affected_paths": [
+                            {"path": "src/refund.py", "changes": ["unstaged"]},
+                            {"repo": "checkout-web", "path": "src/cart.ts", "changes": ["committed"]},
+                        ],
+                    },
+                    {
+                        "path": "projects/demo/compiled/unmapped.md",
+                        "state": "cannot_verify",
+                        "reasons": ["repo unmapped"],
+                        "affected_paths": [],
+                    },
+                ],
+                "savepoint": None,
+            }
+        )
+        self.assertIn("[src/refund.py, checkout-web:src/cart.ts]", multi_rendered)
+        self.assertNotIn("[]", multi_rendered)
+
+    def test_brief_text_shows_latest_savepoint_filename_mode_and_next_goal(self):
+        sp_dir = self.vault / "projects" / "demo" / "savepoints"
+        (sp_dir / "2026-12-08-handoff.md").write_text(
+            "---\n"
+            "type: savepoint\n"
+            "title: Refund handoff\n"
+            "repo: demo\n"
+            "branch: main\n"
+            f"head: {self.commit}\n"
+            "mode: next\n"
+            "created: 2026-12-08T10:00:00Z\n"
+            'next_goal: "Verify partial refund rounding"\n'
+            "---\n\n"
+            "Handoff details.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        env = self._isolated_env("brief-sp-home")
+        res = self._run_cli_inproc("brief", "--vault", str(self.vault), "ucret", "--repo", "demo", "--text", env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("(no savepoint recorded yet)", res.stdout)
+        self.assertIn("2026-12-08-handoff.md", res.stdout)
+        self.assertIn("projects/demo/savepoints/2026-12-08-handoff.md", res.stdout)
+        self.assertIn("mode: `next`", res.stdout)
+        self.assertIn("Verify partial refund rounding", res.stdout)
+
+        (sp_dir / "2026-12-09-paused.md").write_text(
+            "---\n"
+            "type: savepoint\n"
+            "title: Billing pause\n"
+            "repo: demo\n"
+            "branch: main\n"
+            f"head: {self.commit}\n"
+            "mode: pause\n"
+            "created: 2026-12-09T10:00:00Z\n"
+            "---\n\n"
+            "Paused.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        pause_res = self._run_cli_inproc("brief", "--vault", str(self.vault), "ucret", "--repo", "demo", "--text", env=env)
+        self.assertEqual(pause_res.returncode, 0, pause_res.stderr)
+        self.assertIn("2026-12-09-paused.md", pause_res.stdout)
+        self.assertIn("mode: `pause`", pause_res.stdout)
+        self.assertNotIn("Next goal:", pause_res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,7 +27,7 @@ _PASSTHROUGH_SCRIPTS = {
     "links": ("links", (), "Check internal Markdown links inside a vault"),
     "index": ("index", (), "Regenerate Projects.md snapshot"),
     "review": ("review", (), "Generate Pending review.md or JSON review queue"),
-    "savepoint": ("savepoint", (), "Inspect, plan, or initialize cross-client savepoints"),
+    "savepoint": ("savepoint", (), "Inspect status, draft paths, or initialize local savepoints (status, draft-path, init-local)"),
     "demo": ("demo", (), "Create a disposable sandbox vault or run live staleness demo"),
     "setup": ("setup", (), "Detect machine settings, initialize, scaffold, or bootstrap"),
     "install": ("install", (), "Preview, apply, check, or roll back install specs"),
@@ -204,6 +204,20 @@ def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path
     }
 
 
+def _format_affected_paths(raw_paths) -> list[str]:
+    if not raw_paths:
+        return []
+    out: list[str] = []
+    for item in raw_paths:
+        if isinstance(item, dict):
+            if path := item.get("path"):
+                repo = item.get("repo")
+                out.append(f"{repo}:{path}" if repo else str(path))
+        elif isinstance(item, str) and item.strip():
+            out.append(item.strip())
+    return out
+
+
 def _format_brief_text(brief: dict) -> str:
     lines = [f"# Brain brief ({brief['vault']})"]
     if brief["query"]:
@@ -218,16 +232,52 @@ def _format_brief_text(brief: dict) -> str:
         lines.extend(["", "## Stale or unverifiable warnings"])
         for warn in brief["stale_warnings"]:
             reason = "; ".join(warn.get("reasons", []))
-            lines.append(f"- `{warn['path'] or '(vault)'}`: {warn['state']}" + (f" — {reason}" if reason else ""))
+            affected = _format_affected_paths(warn.get("affected_paths"))
+            line = f"- `{warn['path'] or '(vault)'}`: {warn['state']}"
+            if reason:
+                line += f" — {reason}"
+            if affected:
+                line += f" [{', '.join(affected)}]"
+            lines.append(line)
     if (sp := brief["savepoint"]) is not None:
         lines.extend(["", "## Latest savepoint"])
         if sp.get("available") is False:
             lines.append(f"- Unavailable: {sp.get('error', sp.get('status', 'not available'))}")
         else:
+            latest = sp.get("latest_savepoint")
+            if isinstance(latest, dict):
+                raw_path = str(latest["path"]).strip() if latest.get("path") is not None else ""
+                filename = (
+                    (str(latest["filename"]).strip() if latest.get("filename") else "")
+                    or (raw_path.replace("\\", "/").rsplit("/", 1)[-1] if raw_path else "")
+                    or "(unknown)"
+                )
+                display_path = ""
+                if raw_path:
+                    vault_str = brief.get("vault")
+                    raw_p = Path(raw_path)
+                    if vault_str and raw_p.is_absolute():
+                        try:
+                            display_path = raw_p.resolve().relative_to(Path(str(vault_str)).resolve()).as_posix()
+                        except (OSError, ValueError):
+                            display_path = raw_path
+                    else:
+                        display_path = raw_path
+                mode = (str(latest["mode"]).strip() if latest.get("mode") else "") or "unknown"
+                meta = f"`{display_path}`, mode: `{mode}`" if (display_path and display_path != filename) else f"mode: `{mode}`"
+                lines.append(f"- Savepoint: `{filename}` ({meta})")
+                if isinstance(latest.get("next_goal"), str) and (goal := latest["next_goal"].strip()):
+                    lines.append(f"- Next goal: {goal}")
+            else:
+                lines.append("- (no savepoint recorded yet)")
             git_info = sp.get("git") if isinstance(sp.get("git"), dict) else sp
             branch = git_info.get("branch") or sp.get("branch") or "?"
             head = git_info.get("head_short") or git_info.get("head") or sp.get("head_short") or sp.get("head") or "?"
-            lines.append(f"- Branch `{branch}` at `{head}`")
+            staged = int(git_info.get("dirty_staged") or 0)
+            unstaged = int(git_info.get("dirty_unstaged") or 0)
+            untracked = int(git_info.get("untracked") or 0)
+            dirty = f" (dirty: staged={staged}, unstaged={unstaged}, untracked={untracked})" if (staged or unstaged or untracked) else ""
+            lines.append(f"- Branch `{branch}` at `{head}`{dirty}")
             lines.extend(f"  - mismatch: {msg}" for msg in sp.get("mismatches") or ())
     return "\n".join(lines)
 

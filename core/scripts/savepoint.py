@@ -204,7 +204,7 @@ def _compute_drift(repo_root, snapshot, latest, rejected_symlinks):
         return None, None, False, False, False, mismatches
     folder_mm = bool((spf := latest.get("folder")) and _norm_recorded_folder(spf) != _norm_path(repo_root))
     if folder_mm:
-        mismatches.append(f"folder mismatch: savepoint recorded {spf!r}, live repo root is {snapshot['repo_root']!r}")
+        mismatches.append(f"folder mismatch: savepoint recorded '{spf}', live repo root is '{snapshot['repo_root']}'")
     branch_mm = bool((spb := latest.get("branch")) and spb != snapshot["branch"])
     if branch_mm:
         mismatches.append(f"branch mismatch: savepoint recorded {spb!r}, live branch is {snapshot['branch']!r}")
