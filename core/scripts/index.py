@@ -110,6 +110,14 @@ def _summarize_wisdom(projects: Path, *, today: str | None = None, config=None, 
     return summary
 
 
+def _is_rejected_note(note: Path) -> bool:
+    try:
+        meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return False
+    return isinstance(meta, dict) and meta.get("validity") == "rejected"
+
+
 def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=(), check_cache=None):
     mapped = repo_id in config["repos"]
     folder = projects / repo_id
@@ -122,6 +130,7 @@ def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=()
                 "card_symlink": True,
                 "compiled": 0,
                 "written": 0,
+                "written_rejected": 0,
                 "oldest": None,
                 "review_needed": 0,
                 "cannot_verify": 0,
@@ -142,18 +151,21 @@ def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=()
         safe_compiled = []
         linked_compiled = []
     compiled = sorted(set(safe_compiled) | set(extra_compiled))
-    written = (
+    written_notes = (
         [p.resolve() for p in iter_markdown_notes(notes_dir) if not is_link(p) and not has_symlink_ancestor(p, projects)]
         if (notes_dir.is_dir() and not notes_symlink)
         else []
     )
+    written_rejected = sum(1 for p in written_notes if _is_rejected_note(p))
+    written_active = len(written_notes) - written_rejected
     row = {
         "id": repo_id,
         "mapped": mapped,
         "card": card if card_ok else None,
         "card_symlink": card_symlink,
         "compiled": len(compiled),
-        "written": len(written),
+        "written": written_active,
+        "written_rejected": written_rejected,
         "oldest": None,
         "review_needed": 0,
         "cannot_verify": 0,
@@ -209,6 +221,12 @@ def render(rows, output, now, *, config_name="vault.toml", wisdom=None):
         lines += ["| Project | Source-backed notes | Your notes | Oldest verification | Needs a look |", "|---|---|---|---|---|"]
         for row in rows:
             mapped = row.get("mapped", True)
+            written_rejected = row.get("written_rejected", 0)
+            your_notes = (
+                f"{row['written']} active, {written_rejected} archived"
+                if written_rejected > 0
+                else str(row["written"])
+            )
             look = f"{row['review_needed']} changed" + (f", {row['cannot_verify']} cannot verify" if row["cannot_verify"] else "")
             if not mapped:
                 look += " (not mapped)"
@@ -218,12 +236,12 @@ def render(rows, output, now, *, config_name="vault.toml", wisdom=None):
                 elif not mapped:
                     status = look if (row["review_needed"] or row["cannot_verify"]) else "not mapped on this machine"
                     lines.append(f"| {cell(row['id'])} | not mapped on this machine | – | – | {status} |")
-                elif row["compiled"] or row["written"] or row["review_needed"] or row["cannot_verify"]:
-                    lines.append(f"| {cell(row['id'])} | {row['compiled']} | {row['written']} | {row['oldest'] or 'never'} | {look} |")
+                elif row["compiled"] or row["written"] or written_rejected or row["review_needed"] or row["cannot_verify"]:
+                    lines.append(f"| {cell(row['id'])} | {row['compiled']} | {your_notes} | {row['oldest'] or 'never'} | {look} |")
                 else:
                     lines.append(f"| {cell(row['id'])} | not imported yet: ask your agent to add `{cell(row['id'])}` | – | – | – |")
                 continue
-            lines.append(f"| {note_link(row['card'], output)} | {row['compiled']} | {row['written']} | {row['oldest'] or 'never'} | {look} |")
+            lines.append(f"| {note_link(row['card'], output)} | {row['compiled']} | {your_notes} | {row['oldest'] or 'never'} | {look} |")
         lines += ["", "\"Changed\" means a source behind a note moved since it was checked; the details are in `Pending review.md`. "
                   "It is a signal to look again, not proof that the note is wrong.", ""]
     if wisdom is not None:
@@ -287,6 +305,8 @@ def write_index(config_path, projects_path, output_path, *, machines_path=None):
         "generated_at": now,
         "projects": len(rows),
         "imported": sum(1 for row in rows if row["card"] is not None),
+        "written": sum(row["written"] for row in rows),
+        "written_rejected": sum(row.get("written_rejected", 0) for row in rows),
         "review_needed": sum(1 for res in all_unique if res["state"] == "review_needed"),
         "cannot_verify": sum(1 for res in all_unique if res["state"] == "cannot_verify"),
     }

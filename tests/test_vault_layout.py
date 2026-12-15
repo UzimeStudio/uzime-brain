@@ -355,6 +355,52 @@ class ProjectIndexTests(unittest.TestCase):
         )
         self.assertIn('Durable wisdom notes in `wisdom/`: 2 total (1 active, 1 archived).', self.output.read_text(encoding='utf-8'))
 
+    def test_rejected_project_notes_are_separated_from_active_written_notes(self):
+        import config as config_mod
+
+        fake_home = self.base / 'isolated-home-notes'
+        fake_home.mkdir()
+        env_overrides = {
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+        }
+        notes_dir = self.projects / 'demo/notes'
+        # demo/notes already contains 1 active written note from examples/vault; add 1 active + 1 rejected -> 2 active, 1 archived
+        (notes_dir / 'Second Active.md').write_text(
+            '---\ntitle: Second Active\ntype: written\nrepo: demo\nvalidity: current\n---\nActive note.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        rejected_note = notes_dir / 'Archived Idea.md'
+        rejected_note.write_text(
+            '---\ntitle: Archived Idea\ntype: written\nrepo: demo\nvalidity: rejected\n'
+            'rejected_reason: Superseded by new refund flow\nrejected_at: 2026-03-10\n---\nOld idea.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        with patch.dict(os.environ, env_overrides, clear=False):
+            cfg = config_mod.load_config(self.config)
+            row = index_mod.summarize(cfg, self.projects, 'demo')
+            self.assertEqual(row['written'], 2)
+            self.assertEqual(row['written_rejected'], 1)
+
+            result = self.index()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary['written'], 2)
+            self.assertEqual(summary['written_rejected'], 1)
+            self.assertRegex(self.rows()[0], r'\| 1 \| 2 active, 1 archived \| \d{4}-\d{2}-\d{2} \| 0 changed \|$')
+
+            # Removing the rejected note leaves 0 rejected -> renders plain '2' in Your notes
+            rejected_note.unlink()
+            clean_res = self.index()
+            self.assertEqual(clean_res.returncode, 0, clean_res.stderr)
+            clean_summary = json.loads(clean_res.stdout)
+            self.assertEqual(clean_summary['written'], 2)
+            self.assertEqual(clean_summary['written_rejected'], 0)
+            self.assertRegex(self.rows()[0], r'\| 1 \| 2 \| \d{4}-\d{2}-\d{2} \| 0 changed \|$')
+
 
 class SkillWiringTests(unittest.TestCase):
     def read(self, name):

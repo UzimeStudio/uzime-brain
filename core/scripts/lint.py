@@ -580,7 +580,7 @@ def main(argv=None):
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot lint repository mappings: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
     return 1 if report["findings"] else 0
 
 

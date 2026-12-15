@@ -742,6 +742,72 @@ class InstallV2Tests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [], 'must never write .bak outside state/')
         self.assertEqual(target.read_text(encoding='utf-8'), '# Existing\n')
 
+    def test_status_check_drift_and_fail_on_drift_exit_code_contract(self):
+        env = {
+            **os.environ,
+            'HOME': str(self.home),
+            'USERPROFILE': str(self.home),
+            'UZIME_BRAIN_MACHINES': str(self.base / 'machines.toml'),
+        }
+        src = self.base / 'agent.md'
+        src.write_text('v1 reviewer\n', encoding='utf-8', newline='\n')
+        target = self.home / '.claude/agents/brain-reviewer.md'
+        spec = self.write_spec(
+            'schema_version = 2\n\n'
+            '[[item]]\n'
+            'id = "agent-copy"\n'
+            'kind = "copy"\n'
+            f'target = {json.dumps(str(target))}\n'
+            f'source = {json.dumps(str(src))}\n'
+            'create_folder = true\n'
+        )
+        with patch.dict(os.environ, env, clear=False):
+            self.assertEqual(self.apply(spec).returncode, 0)
+
+            # Clean state: both --check-drift and --fail-on-drift exit 0 with has_drift=False
+            clean_cd = self.run_install('status', '--state', self.state, '--check-drift')
+            self.assertEqual(clean_cd.returncode, 0, clean_cd.stderr)
+            self.assertIs(json.loads(clean_cd.stdout)['has_drift'], False)
+
+            clean_both = self.run_install('status', '--state', self.state, '--check-drift', '--fail-on-drift')
+            self.assertEqual(clean_both.returncode, 0, clean_both.stderr)
+            self.assertIs(json.loads(clean_both.stdout)['has_drift'], False)
+
+            clean_implied = self.run_install('status', '--state', self.state, '--fail-on-drift')
+            self.assertEqual(clean_implied.returncode, 0, clean_implied.stderr)
+            self.assertIs(json.loads(clean_implied.stdout)['has_drift'], False)
+
+            # Drifted state: --check-drift alone still exits 0; --fail-on-drift (with or without --check-drift) exits 1
+            target.write_text('drifted content\n', encoding='utf-8', newline='\n')
+
+            drift_cd = self.run_install('status', '--state', self.state, '--check-drift')
+            self.assertEqual(drift_cd.returncode, 0, drift_cd.stderr)
+            self.assertIs(json.loads(drift_cd.stdout)['has_drift'], True)
+
+            drift_both = self.run_install('status', '--state', self.state, '--check-drift', '--fail-on-drift')
+            self.assertEqual(drift_both.returncode, 1, drift_both.stderr)
+            self.assertIs(json.loads(drift_both.stdout)['has_drift'], True)
+
+        drift_cli = subprocess.run(
+            [sys.executable, '-B', str(INSTALL), 'status', '--state', str(self.state), '--fail-on-drift'],
+            cwd=self.base,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(drift_cli.returncode, 1, drift_cli.stderr)
+        cli_payload = json.loads(drift_cli.stdout)
+        self.assertIs(cli_payload['has_drift'], True)
+        self.assertTrue(cli_payload['runs'][-1]['items'][0]['target_modified'])
+
+        help_res = self.run_install('status', '--help')
+        self.assertEqual(help_res.returncode, 0)
+        self.assertIn('--fail-on-drift', help_res.stdout)
+
+        guide = (ROOT / 'core/install.md').read_text(encoding='utf-8')
+        self.assertIn('--fail-on-drift', guide)
+
 
 class WindowsTimeZoneTests(unittest.TestCase):
     def test_cldr_mapping_covers_common_zones_and_valid_iana_names(self):

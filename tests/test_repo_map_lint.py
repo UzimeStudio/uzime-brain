@@ -50,7 +50,7 @@ path = {json.dumps(repo)}
 
     def run_lint(self, projects=None):
         result = subprocess.run([sys.executable, '-B', str(LINT), str(self.config), str(projects or self.projects)],
-                                cwd=self.base, capture_output=True, text=True)
+                                cwd=self.base, capture_output=True, text=True, encoding='utf-8')
         return result, json.loads(result.stdout) if result.stdout else None
 
     def test_relative_map_is_cwd_and_note_name_independent(self):
@@ -364,6 +364,42 @@ path = {json.dumps(repo)}
             )
             vault_report = lint_mod.lint_projects(self.config, vault_dir)
             self.assertEqual([f['note'] for f in vault_report['findings']], ['RootCompiled.md'], vault_report['findings'])
+
+    def test_lint_cli_emits_raw_utf8_json_for_turkish_titles_and_paths(self):
+        fake_home = self.base / 'isolated-home-utf8'
+        fake_home.mkdir()
+        env = {
+            **os.environ,
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+            'PYTHONIOENCODING': 'cp1252',
+        }
+        turkish_note = self.projects / 'Kısmi İade Şifre Doğrulama.md'
+        turkish_note.write_text(
+            '---\ntitle: "Kısmi İade Şifre Doğrulama — Çağrı Özet Ücret"\n'
+            'type: written\nrepo: stable-id\nreview_at: 2025-01-01\n---\n'
+            'Türkçe içerik: ğ ü ş ı İ ö ç.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        proc = subprocess.run(
+            [sys.executable, '-B', str(LINT), str(self.config), str(self.projects)],
+            cwd=self.base,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('Kısmi İade Şifre Doğrulama', proc.stdout)
+        self.assertIn('Çağrı Özet Ücret', proc.stdout)
+        self.assertNotIn('\\u0131', proc.stdout)
+        self.assertNotIn('\\u0130', proc.stdout)
+        self.assertNotIn('\\u015f', proc.stdout.lower())
+        self.assertNotIn('\\u011f', proc.stdout.lower())
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload['expired_review_at'][0]['title'], 'Kısmi İade Şifre Doğrulama — Çağrı Özet Ücret')
 
 
 if __name__ == '__main__':

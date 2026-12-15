@@ -5,7 +5,7 @@ The safe-install engine writes Brain-provided content into a user's own files, s
 ```bash
 python core/scripts/install.py plan SPEC.toml [--state STATE_DIR]
 python core/scripts/install.py apply SPEC.toml --state STATE_DIR --plan-hash HASH
-python core/scripts/install.py status --state STATE_DIR [--check-drift]
+python core/scripts/install.py status --state STATE_DIR [--check-drift] [--fail-on-drift]
 python core/scripts/install.py rollback --state STATE_DIR [--run RUN_ID]
 ```
 
@@ -73,7 +73,7 @@ target = "~/.claude/settings.json"
 
 **Managed blocks** use either HTML comments (`<!-- BEGIN uzime-brain:<id> sha256=... -->` / `<!-- END uzime-brain:<id> -->`, default for Markdown) or hash comments (`# BEGIN uzime-brain:<id> sha256=...` / `# END uzime-brain:<id>`, default for `.toml`, `.yaml`, `.yml`, `.ini`, `.cfg`, `.conf`, `.sh`, or explicit `marker_style = "hash"`). The hash covers the block's content, so a hand edit or duplicate/stray marker is detectable and refused. CRLF files keep their line endings; a file that mixes endings, is not UTF-8 or is a symbolic link is refused.
 
-**Rollback and drift checks.** `rollback` undoes the latest run (or `--run`) in reverse order and removes or restores only what Brain installed: text or JSON keys the user added afterwards stay. A file or folder that this run created is deleted only if nothing else remains in it. Anything edited since install is reported as a failure and left alone; the backup remains under `state/backups/<run>/` for manual recovery. `status` shows each recorded item and whether it is still `present_and_unmodified`; passing `--check-drift` adds `has_drift` and per-item drift diagnostics (`target_modified`, `source_changed`, `broken_link`, and `superseded` for earlier runs replaced by a newer active run).
+**Rollback and drift checks.** `rollback` undoes the latest run (or `--run`) in reverse order and removes or restores only what Brain installed: text or JSON keys the user added afterwards stay. A file or folder that this run created is deleted only if nothing else remains in it. Anything edited since install is reported as a failure and left alone; the backup remains under `state/backups/<run>/` for manual recovery. `status` shows each recorded item and whether it is still `present_and_unmodified`; passing `--check-drift` exits `0` and reports `"has_drift": true|false` along with per-item drift diagnostics (`target_modified`, `source_changed`, `broken_link`, and `superseded` for earlier runs replaced by a newer active run); passing `--fail-on-drift` (as `status --check-drift --fail-on-drift` or `status --fail-on-drift`, which automatically enables `--check-drift`) exits `1` when drift is detected (`"has_drift": true`) and `0` when `"has_drift": false`.
 
 **JSON settings** (`kind = "json"`) change only the dotted keys you name, in a file that must be strict JSON (comments, trailing commas, duplicate keys and non-object roots are refused). In `schema_version = 1`, values may be strings, booleans or integers; `schema_version = 2` also accepts string arrays (`list[str]`, e.g. MCP `args`) and nested JSON objects (e.g. OpenCode `mcp.uzime-brain`). The file is rewritten with its own indentation and key order; rollback restores each key's previous value or removes keys and empty parent objects created by the run.
 
@@ -89,7 +89,7 @@ Claude Code adds a co-author trailer to commits and an attribution line to pull 
 - Updating Brain does not change installed copies by itself. After an update, run `status --state STATE_DIR --check-drift` or preview again: changed sources show as `replace_block` or `replace_copy`.
 - Symbolic links need the privilege to create them on Windows: Developer Mode (Settings > System > For developers) or an administrator terminal. Where that is missing, a link to a folder (every skill) is made as a directory junction instead (`link_type = "junction"`). A link to a single file cannot be a junction: `install.py` refuses file links without privilege, while `setup.py bootstrap` automatically falls back to `kind = "copy"` for single-file reviewer agents.
 
-Exit status: `0` success (preview with no refusals, apply, status, rollback), `1` refused or partly rolled back, `2` usage or file error.
+Exit status: `0` success (preview with no refusals, apply, `status` and `status --check-drift` regardless of `"has_drift"`, `status --check-drift --fail-on-drift` when `"has_drift": false`, rollback), `1` refused, partly rolled back, or `status --check-drift --fail-on-drift` when drift is detected (`"has_drift": true`), `2` usage or file error.
 
 ## File writes and recovery
 

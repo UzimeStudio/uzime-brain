@@ -1086,7 +1086,8 @@ def _item_drift(record, target, ok, block_match, item_rolled_back):
 
 def cmd_status(args):
     state = check_state(args.state)
-    check_drift = bool(getattr(args, "check_drift", False))
+    fail_on_drift = bool(getattr(args, "fail_on_drift", False))
+    check_drift = bool(getattr(args, "check_drift", False)) or fail_on_drift
     runs = load_ledger(state)["runs"]
     latest_active = {}
     if check_drift:
@@ -1131,7 +1132,7 @@ def cmd_status(args):
     if check_drift:
         payload["has_drift"] = any(i["drifted"] for e in report for i in e["items"])
     print(json.dumps(payload, indent=2))
-    return 0
+    return 1 if (fail_on_drift and payload.get("has_drift")) else 0
 
 
 def main(argv=None):
@@ -1150,7 +1151,16 @@ def main(argv=None):
     rollback.add_argument("--run")
     status = commands.add_parser("status", help="show recorded runs and whether their changes are still intact")
     status.add_argument("--state", type=Path, required=True)
-    status.add_argument("--check-drift", action="store_true", help="detect modified targets, source changes, and broken links")
+    status.add_argument(
+        "--check-drift",
+        action="store_true",
+        help="detect modified targets, source changes, and broken links (exits 0 and reports has_drift)",
+    )
+    status.add_argument(
+        "--fail-on-drift",
+        action="store_true",
+        help="imply --check-drift and exit 1 when drift is detected (has_drift is true)",
+    )
     args = parser.parse_args(argv)
     try:
         return {"plan": cmd_plan, "apply": cmd_apply, "rollback": cmd_rollback, "status": cmd_status}[args.command](args)

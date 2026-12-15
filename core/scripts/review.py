@@ -221,7 +221,7 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print(f"Cannot write pending-review report: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(summary, indent=2, sort_keys=True))
+    print(json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 

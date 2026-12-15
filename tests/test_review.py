@@ -67,7 +67,7 @@ path = "source"
     def run_review(self, *args):
         arguments = args or (self.config, self.projects, self.output)
         return subprocess.run([sys.executable, '-B', str(REVIEW), *map(str, arguments)],
-                              cwd=self.base, capture_output=True, text=True)
+                              cwd=self.base, capture_output=True, text=True, encoding='utf-8')
 
     def digest(self):
         files = sorted(self.projects.rglob('*.md')) + sorted(self.repo.rglob('*.txt'))
@@ -227,6 +227,58 @@ path = "source"
         self.assertIn('## Scheduled review due', text)
         self.assertIn('(wisdom/DueRule.md)', text)
         self.assertEqual(links_mod.check_links(self.vault)['findings'], [])
+
+    def test_review_json_queue_and_summary_emit_raw_utf8_for_turkish_notes(self):
+        import os
+
+        fake_home = self.base / 'isolated-home-utf8'
+        fake_home.mkdir()
+        env = {
+            **os.environ,
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+            'PYTHONIOENCODING': 'cp1252',
+        }
+        turkish_note = self.projects / 'demo/compiled/Kısmi İade Şifre Doğrulama.md'
+        turkish_note.write_text(
+            f'---\ntitle: "Kısmi İade Şifre Doğrulama — Çağrı Özet Ücret"\n'
+            f'type: compiled\nrepo: demo\nsource_paths: [beta.txt]\n'
+            f'source_commit: {self.baseline}\nverified_on: 2026-11-01\nreview_at: 2025-01-01\n---\nBody.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (self.repo / 'beta.txt').write_text('changed\n', encoding='utf-8', newline='\n')
+        proc = subprocess.run(
+            [sys.executable, '-B', str(REVIEW), str(self.config), str(self.projects), '--json-queue'],
+            cwd=self.base,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('Kısmi İade Şifre Doğrulama', proc.stdout)
+        self.assertIn('Çağrı Özet Ücret', proc.stdout)
+        self.assertNotIn('\\u0131', proc.stdout)
+        self.assertNotIn('\\u0130', proc.stdout)
+        self.assertNotIn('\\u015f', proc.stdout.lower())
+        self.assertNotIn('\\u011f', proc.stdout.lower())
+        queue = json.loads(proc.stdout)
+        self.assertEqual(queue['expired_review_at'][0]['title'], 'Kısmi İade Şifre Doğrulama — Çağrı Özet Ücret')
+
+        tr_output = self.vault / 'Kısmi İade İnceleme.md'
+        proc_out = subprocess.run(
+            [sys.executable, '-B', str(REVIEW), str(self.config), str(self.projects), str(tr_output)],
+            cwd=self.base,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual(proc_out.returncode, 0, proc_out.stderr)
+        self.assertIn('Kısmi İade İnceleme.md', proc_out.stdout)
+        self.assertNotIn('\\u0131', proc_out.stdout)
 
 
 if __name__ == '__main__':
