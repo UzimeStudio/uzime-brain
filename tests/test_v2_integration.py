@@ -351,7 +351,10 @@ class V2EndToEndIntegrationTests(unittest.TestCase):
         by_id = {row["id"]: row for row in proj_data["projects"]}
         self.assertEqual(by_id["beta"]["compiled"], 1)
         self.assertEqual(by_id["beta"]["review_needed"], 1)
-        self.assertEqual(proj_data["wisdom"], {"total": 2, "current": 1, "rejected": 1, "expired_review_at": 0})
+        self.assertEqual(
+            proj_data["wisdom"],
+            {"total": 2, "current": 1, "rejected": 1, "expired_review_at": 0, "review_needed": 0, "cannot_verify": 0},
+        )
 
         # Zero-flag cli.py brief from inside alpha repo CWD
         env_py = {**env, "PYTHONPATH": str(ROOT)}

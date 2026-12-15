@@ -802,9 +802,12 @@ path = "alpha"
         idx_summary = index_mod.write_index(self.brain, self.projects, projects_md, machines_path=self.machines_all)
         self.assertEqual(idx_summary["projects"], 3)
         self.assertEqual(idx_summary["imported"], 3)
-        # Auth Contract.md is checked ONCE overall -> 1 unique review_needed note across vault
-        self.assertEqual(idx_summary["review_needed"], 1)
-        self.assertEqual(idx_summary["wisdom"], {"total": 4, "current": 3, "rejected": 1, "expired_review_at": 1})
+        # Auth Contract.md is checked ONCE overall + stale Backed.md in wisdom/ -> 2 unique review_needed notes across vault
+        self.assertEqual(idx_summary["review_needed"], 2)
+        self.assertEqual(
+            idx_summary["wisdom"],
+            {"total": 4, "current": 3, "rejected": 1, "expired_review_at": 1, "review_needed": 1, "cannot_verify": 0},
+        )
         page = projects_md.read_text(encoding="utf-8")
         # alpha has Nested.md + Auth Contract.md = 2 compiled, 1 written, 1 changed
         self.assertIn("| [alpha](projects/alpha/alpha.md) | 2 | 1 | 2026-10-10 | 1 changed |", page)

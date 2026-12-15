@@ -264,6 +264,97 @@ class ProjectIndexTests(unittest.TestCase):
         self.assertEqual(self.index().returncode, 0)
         self.assertNotIn('Not generated yet', self.output.read_text(encoding='utf-8'))
 
+    def test_wisdom_freshness_counts_appear_in_summary_and_rendered_page(self):
+        repo = self.base / 'repos/demo'
+        git_cmd = ['git', '-c', 'user.name=Brain Demo', '-c', 'user.email=demo@example.invalid', '-c', 'commit.gpgsign=false']
+        old_head = subprocess.run([*git_cmd, '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        (repo / 'app.py').write_text((repo / 'app.py').read_text(encoding='utf-8') + '# v2\n', encoding='utf-8', newline='\n')
+        subprocess.run([*git_cmd, '-C', str(repo), 'add', '--', 'app.py'], check=True, capture_output=True)
+        subprocess.run([*git_cmd, '-C', str(repo), 'commit', '--quiet', '-m', 'Advance app.py'], check=True, capture_output=True)
+        new_head = subprocess.run([*git_cmd, '-C', str(repo), 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+
+        # Keep project compiled note fresh at new_head so only wisdom/ has stale/unverifiable notes
+        overview = self.projects / 'demo/compiled/Demo - Overview.md'
+        overview.write_text(
+            overview.read_text(encoding='utf-8').replace(old_head, new_head),
+            encoding='utf-8',
+            newline='\n',
+        )
+
+        wisdom_dir = self.output.parent / 'wisdom'
+        (wisdom_dir / 'decisions').mkdir(parents=True, exist_ok=True)
+        (wisdom_dir / 'patterns').mkdir(parents=True, exist_ok=True)
+        # Note: examples/vault/wisdom/decisions/Demo - Blank Name Rule.md is already 1 active unbacked note
+        (wisdom_dir / 'decisions/stale-backed.md').write_text(
+            f'---\ntitle: Stale Wisdom\ntype: wisdom\nvalidity: current\nsources:\n'
+            f'  - repo: demo\n    paths: [app.py]\n    commit: {old_head}\n    verified_on: 2026-03-01\n---\nStale.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (wisdom_dir / 'patterns/unverifiable-backed.md').write_text(
+            '---\ntitle: Unverified Wisdom\ntype: wisdom\nvalidity: current\nrepo: demo\n'
+            'source_paths: [app.py]\nsource_commit: null\nverified_on: null\n---\nDraft.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (wisdom_dir / 'decisions/rejected-stale.md').write_text(
+            f'---\ntitle: Archived Stale Wisdom\ntype: wisdom\nvalidity: rejected\n'
+            f'rejected_reason: Superseded\nrejected_at: 2026-03-10\nrepo: demo\n'
+            f'source_paths: [app.py]\nsource_commit: {old_head}\nverified_on: 2026-03-01\n---\nArchived.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+
+        fake_home = self.base / 'isolated-home'
+        fake_home.mkdir()
+        env_overrides = {
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+        }
+        with patch.dict(os.environ, env_overrides, clear=False):
+            result = self.index()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual(summary['review_needed'], 1)
+        self.assertEqual(summary['cannot_verify'], 1)
+        self.assertEqual(
+            summary['wisdom'],
+            {
+                'total': 4,
+                'current': 3,
+                'rejected': 1,
+                'expired_review_at': 0,
+                'review_needed': 1,
+                'cannot_verify': 1,
+            },
+        )
+        page = self.output.read_text(encoding='utf-8')
+        self.assertIn('## Wisdom', page)
+        self.assertIn('4 total (3 active, 1 archived); **1** review needed; **1** cannot verify.', page)
+
+        # Once active stale/unverifiable wisdom notes are removed, zero counts do not clutter the Wisdom line
+        (wisdom_dir / 'decisions/stale-backed.md').unlink()
+        (wisdom_dir / 'patterns/unverifiable-backed.md').unlink()
+        with patch.dict(os.environ, env_overrides, clear=False):
+            clean_res = self.index()
+        self.assertEqual(clean_res.returncode, 0, clean_res.stderr)
+        clean_summary = json.loads(clean_res.stdout)
+        self.assertEqual(clean_summary['review_needed'], 0)
+        self.assertEqual(clean_summary['cannot_verify'], 0)
+        self.assertEqual(
+            clean_summary['wisdom'],
+            {
+                'total': 2,
+                'current': 1,
+                'rejected': 1,
+                'expired_review_at': 0,
+                'review_needed': 0,
+                'cannot_verify': 0,
+            },
+        )
+        self.assertIn('Durable wisdom notes in `wisdom/`: 2 total (1 active, 1 archived).', self.output.read_text(encoding='utf-8'))
+
 
 class SkillWiringTests(unittest.TestCase):
     def read(self, name):

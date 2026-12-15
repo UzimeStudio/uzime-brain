@@ -276,7 +276,10 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(demo_row["savepoints"], 1)
         self.assertEqual(demo_row["fresh"], 1)
         self.assertEqual(demo_row["review_needed"], 0)
-        self.assertEqual(proj_payload["wisdom"], {"total": 0, "current": 0, "rejected": 0, "expired_review_at": 0})
+        self.assertEqual(
+            proj_payload["wisdom"],
+            {"total": 0, "current": 0, "rejected": 0, "expired_review_at": 0, "review_needed": 0, "cannot_verify": 0},
+        )
 
         read_payload = json.loads(frames[4]["result"]["content"][0]["text"])
         self.assertEqual(read_payload["offset"], 0)
@@ -448,7 +451,7 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(by_id["peer"]["review_needed"], 1)
         self.assertEqual(
             listing["wisdom"],
-            {"total": 3, "current": 2, "rejected": 1, "expired_review_at": 1},
+            {"total": 3, "current": 2, "rejected": 1, "expired_review_at": 1, "review_needed": 0, "cannot_verify": 0},
         )
 
     def test_rejects_non_2_0_jsonrpc_version(self):
@@ -572,6 +575,83 @@ class McpSubprocessStdioTests(unittest.TestCase):
         with mock.patch.object(sys, "stderr", err_buf):
             self.assertEqual(mcp.main(["--config", str(fake_home / "missing.toml")]), 2)
             self.assertEqual(mcp.main(["--vault", ""]), 2)
+
+    def test_wisdom_freshness_in_list_projects_and_cli_status_check_freshness(self):
+        import cli as cli_mod
+
+        old_head = self.commit
+        (self.repo / "src/auth.py").write_text("print('v2')\n", encoding="utf-8", newline="\n")
+        _git(self.repo, "add", "src/auth.py")
+        _git(self.repo, "commit", "-m", "advance auth.py")
+        new_head = _git(self.repo, "rev-parse", "HEAD")
+
+        # Refresh project compiled note to new_head so project freshness is clean
+        auth_note = self.vault / "projects/demo/compiled/auth.md"
+        auth_note.write_text(
+            auth_note.read_text(encoding="utf-8").replace(old_head, new_head),
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        wdir = self.vault / "wisdom"
+        (wdir / "decisions").mkdir(parents=True)
+        (wdir / "mistakes").mkdir(parents=True)
+        (wdir / "patterns").mkdir(parents=True)
+        (wdir / "decisions/stale.md").write_text(
+            f"---\ntitle: Stale Wisdom\ntype: wisdom\nvalidity: current\nsources:\n"
+            f"  - repo: demo\n    paths: [src/auth.py]\n    commit: {old_head}\n    verified_on: 2026-03-01\n---\n\nStale.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (wdir / "mistakes/unverified.md").write_text(
+            "---\ntitle: Unverified Wisdom\ntype: wisdom\nvalidity: current\nrepo: demo\n"
+            "source_paths: [src/auth.py]\nsource_commit: null\nverified_on: null\n---\n\nUnverified.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (wdir / "patterns/plain.md").write_text(
+            "---\ntitle: Plain Wisdom\ntype: wisdom\nvalidity: current\n---\n\nPlain.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        (wdir / "decisions/rejected-stale.md").write_text(
+            f'---\ntitle: Rejected Stale\ntype: wisdom\nvalidity: rejected\nrejected_reason: "old"\n'
+            f"rejected_at: 2026-03-05\nrepo: demo\nsource_paths: [src/auth.py]\n"
+            f"source_commit: {old_head}\nverified_on: 2026-03-01\n---\n\nArchived.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        fake_home = self.root / "isolated-home"
+        fake_home.mkdir()
+        env_overrides = {
+            "HOME": str(fake_home),
+            "USERPROFILE": str(fake_home),
+            "UZIME_BRAIN_MACHINES": str(fake_home / "machines.toml"),
+        }
+        with mock.patch.dict(os.environ, env_overrides, clear=False):
+            without_freshness = mcp.list_projects(self.vault, check_freshness=False)
+            with_freshness = mcp.list_projects(self.vault, check_freshness=True)
+            out_buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", out_buf):
+                rc = cli_mod.main(["status", "--vault", str(self.vault), "--check-freshness"])
+
+        self.assertEqual(
+            without_freshness["wisdom"],
+            {"total": 4, "current": 3, "rejected": 1, "expired_review_at": 0},
+        )
+        expected_checked_wisdom = {
+            "total": 4,
+            "current": 3,
+            "rejected": 1,
+            "expired_review_at": 0,
+            "review_needed": 1,
+            "cannot_verify": 1,
+        }
+        self.assertEqual(with_freshness["wisdom"], expected_checked_wisdom)
+        self.assertEqual(rc, 0)
+        cli_status = json.loads(out_buf.getvalue())
+        self.assertEqual(cli_status["wisdom"], expected_checked_wisdom)
 
 
 if __name__ == "__main__":

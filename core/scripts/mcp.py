@@ -145,12 +145,22 @@ def _iso_date_str(value) -> str | None:
     return None
 
 
-def _summarize_wisdom(root: Path) -> dict:
+def _collect_wisdom_summary(
+    root: Path,
+    *,
+    loaded_cfg: dict | None = None,
+    sources_mod=None,
+    repo_cache: dict | None = None,
+    checked_memo: dict[Path, dict | None] | None = None,
+) -> tuple[dict, list[dict]]:
     notes = _safe_dir_markdown(root / "wisdom", root)
     today_iso = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     current = rejected = expired = 0
+    checked_wisdom: list[dict] = []
+    check_enabled = loaded_cfg is not None and sources_mod is not None
     for note in notes:
-        data = _extract_note_meta(note)[0] or {}
+        meta, fm_err, _ = _extract_note_meta(note)
+        data = meta or {}
         validity = str(raw_v).strip() if (raw_v := data.get("validity")) is not None else "current"
         if validity == "rejected":
             rejected += 1
@@ -159,7 +169,24 @@ def _summarize_wisdom(root: Path) -> dict:
             current += 1
         if (rev := _iso_date_str(data.get("review_at"))) is not None and rev <= today_iso:
             expired += 1
-    return {"total": len(notes), "current": current, "rejected": rejected, "expired_review_at": expired}
+        if check_enabled and (
+            fm_err is not None or data.get("sources") is not None or data.get("source_paths") is not None
+        ):
+            abs_n = note.absolute()
+            if checked_memo is not None:
+                if abs_n not in checked_memo:
+                    checked_memo[abs_n] = sources_mod.check_note(loaded_cfg, abs_n, repo_cache=repo_cache)[0]
+                res = checked_memo[abs_n]
+            else:
+                res = sources_mod.check_note(loaded_cfg, abs_n, repo_cache=repo_cache)[0]
+            if res is not None:
+                checked_wisdom.append(res)
+    summary = {"total": len(notes), "current": current, "rejected": rejected, "expired_review_at": expired}
+    return summary, checked_wisdom
+
+
+def _summarize_wisdom(root: Path) -> dict:
+    return _collect_wisdom_summary(root)[0]
 
 
 def list_projects(vault_root: Path | str, *, config_path: Path | str | None = None,
@@ -238,18 +265,29 @@ def list_projects(vault_root: Path | str, *, config_path: Path | str | None = No
             pending.append((row, checked_notes))
         rows.append(row)
 
-    if pending and sources_mod is not None:
+    wisdom_summary, wisdom_checked = _collect_wisdom_summary(
+        root,
+        loaded_cfg=loaded_cfg if freshness_status == "checked" else None,
+        sources_mod=sources_mod if freshness_status == "checked" else None,
+        repo_cache=repo_cache,
+        checked_memo=checked_memo,
+    )
+
+    if (pending or wisdom_checked) and sources_mod is not None:
         sources_mod.finalize_repo_cache(repo_cache, [r for r in checked_memo.values() if r is not None])
         for row, items in pending:
             row["fresh"] = sum(1 for r in items if r["state"] == "no_tracked_source_change_detected")
             row["review_needed"] = sum(1 for r in items if r["state"] == "review_needed")
             row["cannot_verify"] = sum(1 for r in items if r["state"] == "cannot_verify")
+    if freshness_status == "checked":
+        wisdom_summary["review_needed"] = sum(1 for r in wisdom_checked if r["state"] == "review_needed")
+        wisdom_summary["cannot_verify"] = sum(1 for r in wisdom_checked if r["state"] == "cannot_verify")
 
     payload: dict = {
         "vault": str(root), "config": str(cfg_path) if cfg_path else None, "configured": loaded_cfg is not None,
         "freshness_status": freshness_status, "mapped_repos": sorted(mapped_repos),
         "declared_repos": sorted(declared_repos), "unmapped_repos": unmapped_repos,
-        "projects": rows, "wisdom": _summarize_wisdom(root),
+        "projects": rows, "wisdom": wisdom_summary,
     }
     if cfg_error:
         payload["config_error"] = cfg_error

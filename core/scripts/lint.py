@@ -42,12 +42,103 @@ def inside_file(root, target):
     return not is_link(path) and path.is_file() and path.resolve().is_relative_to(root.resolve())
 
 
-def metadata_findings(data):
+def _is_template_note(note: Path, lint_root: Path) -> bool:
+    rel_parts = note.relative_to(lint_root).parts
+    if rel_parts and rel_parts[0] == "templates":
+        return True
+    if lint_root.name == "templates" and lint_root.parent.name != "compiled":
+        return True
+    if lint_root.parent.name == "templates" and lint_root.parent.parent.name != "compiled":
+        return True
+    return False
+
+
+def _classify_vault_note(note: Path, lint_root: Path, *, in_wisdom_scan: bool) -> tuple[str, tuple[str, ...]] | None:
+    if in_wisdom_scan or lint_root.name == "wisdom":
+        return "wisdom", note.relative_to(lint_root).parts
+    if lint_root.name == "projects":
+        return "projects", note.relative_to(lint_root).parts
+    is_vault_root = (
+        (lint_root / "brain.toml").is_file()
+        or (lint_root / "vault.toml").is_file()
+        or (lint_root / "projects").is_dir()
+        or (lint_root / "wisdom").is_dir()
+    )
+    if is_vault_root:
+        vparts = note.relative_to(lint_root).parts
+        if vparts and vparts[0] == "projects":
+            return "projects", vparts[1:]
+        if vparts and vparts[0] == "wisdom":
+            return "wisdom", vparts[1:]
+        return "vault_root", vparts
+    for anc in lint_root.parents:
+        if (anc / "brain.toml").is_file() or (anc / "vault.toml").is_file():
+            if note.is_relative_to(anc / "projects"):
+                return "projects", note.relative_to(anc / "projects").parts
+            if note.is_relative_to(anc / "wisdom"):
+                return "wisdom", note.relative_to(anc / "wisdom").parts
+            return "vault_root", note.relative_to(anc).parts
+    for depth_anc in (lint_root.parent, lint_root.parent.parent):
+        if depth_anc == lint_root or depth_anc == depth_anc.parent:
+            continue
+        if depth_anc.name == "projects":
+            return "projects", note.relative_to(depth_anc).parts
+        if depth_anc.name == "wisdom":
+            return "wisdom", note.relative_to(depth_anc).parts
+    return None
+
+
+def _layout_findings(
+    note: Path,
+    lint_root: Path,
+    data: dict,
+    *,
+    in_wisdom_scan: bool = False,
+    is_template: bool = False,
+) -> list[str]:
+    if is_template:
+        return []
+    classified = _classify_vault_note(note, lint_root, in_wisdom_scan=in_wisdom_scan)
+    if classified is None:
+        return []
+    zone, parts = classified
+    kind = data.get("type")
+    if zone == "wisdom":
+        if kind == "compiled":
+            return ["compiled note cannot live under wisdom/; place compiled notes under projects/<project>/compiled/ or projects/contracts/"]
+        return []
+    if zone == "vault_root":
+        if kind == "compiled" and not (len(parts) >= 4 and parts[0] == "example" and parts[2] == "compiled"):
+            return ["compiled note in vault must live under projects/<project>/compiled/ or projects/contracts/"]
+        return []
+    in_project_compiled = len(parts) >= 3 and parts[0] != "contracts" and parts[1] == "compiled"
+    in_contracts = len(parts) >= 2 and parts[0] == "contracts"
+    in_compiled_slot = in_project_compiled or in_contracts
+    if kind == "compiled" and not in_compiled_slot:
+        return ["compiled note under projects/ must live in projects/<project>/compiled/ or projects/contracts/"]
+    if in_compiled_slot and kind != "compiled":
+        return ["notes inside projects/<project>/compiled/ or projects/contracts/ must have type: compiled"]
+    return []
+
+
+def metadata_findings(data, *, is_template: bool = False):
     findings = []
     if "type" in data and data["type"] is not None:
         kind = data["type"]
         if not isinstance(kind, str) or kind not in ALLOWED_TYPES:
             findings.append("type must be compiled, project, written, savepoint or wisdom")
+    if not is_template and "source_files" in data:
+        findings.append("unsupported frontmatter field 'source_files'; use 'source_paths' (single-repo) or 'sources' (multi-repo)")
+    if not is_template and data.get("type") == "compiled" and "sources" not in data:
+        raw_sp = data.get("source_paths")
+        if "source_paths" not in data or raw_sp is None:
+            findings.append("compiled note must declare a non-empty 'source_paths' or 'sources' list")
+        elif not isinstance(raw_sp, list) or not raw_sp:
+            findings.append("source_paths must be a non-empty list for compiled notes (or use 'sources' for multi-repo notes)")
+        else:
+            for item_path in raw_sp:
+                if not safe_relative_path(item_path):
+                    findings.append(f"source path must be literal and repository-relative: {item_path!r}")
     if "validity" in data:
         validity = data["validity"]
         if validity not in ("current", "rejected"):
@@ -166,7 +257,7 @@ def _lint_multi_repo_sources(record, data, config, checked, resolved, findings, 
         resolved.append(entry_record)
 
 
-def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, require_repo):
+def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, require_repo, lint_root=None, in_wisdom_scan=False):
     record = {"note": label}
     try:
         if is_link(note):
@@ -179,7 +270,10 @@ def _lint_note(note, label, config, checked, resolved, findings, unmapped, *, re
     except (OSError, ValueError, yaml.YAMLError, subprocess.TimeoutExpired) as error:
         findings.append({**record, "reason": str(error)})
         return None
-    meta_issues = metadata_findings(data)
+    is_template = _is_template_note(note, lint_root) if lint_root is not None else False
+    meta_issues = metadata_findings(data, is_template=is_template)
+    if lint_root is not None:
+        meta_issues.extend(_layout_findings(note, lint_root, data, in_wisdom_scan=in_wisdom_scan, is_template=is_template))
     kind = data.get("type")
     if "sources" in data and data["sources"] is not None:
         _lint_multi_repo_sources(record, data, config, checked, resolved, findings, unmapped)
@@ -429,7 +523,7 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
     inspected_notes = []
     for note in iter_markdown_notes(projects):
         label = note.relative_to(projects).as_posix()
-        data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=True)
+        data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=True, lint_root=projects)
         if isinstance(data, dict):
             inspected_notes.append({"path": note.resolve(), "label": label, "root": projects, "data": data})
     for finding in check_links(projects)["findings"]:
@@ -439,7 +533,18 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
     if wisdom is not None:
         for note in iter_markdown_notes(wisdom):
             label = f"wisdom/{note.relative_to(wisdom).as_posix()}"
-            data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=False)
+            data = _lint_note(
+                note,
+                label,
+                config,
+                checked,
+                resolved,
+                findings,
+                unmapped,
+                require_repo=False,
+                lint_root=wisdom,
+                in_wisdom_scan=True,
+            )
             if isinstance(data, dict):
                 inspected_notes.append({"path": note.resolve(), "label": label, "root": wisdom, "data": data})
         for finding in check_links(wisdom)["findings"]:

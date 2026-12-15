@@ -53,12 +53,20 @@ def _check_note_cached(config, note: Path, repo_cache, check_cache):
     return outcome
 
 
-def _summarize_wisdom(projects: Path, *, today: str | None = None) -> dict | None:
+def _collect_wisdom(
+    config,
+    projects: Path,
+    repo_cache=None,
+    check_cache=None,
+    *,
+    today: str | None = None,
+) -> tuple[dict | None, list[dict]]:
     wisdom_dir = sibling_wisdom(projects)
     if wisdom_dir is None:
-        return None
+        return None, []
     today_str = today or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     total = current = rejected = expired = 0
+    note_results: list[dict] = []
     for note in iter_markdown_notes(wisdom_dir):
         if is_link(note) or has_symlink_ancestor(note, wisdom_dir):
             continue
@@ -67,6 +75,10 @@ def _summarize_wisdom(projects: Path, *, today: str | None = None) -> dict | Non
             meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
         except (OSError, ValueError, yaml.YAMLError):
             current += 1
+            if config is not None:
+                res, _ = _check_note_cached(config, note, repo_cache, check_cache)
+                if res is not None:
+                    note_results.append(res)
             continue
         if isinstance(meta, dict) and meta.get("validity") == "rejected":
             rejected += 1
@@ -74,7 +86,28 @@ def _summarize_wisdom(projects: Path, *, today: str | None = None) -> dict | Non
             current += 1
             if isinstance(meta, dict) and is_iso_date(meta.get("review_at")) and str(meta["review_at"]) <= today_str:
                 expired += 1
-    return {"total": total, "current": current, "rejected": rejected, "expired_review_at": expired}
+            if (
+                config is not None
+                and isinstance(meta, dict)
+                and (meta.get("sources") is not None or meta.get("source_paths") is not None)
+            ):
+                res, _ = _check_note_cached(config, note, repo_cache, check_cache)
+                if res is not None:
+                    note_results.append(res)
+    summary = {
+        "total": total,
+        "current": current,
+        "rejected": rejected,
+        "expired_review_at": expired,
+        "review_needed": sum(1 for r in note_results if r["state"] == "review_needed"),
+        "cannot_verify": sum(1 for r in note_results if r["state"] == "cannot_verify"),
+    }
+    return summary, note_results
+
+
+def _summarize_wisdom(projects: Path, *, today: str | None = None, config=None, repo_cache=None, check_cache=None) -> dict | None:
+    summary, _ = _collect_wisdom(config, projects, repo_cache, check_cache, today=today)
+    return summary
 
 
 def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=(), check_cache=None):
@@ -197,7 +230,12 @@ def render(rows, output, now, *, config_name="vault.toml", wisdom=None):
         detail = f"{wisdom['current']} active, {wisdom['rejected']} archived"
         if wisdom.get("expired_review_at"):
             detail += f", {wisdom['expired_review_at']} due for scheduled review"
-        lines += ["## Wisdom", "", f"Durable wisdom notes in `wisdom/`: {wisdom['total']} total ({detail}).", ""]
+        freshness_suffix = ""
+        if wisdom.get("review_needed"):
+            freshness_suffix += f"; **{wisdom['review_needed']}** review needed"
+        if wisdom.get("cannot_verify"):
+            freshness_suffix += f"; **{wisdom['cannot_verify']}** cannot verify"
+        lines += ["## Wisdom", "", f"Durable wisdom notes in `wisdom/`: {wisdom['total']} total ({detail}){freshness_suffix}.", ""]
     if (output.parent / "Vault Map.md").is_file():
         lines += ["Back to the [Vault Map](Vault%20Map.md).", ""]
     return "\n".join(lines)
@@ -227,11 +265,20 @@ def write_index(config_path, projects_path, output_path, *, machines_path=None):
         )
         for repo_id in repo_ids
     ]
-    unique_real = list({id(res): res for _, nrs in collected for res in nrs if "note" in res}.values())
+    wisdom_info, wisdom_results = _collect_wisdom(config, projects, repo_cache, check_cache)
+    unique_real = list(
+        {
+            id(res): res
+            for res in (*(r for _, nrs in collected for r in nrs), *wisdom_results)
+            if "note" in res
+        }.values()
+    )
     synthetic = [res for _, nrs in collected for res in nrs if "note" not in res]
     finalize_repo_cache(repo_cache, unique_real)
     rows = [_apply_counts(row, note_results) for row, note_results in collected]
-    wisdom_info = _summarize_wisdom(projects)
+    if wisdom_info is not None:
+        wisdom_info["review_needed"] = sum(1 for res in wisdom_results if res["state"] == "review_needed")
+        wisdom_info["cannot_verify"] = sum(1 for res in wisdom_results if res["state"] == "cannot_verify")
     config_name = "brain.toml" if config.get("schema_version") == 2 else "vault.toml"
     atomic_write(output, render(rows, output, now, config_name=config_name, wisdom=wisdom_info).encode("utf-8"))
     all_unique = unique_real + synthetic

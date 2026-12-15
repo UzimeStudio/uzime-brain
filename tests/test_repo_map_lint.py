@@ -156,7 +156,7 @@ path = {json.dumps(repo)}
         wis_dir.mkdir(parents=True)
         doc = proj_dir / 'stable-id/compiled/Doc.md'
         doc.write_text(
-            '---\ntitle: Doc\ntype: compiled\nrepo: stable-id\n---\nSee [Old](../../../wisdom/Old.md).\n',
+            '---\ntitle: Doc\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\nSee [Old](../../../wisdom/Old.md).\n',
             encoding='utf-8',
         )
         (wis_dir / 'Old.md').write_text(
@@ -203,6 +203,167 @@ path = {json.dumps(repo)}
         )
         bad = lint_mod.lint_projects(self.config, proj_dir, today='2026-12-09')
         self.assertTrue(any('supersedes cycle detected' in f['reason'] for f in bad['findings']), bad['findings'])
+
+    def test_compiled_note_requires_sources_and_flags_source_files_typo(self):
+        from unittest.mock import patch
+
+        fake_home = self.base / 'isolated-home'
+        fake_home.mkdir()
+        env = {
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+        }
+        with patch.dict(os.environ, env, clear=False):
+            # Standalone single-folder fixture with valid source_paths passes without false-positive layout errors
+            self.note.write_text(
+                '---\ntitle: Valid Standalone Compiled\ntype: compiled\nrepo: stable-id\n'
+                'source_paths: [README.md]\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_ok, rep_ok = self.run_lint()
+            self.assertEqual(res_ok.returncode, 0, rep_ok)
+            self.assertEqual(rep_ok['findings'], [])
+
+            # Missing both source_paths and sources
+            self.note.write_text(
+                '---\ntitle: No Sources\ntype: compiled\nrepo: stable-id\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_missing, rep_missing = self.run_lint()
+            self.assertEqual(res_missing.returncode, 1)
+            self.assertTrue(
+                any('source_paths' in f['reason'] and 'sources' in f['reason'] for f in rep_missing['findings']),
+                rep_missing['findings'],
+            )
+
+            # Empty source_paths: []
+            self.note.write_text(
+                '---\ntitle: Empty Sources\ntype: compiled\nrepo: stable-id\nsource_paths: []\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_empty, rep_empty = self.run_lint()
+            self.assertEqual(res_empty.returncode, 1)
+            self.assertTrue(
+                any('source_paths' in f['reason'] for f in rep_empty['findings']),
+                rep_empty['findings'],
+            )
+
+            # source_files typo instead of source_paths/sources
+            self.note.write_text(
+                '---\ntitle: Typo Sources\ntype: compiled\nrepo: stable-id\nsource_files: [README.md]\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_typo, rep_typo = self.run_lint()
+            self.assertEqual(res_typo.returncode, 1)
+            self.assertTrue(
+                any('source_files' in f['reason'] and 'source_paths' in f['reason'] and 'sources' in f['reason']
+                    for f in rep_typo['findings']),
+                rep_typo['findings'],
+            )
+
+            # source_files typo alongside valid source_paths (and alongside valid multi-repo sources)
+            self.note.write_text(
+                '---\ntitle: Typo Alongside Single\ntype: compiled\nrepo: stable-id\n'
+                'source_paths: [README.md]\nsource_files: [README.md]\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_along1, rep_along1 = self.run_lint()
+            self.assertEqual(res_along1.returncode, 1)
+            self.assertTrue(any('source_files' in f['reason'] for f in rep_along1['findings']), rep_along1['findings'])
+
+            self.note.write_text(
+                '---\ntitle: Typo Alongside Multi\ntype: compiled\nsources:\n'
+                '  - repo: stable-id\n    paths: [README.md]\nsource_files: [README.md]\n---\nBody.\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            res_along2, rep_along2 = self.run_lint()
+            self.assertEqual(res_along2.returncode, 1)
+            self.assertTrue(any('source_files' in f['reason'] for f in rep_along2['findings']), rep_along2['findings'])
+
+    def test_vault_layout_flags_misplaced_compiled_and_non_compiled_in_compiled_dirs(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / 'core/scripts'))
+        import lint as lint_mod
+
+        fake_home = self.base / 'isolated-home-layout'
+        fake_home.mkdir()
+        env = {
+            'HOME': str(fake_home),
+            'USERPROFILE': str(fake_home),
+            'UZIME_BRAIN_MACHINES': str(fake_home / 'machines.toml'),
+        }
+
+        vault_dir = self.base / 'layout-vault'
+        proj_dir = vault_dir / 'projects'
+        wis_dir = vault_dir / 'wisdom'
+        tpl_dir = vault_dir / 'templates'
+        (proj_dir / 'stable-id/compiled').mkdir(parents=True)
+        (proj_dir / 'stable-id/notes').mkdir(parents=True)
+        (proj_dir / 'stable-id/savepoints').mkdir(parents=True)
+        (proj_dir / 'contracts').mkdir(parents=True)
+        wis_dir.mkdir(parents=True)
+        tpl_dir.mkdir(parents=True)
+        (vault_dir / 'vault.toml').write_text(self.config.read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
+
+        # Valid compiled notes + template compiled note with empty source_paths
+        (proj_dir / 'stable-id/compiled/Valid.md').write_text(
+            '---\ntitle: Valid\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\nOk.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (proj_dir / 'contracts/Shared.md').write_text(
+            '---\ntitle: Shared\ntype: compiled\nsources:\n  - repo: stable-id\n    paths: [README.md]\n---\nOk.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+        (tpl_dir / 'CompiledTemplate.md').write_text(
+            '---\ntitle: Template\ntype: compiled\nrepo: stable-id\nsource_paths: []\n---\nTemplate.\n',
+            encoding='utf-8',
+            newline='\n',
+        )
+
+        with patch.dict(os.environ, env, clear=False):
+            clean = lint_mod.lint_projects(self.config, proj_dir)
+            self.assertEqual(clean['findings'], [])
+            clean_vault = lint_mod.lint_projects(self.config, vault_dir)
+            self.assertEqual(clean_vault['findings'], [])
+
+            # Misplaced compiled notes inside projects/ and wisdom/, plus non-compiled inside compiled/ and contracts/
+            bad_files = {
+                proj_dir / 'RootInProjects.md': ('RootInProjects.md', '---\ntitle: R\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n'),
+                proj_dir / 'stable-id/DirectInProject.md': ('stable-id/DirectInProject.md', '---\ntitle: D\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n'),
+                proj_dir / 'stable-id/notes/InNotes.md': ('stable-id/notes/InNotes.md', '---\ntitle: N\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n'),
+                proj_dir / 'stable-id/savepoints/InSavepoints.md': ('stable-id/savepoints/InSavepoints.md', '---\ntitle: S\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n'),
+                wis_dir / 'InWisdom.md': ('wisdom/InWisdom.md', '---\ntitle: W\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n'),
+                proj_dir / 'stable-id/compiled/WrittenInCompiled.md': ('stable-id/compiled/WrittenInCompiled.md', '---\ntitle: WC\ntype: written\nrepo: stable-id\n---\n'),
+                proj_dir / 'contracts/WrittenInContracts.md': ('contracts/WrittenInContracts.md', '---\ntitle: WCon\ntype: written\nrepo: stable-id\n---\n'),
+            }
+            for path, (_, content) in bad_files.items():
+                path.write_text(content, encoding='utf-8', newline='\n')
+
+            report = lint_mod.lint_projects(self.config, proj_dir)
+            flagged_notes = {f['note'] for f in report['findings']}
+            for _, (expected_label, _) in bad_files.items():
+                self.assertIn(expected_label, flagged_notes, report['findings'])
+            for path in bad_files:
+                path.unlink()
+
+            # Root-level type: compiled in a vault when linting vault root is caught, while templates/CompiledTemplate.md passes
+            root_compiled = vault_dir / 'RootCompiled.md'
+            root_compiled.write_text(
+                '---\ntitle: RootCompiled\ntype: compiled\nrepo: stable-id\nsource_paths: [README.md]\n---\n',
+                encoding='utf-8',
+                newline='\n',
+            )
+            vault_report = lint_mod.lint_projects(self.config, vault_dir)
+            self.assertEqual([f['note'] for f in vault_report['findings']], ['RootCompiled.md'], vault_report['findings'])
 
 
 if __name__ == '__main__':
