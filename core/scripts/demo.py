@@ -67,6 +67,7 @@ def create_demo(destination):
     if blank.returncode != 2 or 'name must not be blank' not in blank.stderr:
         raise RuntimeError('blank-name fixture check failed')
     shutil.copyfile(PRODUCT / 'examples/vault.toml', root / 'vault.toml')
+    shutil.copyfile(PRODUCT / 'examples/machines.toml', root / 'machines.toml')
     shutil.copytree(PRODUCT / 'examples/vault', root / 'vault')
     overview = root / 'vault/projects/demo/compiled/Demo - Overview.md'
     text = overview.read_text(encoding='utf-8')
@@ -75,18 +76,21 @@ def create_demo(destination):
     fields.update(source_commit=baseline, verified_on=datetime.datetime.now(datetime.timezone.utc).date().isoformat())
     overview.write_text('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---\n' + body, encoding='utf-8')
     config = root / 'vault.toml'
+    machines = root / 'machines.toml'
     scripts = PRODUCT / 'core/scripts'
+    check_env = {k: v for k, v in env.items() if not k.startswith('UZIME_BRAIN_')}
     commands = {
         'config': ('config.py', config),
+        'v2_config': ('config.py', root / 'vault', '--machines', machines),
         'repo_map_and_links': ('lint.py', config, root / 'vault/projects'),
         'vault_links': ('links.py', root / 'vault'),
         'sources': ('sources.py', config, overview),
     }
     checks = {}
     for name, (script, *args) in commands.items():
-        checks[name] = json.loads(run([sys.executable, '-B', str(scripts / script), *map(str, args)], cwd=root))
-    return {'root': str(root), 'repository': str(repo), 'config': str(config), 'note': str(overview),
-            'source_commit': baseline, 'checks': checks}
+        checks[name] = json.loads(run([sys.executable, '-B', str(scripts / script), *map(str, args)], cwd=root, env=check_env))
+    return {'root': str(root), 'repository': str(repo), 'config': str(config), 'machines': str(machines),
+            'note': str(overview), 'source_commit': baseline, 'checks': checks}
 
 
 def run_live_staleness_demo(destination):
@@ -179,7 +183,7 @@ def _format_human_live(result):
     return '\n'.join(lines)
 
 
-def main():
+def main(argv=None):
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Create and check a new, isolated fictional Brain demo')
     parser.add_argument('destination', type=Path, nargs='?', help='new directory outside the product checkout')
@@ -187,7 +191,7 @@ def main():
                         help='edit and commit fictional app.py after creation to show sources.py flip to review_needed')
     parser.add_argument('--human', action='store_true',
                         help='print a short human-readable summary instead of JSON (with --live-staleness)')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     destination = args.destination
     if destination is None:
         if not args.live_staleness:
@@ -207,7 +211,7 @@ def main():
     if args.live_staleness and args.human:
         print(_format_human_live(result))
     else:
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print(json.dumps(result, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 

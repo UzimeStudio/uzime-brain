@@ -6,7 +6,20 @@ import re
 import sys
 from pathlib import Path
 
-from _common import Refusal, atomic_write, configure_utf8_stdio, emit_refusal, is_link, split_frontmatter_raw
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
+    ISO_DATE_RE,
+    Refusal,
+    atomic_write,
+    configure_utf8_stdio,
+    emit_refusal,
+    is_iso_date,
+    is_link,
+    split_frontmatter_raw,
+)
 from config import load_config
 from sources import check_note, has_user_link
 
@@ -18,12 +31,11 @@ def inspection_date(value):
     today = datetime.datetime.now(datetime.timezone.utc).date()
     if value is None:
         return today.isoformat()
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+    if not isinstance(value, str) or not ISO_DATE_RE.fullmatch(value):
         raise Refusal("date must be an ISO date such as 2026-11-05")
-    try:
-        parsed = datetime.date.fromisoformat(value)
-    except ValueError as error:
-        raise Refusal("date must be a valid ISO calendar date such as 2026-11-05") from error
+    if not is_iso_date(value):
+        raise Refusal("date must be a valid ISO calendar date such as 2026-11-05")
+    parsed = datetime.date.fromisoformat(value)
     if parsed > today + datetime.timedelta(days=1):
         raise Refusal("an inspection date cannot be in the future")
     return value
@@ -310,7 +322,7 @@ def main(argv=None):
     except (OSError, ValueError, UnicodeDecodeError) as error:
         print(f"Cannot refresh baseline: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 

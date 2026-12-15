@@ -10,7 +10,11 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-import fixture
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import fixture  # noqa: E402
+from _common import configure_utf8_stdio  # noqa: E402
 
 CHECKER = fixture.SCRIPTS / 'sources.py'
 
@@ -50,10 +54,11 @@ def summarize(rows):
     return {key: counts[key] for key in ('rows', 'agree', 'disagree', 'false_alarms', 'misses', 'cannot_verify')}
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Run measurement Part A (source-checker detection) on the Shelf fixture')
     parser.add_argument('--case', action='append', help='run only this case id (repeatable)')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     cases = [case for case in fixture.load_cases()['cases'] if not args.case or case['id'] in args.case]
     if not cases:
         print('No matching case', file=sys.stderr)
@@ -66,7 +71,7 @@ def main():
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         print(f'Detection run failed: {error}', file=sys.stderr)
         return 1
-    print(json.dumps({'rows': rows, 'summary': summarize(rows)}, indent=2, sort_keys=True))
+    print(json.dumps({'rows': rows, 'summary': summarize(rows)}, indent=2, ensure_ascii=False, sort_keys=True))
     return 0 if all(row['actual_state'] == row['expected_state'] for row in rows) else 1
 
 

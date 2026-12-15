@@ -45,12 +45,14 @@ class CIWorkflowTests(unittest.TestCase):
             'core/scripts/setup.py detect',
             'core/scripts/cli.py --version',
             'core/scripts/config.py examples/vault.toml',
-            'core/scripts/config.py examples/brain.toml --machines examples/machines.toml',
+            'core/scripts/config.py examples/vault/brain.toml --machines examples/machines.toml',
             'core/scripts/links.py .',
             'core/scripts/demo.py',
             '--live-staleness',
             'tests/run_parallel.py',
             'pip wheel --no-deps',
+            '/evals/',
+            'import core.scripts.',
             'setup scaffold --example --apply',
         )
         for job_name in ('linux', 'platforms', 'platforms-py314'):

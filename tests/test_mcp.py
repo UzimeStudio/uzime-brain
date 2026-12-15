@@ -653,6 +653,56 @@ class McpSubprocessStdioTests(unittest.TestCase):
         cli_status = json.loads(out_buf.getvalue())
         self.assertEqual(cli_status["wisdom"], expected_checked_wisdom)
 
+    def test_list_projects_separates_rejected_written_notes_matching_index(self):
+        import cli as cli_mod
+        import index as index_mod
+
+        notes_dir = self.vault / "projects/demo/notes"
+        # notes_dir already has 1 active note (ideas.md); add 1 active + 1 rejected -> 2 active, 1 archived
+        (notes_dir / "second-active.md").write_text(
+            "---\ntitle: Second Active\ntype: written\nrepo: demo\nvalidity: current\n---\n\nActive.\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        rejected_path = notes_dir / "archived-idea.md"
+        rejected_path.write_text(
+            '---\ntitle: Archived Idea\ntype: written\nrepo: demo\nvalidity: rejected\n'
+            'rejected_reason: "superseded"\nrejected_at: 2026-03-10\n---\n\nArchived.\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        fake_home = self.root / "isolated-home-written"
+        fake_home.mkdir()
+        env_overrides = {
+            "HOME": str(fake_home),
+            "USERPROFILE": str(fake_home),
+            "UZIME_BRAIN_MACHINES": str(fake_home / "machines.toml"),
+        }
+        with mock.patch.dict(os.environ, env_overrides, clear=False):
+            listing = mcp.list_projects(self.vault, check_freshness=False)
+            demo_row = listing["projects"][0]
+            self.assertEqual(demo_row["written"], 2)
+            self.assertEqual(demo_row["written_rejected"], 1)
+
+            cfg = index_mod.load_config(self.vault / "vault.toml")
+            idx_row = index_mod.summarize(cfg, self.vault / "projects", "demo")
+            self.assertEqual(demo_row["written"], idx_row["written"])
+            self.assertEqual(demo_row["written_rejected"], idx_row["written_rejected"])
+
+            status_buf = io.StringIO()
+            with mock.patch.object(sys, "stdout", status_buf):
+                rc = cli_mod.main(["status", "--vault", str(self.vault)])
+            self.assertEqual(rc, 0)
+            status_row = json.loads(status_buf.getvalue())["projects"][0]
+            self.assertEqual(status_row["written"], 2)
+            self.assertEqual(status_row["written_rejected"], 1)
+
+            rejected_path.unlink()
+            clean_row = mcp.list_projects(self.vault, check_freshness=False)["projects"][0]
+            self.assertEqual(clean_row["written"], 2)
+            self.assertEqual(clean_row["written_rejected"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

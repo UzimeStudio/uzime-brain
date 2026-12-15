@@ -22,7 +22,6 @@ import lint as lint_mod  # noqa: E402
 import migrate as migrate_mod  # noqa: E402
 import pick as pick_mod  # noqa: E402
 import refresh as refresh_mod  # noqa: E402
-import review as review_mod  # noqa: E402
 import sources as sources_mod  # noqa: E402
 
 
@@ -122,6 +121,37 @@ class CommonModuleTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_all_scripts_support_package_import_without_sys_path_bootstrap(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as temp_home:
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k != "PYTHONPATH" and not k.startswith("UZIME_BRAIN_")
+            }
+            env["HOME"] = temp_home
+            env["USERPROFILE"] = temp_home
+            modules = sorted(p.stem for p in SCRIPTS.glob("*.py") if p.stem != "__init__")
+            self.assertGreaterEqual(len(modules), 18)
+
+            def _import_one(mod_name):
+                res = subprocess.run(
+                    [sys.executable, "-B", "-c", f"import core.scripts.{mod_name}"],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                return mod_name, res
+
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                outcomes = list(pool.map(_import_one, modules))
+            failures = [f"{name}: {res.stderr.strip()}" for name, res in outcomes if res.returncode != 0]
+            self.assertEqual(failures, [], "\n".join(failures))
+
     def test_backward_compat_reexports_and_unified_refusal(self):
         self.assertIs(install_mod.Refusal, _common.Refusal)
         self.assertIs(refresh_mod.Refusal, _common.Refusal)
@@ -131,6 +161,54 @@ class CommonModuleTests(unittest.TestCase):
         self.assertIs(lint_mod.read_frontmatter, _common.read_frontmatter)
         self.assertIs(lint_mod.safe_relative_path, _common.safe_relative_path)
         self.assertIsNotNone(lint_mod.UniqueSafeLoader)
+        self.assertIs(sources_mod.is_iso_date, _common.is_iso_date)
+        self.assertIs(migrate_mod.is_iso_date, _common.is_iso_date)
+        self.assertIs(refresh_mod.is_iso_date, _common.is_iso_date)
+        import datetime as _dt
+        import importlib
+        import inspect
+        import mcp as mcp_mod
+
+        self.assertIs(mcp_mod.is_iso_date, _common.is_iso_date)
+        self.assertTrue(_common.is_iso_date("2026-11-05"))
+        self.assertTrue(_common.is_iso_date(_dt.date(2026, 11, 5)))
+        self.assertFalse(_common.is_iso_date(_dt.datetime(2026, 11, 5, 12, 0)))
+        self.assertFalse(_common.is_iso_date("2026-02-30"))
+        self.assertFalse(_common.is_iso_date("2026-11-5"))
+
+        for script_path in sorted(SCRIPTS.glob("*.py")):
+            if script_path.stem.startswith("_"):
+                continue
+            mod = importlib.import_module(script_path.stem)
+            sig = inspect.signature(mod.main)
+            params = list(sig.parameters.values())
+            self.assertGreaterEqual(len(params), 1, f"{script_path.name}.main must accept argv=None")
+            self.assertIsNone(params[0].default, f"{script_path.name}.main first parameter must default to None")
+
+        import config as config_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vdir = Path(tmp) / "v2-cp1252"
+            vdir.mkdir()
+            (vdir / "brain.toml").write_text(
+                'schema_version = 2\n[vault]\nname = "Şahin Hafıza"\n'
+                '[preferences]\nreading_language = "tr"\nreply_language = "tr"\ntime_zone = "Europe/Istanbul"\n',
+                encoding="utf-8",
+            )
+            (vdir / "Me.local.md").write_text("- Reading language: Türkçe (Özel)\n", encoding="utf-8")
+            out_raw, err_raw = io.BytesIO(), io.BytesIO()
+            out_cp = io.TextIOWrapper(out_raw, encoding="cp1252", errors="strict")
+            err_cp = io.TextIOWrapper(err_raw, encoding="cp1252", errors="strict")
+            with patch.object(sys, "stdout", out_cp), patch.object(sys, "stderr", err_cp):
+                rc = config_mod.main([str(vdir)])
+                out_cp.flush()
+                err_cp.flush()
+            self.assertEqual(rc, 0)
+            out_txt = out_raw.getvalue().decode("utf-8")
+            err_txt = err_raw.getvalue().decode("utf-8")
+            self.assertIn("Şahin Hafıza", out_txt)
+            self.assertNotIn("\\u015f", out_txt.lower())
+            self.assertIn("Türkçe (Özel)", err_txt)
 
     def test_make_item_id_enforces_64_char_limit(self):
         self.assertEqual(_common.make_item_id("working-principles", "claude"), "working-principles-claude")

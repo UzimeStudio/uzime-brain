@@ -56,7 +56,7 @@ def build_spec(rules, chosen, targets):
 
 
 def cmd_list(args):
-    print(json.dumps({"rules": list(load_catalog().values())}, indent=2))
+    print(json.dumps({"rules": list(load_catalog().values())}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -76,7 +76,7 @@ def cmd_spec(args):
         raise ValueError("output path must not traverse a symbolic link")
     output = write_new_file(raw_out, build_spec(rules, chosen, targets))
     print(json.dumps({"spec": str(output), "rules": chosen, "targets": [str(path) for _, path in targets],
-                      "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been installed"}, indent=2))
+                      "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been installed"}, indent=2, ensure_ascii=False))
     return 0
 
 

@@ -11,7 +11,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _common import PRODUCT, is_link, run_git  # noqa: E402
+from _common import PRODUCT, configure_utf8_stdio, is_link, run_git  # noqa: E402
 
 DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")
 SYMLINK_CONFIG_ERROR = "symlinked configuration files are not read"
@@ -484,7 +484,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
     explicit_vault = vault if vault is not None else (env_vault or None)
 
     config_error = None
-    machines_arg, explicit_machines_path = None, None
+    machines_arg, explicit_machines_path, env_machines_path = None, None, None
     if machines is False:
         machines_arg = False
     elif machines is not None:
@@ -497,6 +497,13 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
             else:
                 explicit_machines_path = m_target.resolve()
                 machines_arg = explicit_machines_path
+    elif env_machines:
+        m_target = Path(env_machines).expanduser()
+        if is_link(m_target):
+            config_error = SYMLINK_CONFIG_ERROR
+        else:
+            env_machines_path = m_target.resolve()
+    override_machines_path = explicit_machines_path or env_machines_path
 
     vault_root = config_path = preloaded_cfg = matched_repo_id = matched_repo_path = None
     explicit_v_raw = Path(explicit_vault).expanduser() if explicit_vault is not None else None
@@ -538,20 +545,35 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
             vault_root = explicit_v_dir
             config_path, config_error = _inspect_vault_dir(explicit_v_raw)
     elif explicit_v_raw is None:
-        walk_vault, walk_cfg, walk_err = _walk_cwd_for_vault(active_cwd, prod_root)
-        if walk_err is not None:
-            vault_root, config_error = walk_vault, config_error or walk_err
-        elif walk_vault is not None:
-            vault_root, config_path = walk_vault, walk_cfg
-        elif config_error is None and machines_arg is not False:
-            try:
-                cand_machines = explicit_machines_path or _discover_machines_path()
-                if cand_machines is not None:
-                    sel = _select_vault_from_machines(cand_machines, active_cwd)
+        if override_machines_path is not None:
+            if config_error is None and machines_arg is not False:
+                try:
+                    sel = _select_vault_from_machines(override_machines_path, active_cwd)
                     if sel[0] is not None:
                         vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
-            except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
-                config_error = str(error)
+                except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+                    config_error = str(error)
+            if vault_root is None and config_error is None:
+                walk_vault, walk_cfg, walk_err = _walk_cwd_for_vault(active_cwd, prod_root)
+                if walk_err is not None:
+                    vault_root, config_error = walk_vault, config_error or walk_err
+                elif walk_vault is not None:
+                    vault_root, config_path = walk_vault, walk_cfg
+        else:
+            walk_vault, walk_cfg, walk_err = _walk_cwd_for_vault(active_cwd, prod_root)
+            if walk_err is not None:
+                vault_root, config_error = walk_vault, config_error or walk_err
+            elif walk_vault is not None:
+                vault_root, config_path = walk_vault, walk_cfg
+            elif config_error is None and machines_arg is not False:
+                try:
+                    cand_machines = _discover_machines_path()
+                    if cand_machines is not None:
+                        sel = _select_vault_from_machines(cand_machines, active_cwd)
+                        if sel[0] is not None:
+                            vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
+                except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+                    config_error = str(error)
         if vault_root is None and is_checkout:
             raw_fb = prod_root / "vault"
             if is_link(raw_fb):
@@ -560,7 +582,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
                 vault_root = fallback_vault
 
     loaded_cfg = preloaded_cfg
-    final_machines = loaded_cfg["machines_path"] if loaded_cfg is not None else explicit_machines_path
+    final_machines = loaded_cfg["machines_path"] if loaded_cfg is not None else override_machines_path
     if loaded_cfg is None and config_error is None:
         try:
             if config_path is None and vault_root is not None:
@@ -613,11 +635,12 @@ def identity_warnings(config_path, preferences):
     return warnings
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Read and validate an explicit local or portable vault configuration")
     parser.add_argument("config", help="Path to vault.toml, brain.toml, or a vault directory containing one")
     parser.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         config_path, resolved_machines = resolve_vault_config(args.config, machines_path=args.machines)
         result = load_config(config_path, machines_path=resolved_machines)
@@ -640,7 +663,7 @@ def main():
         report["warnings"] = warnings
         for warning in warnings:
             print(f"Warning: {warning}", file=sys.stderr)
-    print(json.dumps(report, sort_keys=True))
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     return 0
 
 

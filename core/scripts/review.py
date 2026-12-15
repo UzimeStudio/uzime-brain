@@ -8,7 +8,11 @@ from urllib.parse import quote
 
 import yaml
 
-from _common import atomic_write, configure_utf8_stdio, is_link, iter_markdown_notes, read_frontmatter
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import atomic_write, configure_utf8_stdio, is_link, iter_markdown_notes, read_frontmatter  # noqa: E402
 from config import load_config
 from sources import check_note, finalize_repo_cache, has_user_link, is_iso_date, sibling_wisdom
 
@@ -91,11 +95,6 @@ def _collect_all(config, projects, *, today=None):
     finalize_repo_cache(repo_cache, results)
     expired.sort(key=lambda item: (item["review_at"], item["note"]))
     return results, skipped, expired
-
-
-def collect(config, projects):
-    results, skipped, _ = _collect_all(config, projects)
-    return results, skipped
 
 
 def render(results, skipped, projects, output, now, *, expired_review_at=()):

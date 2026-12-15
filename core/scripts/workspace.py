@@ -2,13 +2,12 @@ import argparse, json, os, re, subprocess, sys
 from pathlib import Path
 
 sys.path[:0] = [s for s in (str(Path(__file__).resolve().parent),) if s not in sys.path]
-from _common import clean_git_env, has_symlink_ancestor, is_link, iter_markdown_notes, run_git
+from _common import clean_git_env, configure_utf8_stdio, has_symlink_ancestor, is_link, iter_markdown_notes, run_git
 
 REQUIRED = ("AGENTS.md", "CLAUDE.md", "docs/product.md", "docs/domain.md", "docs/architecture.md", "docs/conventions.md",
             "docs/testing.md", "docs/security.md", "docs/git.md", "docs/process.md", "docs/decisions/README.md",
             "specs/README.md", "specs/backlog.md", "specs/active", "specs/done", "specs/plans")
 QUICK_FILES, QUICK_DIRS = ("AGENTS.md", "CLAUDE.md", "docs/architecture.md", "specs/backlog.md"), ("specs/active", "specs/done")
-QUICK_CORE = (*QUICK_FILES, *QUICK_DIRS)
 FULL_MARKERS, MODES = ("docs/process.md", "specs/plans"), ("auto", "quick", "full")
 LOCKFILES = frozenset({"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "uv.lock",
                        "poetry.lock", "Pipfile.lock", "Gemfile.lock", "composer.lock", "go.sum"})
@@ -466,6 +465,7 @@ def render_review_markdown(pkg):
     return "\n".join(lines) + "\n"
 
 def main(argv=None):
+    configure_utf8_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     bare = bool(raw_argv and (raw_argv[0] not in (*SUBCOMMANDS, "-h", "--help")
                               or (raw_argv[0] in SUBCOMMANDS and len(raw_argv) == 1 and Path(raw_argv[0]).is_dir())))
@@ -483,13 +483,11 @@ def main(argv=None):
     try:
         if args.command == "check":
             report = check_workspace(args.project, mode=args.mode)
-            print(json.dumps({"findings": report["findings"]} if (bare and report["mode"] == "full") else report, indent=2))
+            print(json.dumps({"findings": report["findings"]} if (bare and report["mode"] == "full") else report, indent=2, ensure_ascii=bare))
             return 1 if report["findings"] else 0
         pkg = build_review_package(args.project, base_ref=args.base, max_bytes=args.max_bytes, spec_path=args.spec)
-        if args.as_json: print(json.dumps(pkg, indent=2))
-        else:
-            if hasattr(sys.stdout, "reconfigure"): sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-            sys.stdout.write(render_review_markdown(pkg))
+        if args.as_json: print(json.dumps(pkg, indent=2, ensure_ascii=False))
+        else: sys.stdout.write(render_review_markdown(pkg))
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot check the workspace: {error}", file=sys.stderr)

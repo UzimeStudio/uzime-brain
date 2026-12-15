@@ -331,7 +331,7 @@ path = "beta"
                 config_mod.load_config(self.brain, machines_path=self.machines)
 
     def test_checked_in_fictional_examples_validate(self):
-        example_brain = ROOT / "examples/brain.toml"
+        example_brain = ROOT / "examples/vault/brain.toml"
         example_machines = ROOT / "examples/machines.toml"
         without = run_script("config.py", example_brain)
         self.assertEqual(without.returncode, 0, without.stderr)
@@ -486,6 +486,7 @@ project_root = {json.dumps(vault_ws.as_posix())}
         self.assertIn("2026-09-12", page)
         self.assertIn("| beta | not mapped on this machine |", page)
         self.assertIn("brain.toml", page)
+        self.assertIn("\n```bash\nbrain index\n```\n", page)
 
         # Works cleanly with no --machines at all
         cli = run_script("index.py", self.brain, projects, output)
@@ -512,9 +513,13 @@ project_root = {json.dumps(vault_ws.as_posix())}
         self.assertEqual(pyproject["project"]["requires-python"], ">=3.12")
         find_cfg = pyproject["tool"]["setuptools"]["packages"]["find"]
         self.assertEqual(find_cfg["include"], ["core*", "examples*"])
+        self.assertEqual(find_cfg["exclude"], ["*.evals", "*.evals.*"])
         pkg_data = pyproject["tool"]["setuptools"]["package-data"]["*"]
         for pattern in ("**/*.md", "**/*.toml", "**/*.yaml", "**/*.json", "**/*.base", "**/*.py"):
             self.assertIn(pattern, pkg_data)
+        excl_data = pyproject["tool"]["setuptools"]["exclude-package-data"]["*"]
+        self.assertIn("evals/*", excl_data)
+        self.assertIn("**/evals/*", excl_data)
 
         gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
         for entry in ("uv.lock", "build/", "dist/", "*.egg-info/"):
@@ -888,6 +893,62 @@ path = {json.dumps(work_vault.as_posix())}
         ctx_typo = config_mod.resolve_runtime_context(config=missing_cfg, machines=False)
         self.assertIsNotNone(ctx_typo["config_error"])
         self.assertIsNone(ctx_typo["vault_root"])
+
+    def test_resolve_runtime_context_explicit_machines_beats_cwd_checkout_vault(self):
+        local_checkout = self.base / "local-checkout"
+        (local_checkout / ".git").mkdir(parents=True)
+        (local_checkout / "vault").mkdir(parents=True)
+        (local_checkout / "vault/vault.toml").write_text(V1_TOML, encoding="utf-8")
+
+        ext_vault = self.base / "ext-v2-vault"
+        ext_vault.mkdir()
+        (ext_vault / "brain.toml").write_text(BRAIN_TOML, encoding="utf-8")
+        ext_machines = self.base / "ext-machines.toml"
+        ext_machines.write_text(
+            f"""schema_version = 1
+default_vault = {json.dumps(ext_vault.as_posix())}
+
+[repos.alpha]
+path = {json.dumps(self.alpha.as_posix())}
+""",
+            encoding="utf-8",
+        )
+
+        # 1) Checkout has local v1 vault/vault.toml; explicit --machines must resolve ext_vault without v1/machines collision
+        ctx_v1_checkout = config_mod.resolve_runtime_context(
+            machines=ext_machines,
+            cwd=local_checkout,
+            product_root=local_checkout,
+        )
+        self.assertIsNone(ctx_v1_checkout["config_error"])
+        self.assertEqual(ctx_v1_checkout["vault_root"], ext_vault)
+        self.assertEqual(ctx_v1_checkout["machines_path"], ext_machines)
+        self.assertEqual(ctx_v1_checkout["config"]["repos"], {"alpha": self.alpha})
+
+        # 2) Checkout has local v2 vault/brain.toml; both explicit machines= and UZIME_BRAIN_MACHINES beat CWD walk
+        (local_checkout / "vault/vault.toml").unlink()
+        (local_checkout / "vault/brain.toml").write_text(
+            'schema_version = 2\n[vault]\nname = "Local Checkout Vault"\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n',
+            encoding="utf-8",
+        )
+        ctx_v2_checkout = config_mod.resolve_runtime_context(
+            machines=ext_machines,
+            cwd=local_checkout,
+            product_root=local_checkout,
+        )
+        self.assertIsNone(ctx_v2_checkout["config_error"])
+        self.assertEqual(ctx_v2_checkout["vault_root"], ext_vault)
+        self.assertEqual(ctx_v2_checkout["machines_path"], ext_machines)
+
+        with mock.patch.dict(os.environ, {"UZIME_BRAIN_MACHINES": str(ext_machines)}, clear=False):
+            ctx_env_machines = config_mod.resolve_runtime_context(
+                cwd=local_checkout,
+                product_root=local_checkout,
+            )
+            self.assertIsNone(ctx_env_machines["config_error"])
+            self.assertEqual(ctx_env_machines["vault_root"], ext_vault)
+            self.assertEqual(ctx_env_machines["machines_path"], ext_machines)
 
 
 if __name__ == "__main__":

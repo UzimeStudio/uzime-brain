@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import re
@@ -13,6 +14,7 @@ __version__ = "0.2.0"
 PRODUCT = Path(__file__).resolve().parents[2]
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL_RE = re.compile(r"[a-z0-9]{1,16}")
+ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 GIT_ENV_STRIP = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -67,8 +69,21 @@ def slugify(name: str, *, max_len: int = 64, fallback: str = "project") -> str:
     return cleaned if cleaned else fallback
 
 
+def is_iso_date(value) -> bool:
+    if isinstance(value, datetime.datetime) or not isinstance(value, (str, datetime.date)):
+        return False
+    text = str(value)
+    if not ISO_DATE_RE.fullmatch(text):
+        return False
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def emit_refusal(error):
-    print(json.dumps({"status": "refused", "reason": str(error)}, indent=2), file=sys.stderr)
+    print(json.dumps({"status": "refused", "reason": str(error)}, indent=2, ensure_ascii=False), file=sys.stderr)
     return 1
 
 

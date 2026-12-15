@@ -1010,13 +1010,13 @@ def execute_plan(items, state_path, plan_hash, *, before_apply=None):
 def cmd_plan(args):
     state_arg = getattr(args, "state", None)
     plan = build_plan(load_spec(args.spec), ledger=load_ledger(check_state(state_arg)) if state_arg is not None else None)
-    print(json.dumps(plan, indent=2, sort_keys=True))
+    print(json.dumps(plan, indent=2, ensure_ascii=False, sort_keys=True))
     return 1 if plan["blocked"] else 0
 
 
 def cmd_apply(args):
     outcome = execute_plan(load_spec(args.spec), args.state, args.plan_hash)
-    print(json.dumps({k: v for k, v in outcome.items() if k != "plan_hash" or outcome["status"] == "nothing_to_do"}, indent=2))
+    print(json.dumps({k: v for k, v in outcome.items() if k != "plan_hash" or outcome["status"] == "nothing_to_do"}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -1038,7 +1038,7 @@ def cmd_rollback(args):
     if not failures:
         run["rolled_back"] = True
     save_ledger(state, ledger)
-    print(json.dumps({"status": "rolled_back" if not failures else "partly_rolled_back", "run": run["id"], "failures": failures, "backups": str(state / "backups" / run["id"])}, indent=2))
+    print(json.dumps({"status": "rolled_back" if not failures else "partly_rolled_back", "run": run["id"], "failures": failures, "backups": str(state / "backups" / run["id"])}, indent=2, ensure_ascii=False))
     return 1 if failures else 0
 
 
@@ -1131,7 +1131,7 @@ def cmd_status(args):
     payload = {"runs": report}
     if check_drift:
         payload["has_drift"] = any(i["drifted"] for e in report for i in e["items"])
-    print(json.dumps(payload, indent=2))
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 1 if (fail_on_drift and payload.get("has_drift")) else 0
 
 

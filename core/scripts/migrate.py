@@ -9,10 +9,15 @@ from pathlib import Path
 
 import yaml
 
-from _common import (
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
     ID_RE as SAFE_ID,
     configure_utf8_stdio,
     has_symlink_ancestor,
+    is_iso_date,
     is_link,
     iter_markdown_notes,
     parse_frontmatter,
@@ -60,13 +65,8 @@ def full_commit(repository, value, *, cache=None):
 
 
 def iso_date(value):
-    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
-        return value.isoformat()
-    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        try:
-            return datetime.date.fromisoformat(value).isoformat()
-        except ValueError:
-            return None
+    if is_iso_date(value):
+        return value.isoformat() if isinstance(value, datetime.date) else value
     return None
 
 
@@ -305,7 +305,7 @@ def main(argv=None):
               | {"verified": sum(1 for item in items if item["verified"]),
                  "links_outside": sum(len(item["links_outside"]) for item in items)},
               "notes": [{key: value for key, value in item.items() if key != "text"} for item in items]}
-    print(json.dumps(report, indent=2, ensure_ascii=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 

@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           python -B core/scripts/config.py examples/vault.toml
-          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
+          python -B core/scripts/config.py examples/vault/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
         run: python -B core/scripts/links.py .
       - name: Run isolated fictional examples
@@ -99,6 +99,7 @@ jobs:
           mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
           python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
           rm -rf build uzime_brain.egg-info
+          python -B -c 'import glob, os, zipfile; whl = glob.glob(os.path.join(os.environ["WHEEL_SCRATCH"], "dist", "*.whl"))[0]; names = zipfile.ZipFile(whl).namelist(); assert not [n for n in names if "/evals/" in n], names'
           python -m venv "$WHEEL_SCRATCH/venv"
           if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
             VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
@@ -114,6 +115,7 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
+          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply
@@ -161,7 +163,7 @@ jobs:
         shell: bash
         run: |
           python -B core/scripts/config.py examples/vault.toml
-          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
+          python -B core/scripts/config.py examples/vault/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
         run: python -B core/scripts/links.py .
       - name: Run isolated fictional examples
@@ -184,6 +186,7 @@ jobs:
           mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
           python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
           rm -rf build uzime_brain.egg-info
+          python -B -c 'import glob, os, zipfile; whl = glob.glob(os.path.join(os.environ["WHEEL_SCRATCH"], "dist", "*.whl"))[0]; names = zipfile.ZipFile(whl).namelist(); assert not [n for n in names if "/evals/" in n], names'
           python -m venv "$WHEEL_SCRATCH/venv"
           if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
             VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
@@ -199,6 +202,7 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
+          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply
@@ -245,7 +249,7 @@ jobs:
         shell: bash
         run: |
           python -B core/scripts/config.py examples/vault.toml
-          python -B core/scripts/config.py examples/brain.toml --machines examples/machines.toml
+          python -B core/scripts/config.py examples/vault/brain.toml --machines examples/machines.toml
       - name: Check product Markdown links
         run: python -B core/scripts/links.py .
       - name: Run isolated fictional examples
@@ -268,6 +272,7 @@ jobs:
           mkdir -p "$WHEEL_SCRATCH/dist" "$WHEEL_SCRATCH/work" "$WHEEL_SCRATCH/vault" "$WHEEL_SCRATCH/home"
           python -m pip wheel --no-deps --wheel-dir "$WHEEL_SCRATCH/dist" .
           rm -rf build uzime_brain.egg-info
+          python -B -c 'import glob, os, zipfile; whl = glob.glob(os.path.join(os.environ["WHEEL_SCRATCH"], "dist", "*.whl"))[0]; names = zipfile.ZipFile(whl).namelist(); assert not [n for n in names if "/evals/" in n], names'
           python -m venv "$WHEEL_SCRATCH/venv"
           if [[ -f "$WHEEL_SCRATCH/venv/Scripts/python.exe" ]]; then
             VENV_PY="$WHEEL_SCRATCH/venv/Scripts/python.exe"
@@ -283,6 +288,7 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
+          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply

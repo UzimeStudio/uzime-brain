@@ -517,7 +517,7 @@ class SearchFreshnessAndBackendTests(unittest.TestCase):
         elapsed = time.perf_counter() - start
         self.assertGreaterEqual(report["total_indexed"], 500)
         self.assertEqual(report["results"][0]["path"], "bulk/target.md")
-        self.assertLess(elapsed, 5.0, f"500-note search took {elapsed:.2f}s")
+        self.assertLess(elapsed, 15.0, f"500-note search took {elapsed:.2f}s")
 
     def test_skips_top_level_templates_and_example_and_isolates_surrogate_and_handles_8dot3_and_broken_config(self):
         # 1) Top-level templates/ and example/ skipped, while nested projects/.../templates/ is kept

@@ -9,7 +9,11 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from _common import (
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
     check_repository,
     configure_utf8_stdio,
     get_unique_safe_loader,

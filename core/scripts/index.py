@@ -7,7 +7,11 @@ from pathlib import Path
 
 import yaml
 
-from _common import (
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
     atomic_write,
     configure_utf8_stdio,
     has_symlink_ancestor,
@@ -103,11 +107,6 @@ def _collect_wisdom(
         "cannot_verify": sum(1 for r in note_results if r["state"] == "cannot_verify"),
     }
     return summary, note_results
-
-
-def _summarize_wisdom(projects: Path, *, today: str | None = None, config=None, repo_cache=None, check_cache=None) -> dict | None:
-    summary, _ = _collect_wisdom(config, projects, repo_cache, check_cache, today=today)
-    return summary
 
 
 def _is_rejected_note(note: Path) -> bool:
@@ -210,9 +209,14 @@ def summarize(config, projects, repo_id, *, repo_cache=None):
 
 
 def render(rows, output, now, *, config_name="vault.toml", wisdom=None):
+    regen_cmd = (
+        "brain index"
+        if config_name == "brain.toml"
+        else f"python core/scripts/index.py vault/{config_name} vault/projects vault/Projects.md"
+    )
     lines = ["---", "title: Projects", f"type: {MARKER}", f"generated_at: {now}", "---", "", "# Projects", "",
              f"Generated at {now}. A snapshot of the repositories configured in `{config_name}`; regenerate it after you add or update a project:", "",
-             "```bash", f"python core/scripts/index.py vault/{config_name} vault/projects vault/Projects.md", "```", ""]
+             "```bash", regen_cmd, "```", ""]
     if not rows:
         lines += ["No project is mapped yet, so the vault has no project notes. Ask your agent to map one of your repositories "
                   "and add it to Brain: it drafts a project card and, for a full import, notes on the modules, flows and decisions, "
@@ -331,7 +335,7 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         print(f"Cannot write the Projects list: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(summary, indent=2, sort_keys=True))
+    print(json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 

@@ -10,11 +10,17 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from _common import (
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
+    ISO_DATE_RE,
     PRODUCT,
     check_repository,
     configure_utf8_stdio,
     has_symlink_ancestor,
+    is_iso_date,
     is_link,
     iter_markdown_notes,
     read_frontmatter,
@@ -24,7 +30,6 @@ from _common import (
 from config import load_config
 
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
-ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 HEAD_DRIFT_REASON = "HEAD changed during the check; retry against a stable repository"
 _ENV_LINKS = frozenset(
     anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
@@ -38,19 +43,6 @@ class EvidenceError(ValueError):
 def has_user_link(path) -> bool:
     target = Path(os.path.abspath(Path(path).expanduser()))
     return any(cand not in _ENV_LINKS and is_link(cand) for cand in (target, *target.parents))
-
-
-def is_iso_date(value) -> bool:
-    if isinstance(value, datetime.datetime) or not isinstance(value, (str, datetime.date)):
-        return False
-    text = str(value)
-    if not ISO_DATE_RE.fullmatch(text):
-        return False
-    try:
-        datetime.date.fromisoformat(text)
-    except ValueError:
-        return False
-    return True
 
 
 def sibling_wisdom(projects: Path) -> Path | None:
@@ -612,7 +604,7 @@ def main(argv=None):
         result, skipped = check_note(config, note, repo_cache=repo_cache)
         report["results" if result is not None else "skipped"].append(result if result is not None else skipped)
     finalize_repo_cache(repo_cache, report["results"])
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
     return int(any(item["state"] != "no_tracked_source_change_detected" for item in report["results"]))
 
 

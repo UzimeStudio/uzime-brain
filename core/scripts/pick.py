@@ -10,7 +10,11 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from _common import (
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
     ID_RE as ID,
     PRODUCT,
     atomic_write,
@@ -94,7 +98,7 @@ def cmd_list(args):
         "depth": args.depth,
         "candidates": candidates,
         "truncated": len(candidates) >= LIMIT,
-    }, indent=2))
+    }, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -200,7 +204,7 @@ def cmd_map(args):
         report["would_append"] = entry.strip("\n") if existed else new_machines_content.strip("\n")
         if needs_brain_declare:
             report["would_append_brain"] = brain_entry.strip("\n")
-        print(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
     target = machines_path if is_v2 else config_path
     created_dirs = []
@@ -249,7 +253,7 @@ def cmd_map(args):
                 folder.rmdir()
         raise
     report["applied"] = True
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -267,7 +271,7 @@ def cmd_resolve(args):
             "exists": repo_path.is_dir(),
             "has_process": (repo_path / "docs/process.md").is_file(),
         }
-        print(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
     cwd = Path(args.cwd if args.cwd is not None else ".").expanduser().resolve()
     repo_id, repo_path = match_repo_for_cwd(config, cwd)

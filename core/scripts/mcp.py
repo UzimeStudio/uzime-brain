@@ -7,7 +7,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _common import __version__, has_symlink_ancestor, is_link, iter_markdown_notes, parse_frontmatter_checked, resolve_within_root  # noqa: E402
+from _common import __version__, has_symlink_ancestor, is_iso_date, is_link, iter_markdown_notes, parse_frontmatter_checked, resolve_within_root  # noqa: E402
 import config as config_mod  # noqa: E402
 from savepoint import get_savepoint_status  # noqa: E402
 from search import _import_sources, load_vault_config, search_vault  # noqa: E402
@@ -132,16 +132,9 @@ def _extract_note_meta(note_path: Path) -> tuple[dict | None, str | None, list[s
 
 
 def _iso_date_str(value) -> str | None:
-    if isinstance(value, datetime.datetime):
-        return None
-    if isinstance(value, datetime.date):
-        return value.isoformat()
-    if isinstance(value, str) and len(text := value.strip()) == 10:
-        try:
-            datetime.date.fromisoformat(text)
-            return text
-        except ValueError:
-            return None
+    cand = value.strip() if isinstance(value, str) else value
+    if is_iso_date(cand):
+        return cand.isoformat() if isinstance(cand, datetime.date) else cand
     return None
 
 
@@ -185,8 +178,12 @@ def _collect_wisdom_summary(
     return summary, checked_wisdom
 
 
-def _summarize_wisdom(root: Path) -> dict:
-    return _collect_wisdom_summary(root)[0]
+def _is_rejected_written_note(note_path: Path) -> bool:
+    meta, fm_err, _ = _extract_note_meta(note_path)
+    if fm_err is not None or not isinstance(meta, dict):
+        return False
+    raw_v = meta.get("validity")
+    return isinstance(raw_v, str) and raw_v.strip() == "rejected"
 
 
 def list_projects(vault_root: Path | str, *, config_path: Path | str | None = None,
@@ -247,12 +244,15 @@ def list_projects(vault_root: Path | str, *, config_path: Path | str | None = No
     checked_memo: dict[Path, dict | None] = {}
     rows, pending = [], []
     for rid in repo_ids:
-        card, compiled, written = cards_by_repo[rid], sorted(compiled_by_repo[rid]), sorted(written_by_repo[rid])
+        card, compiled, written_all = cards_by_repo[rid], sorted(compiled_by_repo[rid]), sorted(written_by_repo[rid])
+        written_rejected = sum(1 for p in written_all if _is_rejected_written_note(p))
+        written_active = len(written_all) - written_rejected
         row: dict = {
             "id": rid, "mapped": rid in mapped_repos, "declared": rid in declared_repos,
             "path": str(mapped_repos[rid]) if rid in mapped_repos else None,
             "card": card.relative_to(root).as_posix() if card else None,
-            "compiled": len(compiled), "written": len(written), "savepoints": len(savepoints_by_repo[rid]),
+            "compiled": len(compiled), "written": written_active, "written_rejected": written_rejected,
+            "savepoints": len(savepoints_by_repo[rid]),
         }
         if freshness_status == "checked" and sources_mod is not None and loaded_cfg is not None:
             checked_notes = []

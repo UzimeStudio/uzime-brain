@@ -23,6 +23,10 @@ brain = "core.scripts.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["core*", "examples*"]
+exclude = ["*.evals", "*.evals.*"]
 
 [tool.setuptools.package-data]
 "*" = ["**/*.md", "**/*.toml", "**/*.yaml", "**/*.json", "**/*.base", "**/*.py"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["evals/*", "**/evals/*"]

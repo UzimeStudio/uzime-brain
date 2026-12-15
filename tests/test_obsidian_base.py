@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -115,39 +117,52 @@ class InstallOnboardingDocTests(unittest.TestCase):
         self.assertLessEqual(len(text.splitlines()), 140)
 
     def test_examples_vault_v2_config_and_wisdom_note_validate(self):
-        cfg_proc = subprocess.run(
-            [
-                sys.executable,
-                '-B',
-                str(ROOT / 'core/scripts/config.py'),
-                str(ROOT / 'examples/vault'),
-                '--machines',
-                str(ROOT / 'examples/machines.toml'),
-            ],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(cfg_proc.returncode, 0, cfg_proc.stderr + cfg_proc.stdout)
-        cfg_payload = json.loads(cfg_proc.stdout)
-        self.assertEqual(cfg_payload['repositories'], 1)
-        self.assertEqual(cfg_payload['unmapped_repositories'], ['ledger'])
+        with tempfile.TemporaryDirectory() as tmp:
+            isolated = Path(tmp).resolve()
+            env = {k: v for k, v in os.environ.items() if not k.startswith('UZIME_BRAIN_')}
+            env.update(
+                HOME=str(isolated),
+                USERPROFILE=str(isolated),
+                APPDATA=str(isolated / 'AppData'),
+                XDG_CONFIG_HOME=str(isolated / '.config'),
+            )
+            cfg_proc = subprocess.run(
+                [
+                    sys.executable,
+                    '-B',
+                    str(ROOT / 'core/scripts/config.py'),
+                    str(ROOT / 'examples/vault'),
+                    '--machines',
+                    str(ROOT / 'examples/machines.toml'),
+                ],
+                cwd=isolated,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cfg_proc.returncode, 0, cfg_proc.stderr + cfg_proc.stdout)
+            cfg_payload = json.loads(cfg_proc.stdout)
+            self.assertEqual(cfg_payload['repositories'], 1)
+            self.assertEqual(cfg_payload['unmapped_repositories'], ['ledger'])
 
-        cli_proc = subprocess.run(
-            [
-                sys.executable,
-                '-B',
-                str(ROOT / 'core/scripts/cli.py'),
-                '--machines',
-                str(ROOT / 'examples/machines.toml'),
-                'status',
-            ],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(cli_proc.returncode, 0, cli_proc.stderr + cli_proc.stdout)
-        cli_payload = json.loads(cli_proc.stdout)
-        self.assertTrue(cli_payload['configured'])
-        self.assertEqual(cli_payload['mapped_repos'], ['demo'])
+            cli_proc = subprocess.run(
+                [
+                    sys.executable,
+                    '-B',
+                    str(ROOT / 'core/scripts/cli.py'),
+                    '--machines',
+                    str(ROOT / 'examples/machines.toml'),
+                    'status',
+                ],
+                cwd=isolated,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cli_proc.returncode, 0, cli_proc.stderr + cli_proc.stdout)
+            cli_payload = json.loads(cli_proc.stdout)
+            self.assertTrue(cli_payload['configured'])
+            self.assertEqual(cli_payload['mapped_repos'], ['demo'])
 
         wisdom_note = ROOT / 'examples/vault/wisdom/decisions/Demo - Blank Name Rule.md'
         self.assertTrue(wisdom_note.is_file())

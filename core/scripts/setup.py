@@ -426,7 +426,7 @@ def cmd_init(args):
                 with suppress(OSError):
                     folder.rmdir()
             raise
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -549,7 +549,7 @@ def cmd_scaffold(args):
                 with suppress(OSError):
                     path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)
             raise
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -578,7 +578,7 @@ def _write_mode_spec(output_path, items, mode):
 def cmd_attribution(args):
     items = [{"id": make_item_id("claude-attribution", lbl), "kind": "json", "target": tgt, "set": {"attribution.commit": "", "attribution.pr": ""}} for lbl, tgt in parse_targets(args.target)]
     output = write_new_file(args.output, format_install_spec(items))
-    print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code", "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been changed"}, indent=2))
+    print(json.dumps({"spec": str(output), "effect": "hides the commit trailer and the pull request attribution line in Claude Code", "next": f"preview it with brain install plan {output} (or python -B {PRODUCT / 'core/scripts/install.py'} plan {output}); nothing has been changed"}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -593,7 +593,7 @@ def cmd_skills(args):
     mode = getattr(args, "mode", "link") or "link"
     items = [{"id": make_item_id(n, lbl), "kind": mode, "target": folder / n, "source": SKILLS / n} for lbl, folder in parse_targets(args.folder) for n in chosen]
     output, next_hint = _write_mode_spec(args.output, items, mode)
-    print(json.dumps({"spec": str(output), "skills": chosen, "mode": mode, "next": next_hint}, indent=2))
+    print(json.dumps({"spec": str(output), "skills": chosen, "mode": mode, "next": next_hint}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -608,7 +608,7 @@ def cmd_agents(args):
     ext = ".toml" if client == "codex" else ".md"
     items = [{"id": make_item_id("agent", n, lbl), "kind": mode, "target": folder / (n + ext), "source": src, "create_folder": True} for lbl, folder in parse_targets(args.folder) for n, src in discovered]
     output, next_hint = _write_mode_spec(args.output, items, mode)
-    print(json.dumps({"spec": str(output), "client": client, "mode": mode, "agents": [n for n, _ in discovered], "next": next_hint}, indent=2))
+    print(json.dumps({"spec": str(output), "client": client, "mode": mode, "agents": [n for n, _ in discovered], "next": next_hint}, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -854,7 +854,7 @@ def cmd_bootstrap(args):
         report["warnings"] = warnings
 
     if not args.apply:
-        print(json.dumps(report, indent=2, sort_keys=True))
+        print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
         return 1 if plan["blocked"] else 0
 
     prev_source_bytes, source_existed, created_sources_dir = None, False, False
@@ -894,7 +894,7 @@ def cmd_bootstrap(args):
     for key in ("run", "changed"):
         if key in outcome:
             report[key] = outcome[key]
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 
@@ -1098,7 +1098,7 @@ def detect(home, env, checkout):
 
 def cmd_detect(args):
     env = dict(os.environ)
-    print(json.dumps(detect(_resolve_home(env), env, PRODUCT), indent=2, sort_keys=True))
+    print(json.dumps(detect(_resolve_home(env), env, PRODUCT), indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 
