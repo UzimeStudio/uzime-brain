@@ -30,6 +30,7 @@ PROCESS_SKILLS = ("build-feature", "brain-review", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
 WINDOWS_STORE_PYTHON_RE = re.compile(r"(?:^|\\)windowsapps\\(?:[^\\]+\\)?python(?:\d+(?:\.\d+)*)?[tw]?\.exe$", re.IGNORECASE)
+EPHEMERAL_UV_PYTHON_RE = re.compile(r"(?:^|/)builds-v\d+/\.tmp[^/]+(?:/|$)", re.IGNORECASE)
 PROJECT_FOLDERS = (
     "Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
     "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub",
@@ -119,6 +120,13 @@ def is_windows_store_python(path):
     with suppress(OSError, ValueError):
         candidates.append(os.path.realpath(os.path.expanduser(raw)))
     return any(WINDOWS_STORE_PYTHON_RE.search(c.replace("/", "\\").strip()) for c in candidates)
+
+
+def is_ephemeral_uv_python(path: str | Path | None) -> bool:
+    if path is None or not (raw := str(path).strip()):
+        return False
+    normalized = re.sub(r"/+", "/", raw.replace("\\", "/"))
+    return bool(EPHEMERAL_UV_PYTHON_RE.search(normalized))
 
 
 def _is_absolute_path_text(raw):
@@ -613,6 +621,20 @@ def cmd_bootstrap(args):
                 "10-second MCP startup timeout. Re-run with --python <path-to-real-python> (such as a .venv\\Scripts\\python.exe, "
                 "python.org install, or uv-managed Python)."
             )
+        ephemeral_uv = (
+            is_ephemeral_uv_python(python_raw)
+            if args.python is not None
+            else (is_ephemeral_uv_python(sys.executable) or is_ephemeral_uv_python(sys.prefix))
+        )
+        if ephemeral_uv:
+            ephemeral_detail = repr(python_raw) if is_ephemeral_uv_python(python_raw) else f"{python_raw!r} (sys.prefix={sys.prefix!r})"
+            raise Refusal(
+                f"Refusing to register MCP with ephemeral uv build environment Python {ephemeral_detail}. "
+                "Ephemeral uv build environments (builds-v0/.tmp*) change on every invocation, so --plan-hash cannot "
+                "match between preview and --apply and client MCP configs would point to a deleted temporary directory. "
+                "Re-run with --python <path-to-persistent-python> (for example .venv\\Scripts\\python.exe on Windows "
+                "or .venv/bin/python on macOS/Linux)."
+            )
         if not _is_absolute_path_text(python_raw):
             raise Refusal(f"--python must be an absolute path to a Python executable, got {python_raw!r}")
         python_abs = _abs_preserving_venv(python_raw)
@@ -960,7 +982,15 @@ def detect(home, env, checkout):
             "identity": {"path": None, "exists": False},
         }
     report = {
-        "checks": {"python": sys.version.split()[0], "python_executable": sys.executable, "python_ok": sys.version_info >= (3, 12), "windows_store_alias": is_windows_store_python(sys.executable), "git": run_quiet(["git", "--version"], env), "requirements_importable": requirements},
+        "checks": {
+            "python": sys.version.split()[0],
+            "python_executable": sys.executable,
+            "python_ok": sys.version_info >= (3, 12),
+            "windows_store_alias": is_windows_store_python(sys.executable),
+            "ephemeral_uv_python": is_ephemeral_uv_python(sys.executable) or is_ephemeral_uv_python(sys.prefix),
+            "git": run_quiet(["git", "--version"], env),
+            "requirements_importable": requirements,
+        },
         "identity": {"name": {"value": name, "source": "git config --global user.name"} if name else None},
         "languages": {"reading": languages, "reply": languages},
         "time_zone": time_zone,

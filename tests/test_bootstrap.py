@@ -24,6 +24,12 @@ import install as install_mod  # noqa: E402
 import setup as setup_mod  # noqa: E402
 
 
+def _host_mcp_python_args(base: Path) -> list[str]:
+    if any('/builds-v0/.tmp' in p.replace('\\', '/').lower() for p in (sys.executable, sys.prefix)):
+        return ['--python', str(base / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python'))]
+    return []
+
+
 def _run_in_process(module, argv, cwd):
     stdout, stderr = io.StringIO(), io.StringIO()
     prev_cwd = os.getcwd()
@@ -104,6 +110,189 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(list(self.claude.iterdir()), [])
         self.assertEqual(list(self.codex.iterdir()), [])
 
+    def test_ephemeral_uv_python_detection(self):
+        ephemeral_paths = (
+            r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12\Scripts\python.exe',
+            'C:/Users/dev/AppData/Local/uv/cache/BUILDS-V0/.TMPAbCd12/Scripts/python.exe',
+            r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12',
+            '/home/dev/.cache/uv/builds-v0/.tmp98765/bin/python',
+            '/Users/dev/Library/Caches/uv/builds-v0/.tmpFoo/bin/python3',
+            '/tmp/custom-uv-cache/builds-v0/.tmpXYZ/bin/python3.12',
+            Path('/home/dev/.cache/uv/builds-v0/.tmp98765/bin/python'),
+            Path(r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12\Scripts\python.exe'),
+        )
+        for candidate in ephemeral_paths:
+            with self.subTest(candidate=candidate):
+                self.assertTrue(setup_mod.is_ephemeral_uv_python(candidate))
+
+        persistent_paths = (
+            r'C:\Users\dev\project\.venv\Scripts\python.exe',
+            r'.venv\Scripts\python.exe',
+            '/home/dev/project/.venv/bin/python',
+            '.venv/bin/python',
+            '~/.local/share/uv/python/cpython-3.12/bin/python3',
+            '/home/dev/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/bin/python3',
+            r'C:\Users\dev\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\python.exe',
+            '/usr/bin/python3',
+            r'C:\Python312\python.exe',
+            '',
+            None,
+        )
+        for candidate in persistent_paths:
+            with self.subTest(candidate=candidate):
+                self.assertFalse(setup_mod.is_ephemeral_uv_python(candidate))
+
+        # Lexical check MUST inspect path before Path.resolve() strips builds-v0/.tmp* symlinks
+        real_target = self.base / 'uv-share/python/cpython-3.12/bin/python3'
+        real_target.parent.mkdir(parents=True)
+        real_target.write_bytes(b'')
+        ephemeral_link = self.base / 'uv/cache/builds-v0/.tmpLexical/bin/python'
+        ephemeral_link.parent.mkdir(parents=True)
+        with patch.object(Path, 'resolve', return_value=real_target):
+            self.assertTrue(setup_mod.is_ephemeral_uv_python(ephemeral_link))
+        try:
+            ephemeral_link.symlink_to(real_target)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            self.assertEqual(ephemeral_link.resolve(), real_target.resolve())
+            self.assertFalse(setup_mod.is_ephemeral_uv_python(real_target))
+            self.assertTrue(setup_mod.is_ephemeral_uv_python(ephemeral_link))
+
+        # detect() surfaces ephemeral_uv_python alongside windows_store_alias
+        fake_home = self.base / 'detect-home'
+        fake_home.mkdir()
+        isolated_env = dict(
+            os.environ,
+            HOME=str(fake_home),
+            USERPROFILE=str(fake_home),
+            UZIME_BRAIN_MACHINES=str(self.machines),
+        )
+        for key in ('UZIME_BRAIN_VAULT', 'UZIME_BRAIN_CONFIG', 'CODEX_HOME', 'XDG_CONFIG_HOME'):
+            isolated_env.pop(key, None)
+        with patch.object(sys, 'executable', '/home/dev/.cache/uv/builds-v0/.tmp98765/bin/python'), \
+                patch.object(sys, 'prefix', '/usr'):
+            self.assertIs(setup_mod.detect(fake_home, isolated_env, ROOT)['checks']['ephemeral_uv_python'], True)
+        with patch.object(sys, 'executable', '/home/dev/.local/share/uv/python/cpython-3.12/bin/python3'), \
+                patch.object(sys, 'prefix', '/home/dev/.cache/uv/builds-v0/.tmp98765'):
+            self.assertIs(setup_mod.detect(fake_home, isolated_env, ROOT)['checks']['ephemeral_uv_python'], True)
+        with patch.object(sys, 'executable', '/home/dev/project/.venv/bin/python'), \
+                patch.object(sys, 'prefix', '/home/dev/project/.venv'):
+            self.assertIs(setup_mod.detect(fake_home, isolated_env, ROOT)['checks']['ephemeral_uv_python'], False)
+
+    def test_ephemeral_uv_python_refused_by_bootstrap_with_mcp_and_persistent_python_succeeds(self):
+        fake_home = self.base / 'uv-isolated-home'
+        fake_home.mkdir()
+        isolated_env = dict(
+            os.environ,
+            HOME=str(fake_home),
+            USERPROFILE=str(fake_home),
+            UZIME_BRAIN_MACHINES=str(self.machines),
+        )
+        for key in ('UZIME_BRAIN_VAULT', 'UZIME_BRAIN_CONFIG', 'CODEX_HOME', 'XDG_CONFIG_HOME'):
+            isolated_env.pop(key, None)
+
+        # 1. Explicit --python pointing to an ephemeral uv build env is refused via CLI subprocess
+        for ephemeral_py in (
+            r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12\Scripts\python.exe',
+            '/home/dev/.cache/uv/builds-v0/.tmp98765/bin/python',
+        ):
+            with self.subTest(ephemeral_py=ephemeral_py):
+                cli_res = subprocess.run(
+                    [
+                        sys.executable, '-B', str(SETUP), 'bootstrap',
+                        '--vault', str(self.vault), '--claude-dir', str(self.claude), '--codex-dir', str(self.codex),
+                        '--with-mcp', '--copy', '--state', str(self.state), '--python', ephemeral_py,
+                    ],
+                    cwd=self.base, env=isolated_env, capture_output=True, text=True, encoding='utf-8',
+                )
+                self.assertEqual(cli_res.returncode, 1, cli_res.stdout + cli_res.stderr)
+                self.assertEqual(cli_res.stdout, '')
+                refusal = json.loads(cli_res.stderr)
+                self.assertEqual(refusal['status'], 'refused')
+                self.assertIn('--python', refusal['reason'])
+                self.assertIn('.venv', refusal['reason'])
+                self.assertFalse(self.state.exists())
+                self.assertEqual(list(self.claude.iterdir()), [])
+                self.assertEqual(list(self.codex.iterdir()), [])
+
+        if setup_mod.is_ephemeral_uv_python(sys.executable) or setup_mod.is_ephemeral_uv_python(sys.prefix):
+            live_cli = subprocess.run(
+                [
+                    sys.executable, '-B', str(SETUP), 'bootstrap',
+                    '--vault', str(self.vault), '--claude-dir', str(self.claude),
+                    '--with-mcp', '--copy', '--state', str(self.state),
+                ],
+                cwd=self.base, env=isolated_env, capture_output=True, text=True, encoding='utf-8',
+            )
+            self.assertEqual(live_cli.returncode, 1, live_cli.stdout + live_cli.stderr)
+            self.assertEqual(json.loads(live_cli.stderr)['status'], 'refused')
+
+        # 2. Omitted --python refuses when raw sys.executable or raw sys.prefix is an ephemeral uv build env
+        with patch.dict(os.environ, isolated_env, clear=True):
+            with patch.object(sys, 'executable', r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12\Scripts\python.exe'), \
+                    patch.object(sys, 'prefix', r'C:\Users\dev\AppData\Local\uv\cache\builds-v0\.tmpAbCd12'):
+                r_exe = self.run_setup(
+                    'bootstrap', '--vault', self.vault, '--claude-dir', self.claude,
+                    '--with-mcp', '--copy', '--state', self.state,
+                )
+            self.assertEqual(r_exe.returncode, 1, r_exe.stdout + r_exe.stderr)
+            ref_exe = json.loads(r_exe.stderr)
+            self.assertEqual(ref_exe['status'], 'refused')
+            self.assertIn('--python', ref_exe['reason'])
+            self.assertIn('.venv', ref_exe['reason'])
+
+            with patch.object(sys, 'executable', '/home/dev/.local/share/uv/python/cpython-3.12/bin/python3'), \
+                    patch.object(sys, 'prefix', '/home/dev/.cache/uv/builds-v0/.tmp98765'):
+                r_pfx = self.run_setup(
+                    'bootstrap', '--vault', self.vault, '--claude-dir', self.claude,
+                    '--with-mcp', '--copy', '--state', self.state,
+                )
+            self.assertEqual(r_pfx.returncode, 1, r_pfx.stdout + r_pfx.stderr)
+            ref_pfx = json.loads(r_pfx.stderr)
+            self.assertEqual(ref_pfx['status'], 'refused')
+            self.assertIn('--python', ref_pfx['reason'])
+            self.assertIn('.tmp98765', ref_pfx['reason'])
+            self.assertFalse(self.state.exists())
+
+            # 3. bootstrap WITHOUT --with-mcp is unaffected even across changing ephemeral uv .tmp environments
+            with patch.object(sys, 'executable', '/home/dev/.cache/uv/builds-v0/.tmpRunOne/bin/python'), \
+                    patch.object(sys, 'prefix', '/home/dev/.cache/uv/builds-v0/.tmpRunOne'):
+                no_mcp_1 = self.run_setup('bootstrap', '--vault', self.vault, '--pi-dir', self.pi, '--copy', '--state', self.state)
+            with patch.object(sys, 'executable', '/home/dev/.cache/uv/builds-v0/.tmpRunTwo/bin/python'), \
+                    patch.object(sys, 'prefix', '/home/dev/.cache/uv/builds-v0/.tmpRunTwo'):
+                no_mcp_2 = self.run_setup('bootstrap', '--vault', self.vault, '--pi-dir', self.pi, '--copy', '--state', self.state)
+            self.assertEqual(no_mcp_1.returncode, 0, no_mcp_1.stderr)
+            self.assertEqual(no_mcp_2.returncode, 0, no_mcp_2.stderr)
+            self.assertEqual(json.loads(no_mcp_1.stdout)['plan_hash'], json.loads(no_mcp_2.stdout)['plan_hash'])
+
+        # 4. bootstrap --with-mcp --python <persistent-venv-python> preview + --apply --plan-hash succeeds via CLI
+        persistent_venv_py = str(self.base / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python'))
+        claude_mcp_file = self.base / 'claude-mcp.json'
+        cli_common = [
+            sys.executable, '-B', str(SETUP), 'bootstrap',
+            '--vault', str(self.vault), '--claude-dir', str(self.claude), '--claude-mcp', str(claude_mcp_file),
+            '--codex-dir', str(self.codex), '--with-mcp', '--copy', '--state', str(self.state),
+            '--python', persistent_venv_py,
+        ]
+        preview_res = subprocess.run(cli_common, cwd=self.base, env=isolated_env, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(preview_res.returncode, 0, preview_res.stdout + preview_res.stderr)
+        preview_json = json.loads(preview_res.stdout)
+        self.assertEqual(preview_json['status'], 'preview')
+        self.assertEqual(preview_json['mcp']['python'], persistent_venv_py)
+
+        apply_res = subprocess.run(
+            [*cli_common, '--apply', '--plan-hash', preview_json['plan_hash']],
+            cwd=self.base, env=isolated_env, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(apply_res.returncode, 0, apply_res.stdout + apply_res.stderr)
+        apply_json = json.loads(apply_res.stdout)
+        self.assertEqual(apply_json['status'], 'applied')
+        claude_cfg = json.loads(claude_mcp_file.read_text(encoding='utf-8'))
+        self.assertEqual(claude_cfg['mcpServers']['uzime-brain']['command'], persistent_venv_py)
+        codex_cfg = tomllib.loads((self.codex / 'config.toml').read_text(encoding='utf-8'))
+        self.assertEqual(codex_cfg['mcp_servers']['uzime-brain']['command'], persistent_venv_py)
+
     def test_codex_mcp_block_uses_single_quoted_literal_strings_for_windows_paths(self):
         py = r'C:\Users\ada\.venv\Scripts\python.exe'
         mcp = r'C:\Users\ada\code\uzime-brain\core\scripts\mcp.py'
@@ -151,7 +340,7 @@ class BootstrapTests(unittest.TestCase):
         env.pop('CODEX_HOME', None)
         env.pop('XDG_CONFIG_HOME', None)
         result = subprocess.run(
-            [sys.executable, '-B', str(SETUP), 'bootstrap', '--vault', str(self.vault), '--with-mcp', '--state', str(self.state)],
+            [sys.executable, '-B', str(SETUP), 'bootstrap', '--vault', str(self.vault), '--with-mcp', '--state', str(self.state), *_host_mcp_python_args(self.base)],
             cwd=self.base, env=env, capture_output=True, text=True, encoding='utf-8',
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -167,7 +356,7 @@ class BootstrapTests(unittest.TestCase):
             'bootstrap', '--vault', self.vault, '--machines', self.machines,
             '--claude-dir', self.claude, '--codex-dir', self.codex, '--agents-dir', self.agents,
             '--cursor-dir', self.cursor, '--opencode-dir', self.opencode, '--pi-dir', self.pi,
-            '--with-mcp', '--copy', '--state', self.state,
+            '--with-mcp', '--copy', '--state', self.state, *_host_mcp_python_args(self.base),
         ]
         first = self.run_setup(*common)
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -206,7 +395,7 @@ class BootstrapTests(unittest.TestCase):
             'bootstrap', '--vault', self.vault, '--machines', self.machines,
             '--claude-dir', self.claude, '--codex-dir', self.codex, '--agents-dir', self.agents,
             '--cursor-dir', self.cursor, '--opencode-dir', self.opencode, '--pi-dir', self.pi,
-            '--with-mcp', '--copy', '--state', self.state,
+            '--with-mcp', '--copy', '--state', self.state, *_host_mcp_python_args(self.base),
         ]
         preview = json.loads(self.run_setup(*common).stdout)
         applied = self.run_setup(*common, '--apply', '--plan-hash', preview['plan_hash'])
@@ -307,7 +496,7 @@ class BootstrapTests(unittest.TestCase):
         env.pop('CODEX_HOME', None)
         env.pop('XDG_CONFIG_HOME', None)
         with patch.dict(os.environ, env, clear=True):
-            res = self.run_setup('bootstrap', '--vault', self.vault, '--with-mcp', '--copy', '--state', self.state)
+            res = self.run_setup('bootstrap', '--vault', self.vault, '--with-mcp', '--copy', '--state', self.state, *_host_mcp_python_args(self.base))
         self.assertEqual(res.returncode, 0, res.stderr)
         report = json.loads(res.stdout)
         targets = report['targets']
@@ -373,7 +562,7 @@ class BootstrapTests(unittest.TestCase):
         # 1. --claude-mcp through junction directory must refuse without modifying secret.json
         r_cmcp = self.run_setup(
             'bootstrap', '--vault', self.vault, '--claude-dir', self.claude,
-            '--claude-mcp', junc / 'secret.json', '--with-mcp', '--copy', '--state', self.state,
+            '--claude-mcp', junc / 'secret.json', '--with-mcp', '--copy', '--state', self.state, *_host_mcp_python_args(self.base),
         )
         self.assertEqual(r_cmcp.returncode, 1)
         self.assertEqual(json.loads(r_cmcp.stderr)['status'], 'refused')
@@ -382,7 +571,7 @@ class BootstrapTests(unittest.TestCase):
         # 2a. --cursor-dir under junction ancestor must refuse
         r_cdir = self.run_setup(
             'bootstrap', '--vault', self.vault, '--cursor-dir', junc / 'cursor',
-            '--with-mcp', '--copy', '--state', self.state,
+            '--with-mcp', '--copy', '--state', self.state, *_host_mcp_python_args(self.base),
         )
         self.assertEqual(r_cdir.returncode, 1)
         self.assertEqual(json.loads(r_cdir.stderr)['status'], 'refused')
@@ -634,7 +823,7 @@ class PortableVaultV2Tests(unittest.TestCase):
             self.assertTrue((self.vault / 'example/shelf/notes/Shelf - Idea.md').is_file())
 
             # Zero-flag bootstrap --with-mcp resolves both vault and machines.toml
-            boot = self.run_setup('bootstrap', '--claude-dir', claude_dir, '--pi-dir', pi_dir, '--with-mcp', '--copy')
+            boot = self.run_setup('bootstrap', '--claude-dir', claude_dir, '--pi-dir', pi_dir, '--with-mcp', '--copy', *_host_mcp_python_args(self.base))
             self.assertEqual(boot.returncode, 0, boot.stderr)
             report = json.loads(boot.stdout)
             self.assertEqual(Path(report['vault']).resolve(), self.vault.resolve())
