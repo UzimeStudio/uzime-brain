@@ -1,52 +1,52 @@
 # Measurement fixture
 
-A fictional project, **Shelf**, and the deterministic half (Part A) of Brain's measurement design. Nothing here calls a model, a network service or a paid API. The model half (Part B) needs a separate written approval and is not part of this directory.
+Deterministic source-check evaluation (**Part A**) built around a fictional Python lending service, **Shelf**. Every check runs locally with zero model, network, or paid API calls; model-assisted benchmarks (**Part B**) live outside this directory and require separate approval.
 
 ## What is here
 
 | Path | Purpose |
 |---|---|
-| `repo/` | Baseline sources of Shelf, a small in-memory lending service: eight Python files (`settings.py` and seven modules in `shelf/`) and a README |
-| `vault/projects/shelf/` | Project card, three compiled notes, one written note |
-| `vault.toml` | Maps the repository id `shelf` for the sandbox |
-| `cases.json` | The fifteen Part A cases with their labels, written before any run |
-| `fixture.py` | Builds an isolated sandbox and applies one case's scripted change |
-| `detect.py` | Runs the source checker over every case and compares it with the labels |
-| `pilot/` | [Setup trial guide](pilot/README.md) and observation form for watching a first-time user, without a model run |
-| `platform-check.md` | [Manual platform check](platform-check.md) for local or pre-release host verification alongside CI (Linux, macOS and Windows on Python 3.12 & 3.14): test suite, tools, and skill/agent links or 5-client `setup.py bootstrap` managed copies in a fake home, one report |
+| `repo/` | Baseline sources for **Shelf**, an in-memory lending service: `README.md`, `settings.py`, and seven modules under `shelf/` (eight Python files total) |
+| `vault/projects/shelf/` | Project card, three compiled notes, and one written note |
+| `vault.toml` | Sandbox configuration mapping repository id `shelf` |
+| `cases.json` | Fifteen pre-labeled Part A change scenarios (`D01`–`D15`) |
+| `fixture.py` | Creates an isolated Git sandbox and optionally applies a single case's scripted change |
+| `detect.py` | Runs `sources.py` across selected cases and compares actual states against `cases.json` labels |
+| `pilot/` | [Setup trial guide](pilot/README.md) and observation form for evaluating first-time human or agent onboarding without automated model runs |
+| `platform-check.md` | [Manual platform check](platform-check.md) for pre-release host verification alongside CI (Linux, macOS, and Windows on Python 3.12 & 3.14): test suite, CLI tools, and 5-client `setup.py bootstrap` in a disposable home |
 
-The fixture has two flows that cross files: **checkout** (`cli` → `loans` → `members`, `catalog`, `models`) and **return and fee** (`cli` → `returns` → `loans`, `fees`, `catalog`). The lending rules (loan length, loan limit, fee rate and cap) live in `settings.py`, which **no note lists** as a source. That is the hidden dependency the design calls for: a rule can change while every note still reports no tracked source change.
+**Shelf** models two cross-file flows: **checkout** (`cli` → `loans` → `members`, `catalog`, `models`) and **return and fee** (`cli` → `returns` → `loans`, `fees`, `catalog`). Lending rules (loan length, loan limit, fee rate, and fee cap) live in `settings.py`, which **no note lists** in `source_paths` — creating an intentional hidden dependency where rules can change while every note reports `no_tracked_source_change_detected`.
 
-The three compiled notes have different scopes on purpose. The overview covers `README.md` and the whole `shelf/` folder; the checkout and return notes list files. One change can therefore affect one note and leave another alone.
+The three compiled notes also carry distinct path scopes: the overview tracks `README.md` and the entire `shelf/` directory, whereas the checkout and return notes list specific module files so a single change can invalidate one note while leaving another clean.
 
 ## Build a sandbox
 
 ```bash
-python measurement/fixture.py /absolute/path/to/new-shelf-sandbox
-python measurement/fixture.py /absolute/path/to/another-sandbox --case D11
+python -B measurement/fixture.py /absolute/path/to/new-shelf-sandbox
+python -B measurement/fixture.py /absolute/path/to/another-sandbox --case D11
 ```
 
-The destination must be new and outside the product checkout. The command copies the baseline with LF line endings, commits it in an independent Git repository with a fixture-only identity (no signing, hooks or global settings), runs the scripted scenario (`python -m shelf.cli`) and checks its three output lines, then records the real baseline commit and the UTC date in the three compiled notes. With `--case` it then applies that case's change on top. Part B can build every case state from the same command.
+The destination must be a new path outside the Brain checkout. `fixture.py` copies the baseline with LF line endings, commits it to an independent Git repository using a fixture-only identity (no GPG signing, hooks, or global Git writes), verifies the three-line `python -m shelf.cli` smoke check, and stamps the real baseline commit SHA and UTC date into the three compiled notes. Passing `--case <ID>` applies that case's scripted change on top.
 
 ## Run Part A
 
 ```bash
-python measurement/detect.py
-python measurement/detect.py --case D03 --case D11
+python -B measurement/detect.py
+python -B measurement/detect.py --case D03 --case D11
 ```
 
-Each case gets its own sandbox in a temporary folder that is removed afterwards. The JSON has one row per case and note: expected and actual state, the checker's reasons, affected paths and the true-impact label. The summary gives raw counts: rows, agreements, disagreements, false alarms (flag without impact), misses (clean with impact) and `cannot_verify`. Exit status `0` means every actual state matched its label; `1` means at least one did not, or the run failed.
+Each case runs inside its own temporary sandbox and cleans up afterward. Output JSON emits one `rows` object per `(case, note)` pair (`expected_state`, `actual_state`, `reasons`, `affected_paths`, `true_impact`) plus `summary` counts (`rows`, `agree`, `disagree`, `false_alarms`, `misses`, `cannot_verify`). Exit status `0` means every actual state matched its expected label; `1` indicates a mismatch or runtime failure.
 
-| Case group | Cases | What it shows |
+| Case group | Cases | What it verifies |
 |---|---|---|
-| Outside scope | D01 | A change nobody depends on stays quiet |
-| In scope, no behavior change | D02, D03, D08 | Documentation, formatting and a reverted commit still prompt review (false alarms by design) |
-| In scope, behavior change | D04 to D07, D09, D10 | Committed, unstaged, staged, untracked, moved and deleted sources are all caught |
-| Hidden dependency | D11, D12 | A rule changed in `settings.py` is not caught (misses by design) |
-| Cannot verify | D13 to D15 | Missing baseline, missing repository, baseline not an ancestor of HEAD |
+| Outside scope | `D01` | Changes outside every note's `source_paths` stay quiet |
+| In scope, no behavior change | `D02`, `D03`, `D08` | Documentation edits, formatting edits, and reverted commits still flag `review_needed` (false alarms by design) |
+| In scope, behavior change | `D04`–`D07`, `D09`, `D10` | Committed, unstaged, staged, untracked, moved, and deleted tracked sources flag `review_needed` |
+| Hidden dependency | `D11`, `D12` | Rule changes in untracked `settings.py` stay quiet (misses by design) |
+| Cannot verify | `D13`–`D15` | Missing baseline commit, missing repository, or baseline not an ancestor of `HEAD` reports `cannot_verify` |
 
-Part A confirms what the checker is designed to do and where it is designed to be blind. The counts describe this one fixture; they say nothing about real projects and carry no benefit claim.
+Part A verifies both what Brain's Git path checker detects and its intentional path-scope limits on this fixture.
 
 ## Changing the fixture
 
-Labels belong to the cases, not to the code that produces them: edit `cases.json` first, then the change. A new source file in `repo/` must be added to the note scopes it belongs to, and a different baseline changes what every later run is compared against. `tests/test_measurement.py` fails if the fixture drifts from its labels, so a change to either side is visible in review.
+Update `cases.json` labels first, then update the scripted mutation in `fixture.py`. Adding a file under `repo/` requires updating the note scopes it belongs to, and changing the baseline commit shifts every downstream comparison. `tests/test_measurement.py` fails whenever fixture behavior drifts from `cases.json`.
