@@ -11,61 +11,52 @@
 </p>
 
 <p align="center">
-  <a href="#start-in-three-steps"><b>Get started</b></a> ·
+  <a href="#why-brain"><b>Why Brain</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="#start-in-three-steps"><b>Get started</b></a> ·
   <a href="#everyday-use"><b>Everyday use</b></a> ·
-  <a href="#building-in-a-started-project"><b>Gated process</b></a> ·
-  <a href="#status"><b>Status</b></a> ·
-  <a href="#tools"><b>Tools</b></a>
+  <a href="#adaptive-delivery-and-review"><b>Adaptive delivery</b></a> ·
+  <a href="#tools"><b>Tools</b></a> ·
+  <a href="#verification-and-release"><b>Release</b></a>
 </p>
 
-**Uzime Brain** gives your coding agent a memory it can check. It keeps short notes about your projects (what a module does, how a flow works, what was decided), records which source files each note rests on, and tells you and your agent when those files changed, so a note is never trusted blindly.
+**Uzime Brain** gives **Claude Code, Codex, Cursor, OpenCode, and Pi** verifiable project memory, cross-client session continuity, and human-gated software delivery.
+
+Instead of trusting opaque chat summaries or stale repository docs, Brain keeps concise Markdown notes (`compiled`, `written`, and cross-project `wisdom/`) inside a portable, user-owned vault. Every source-backed note declares the exact files and Git commits it depends on—when code moves, Brain flags `review_needed` with the changed paths rather than letting an agent trust stale context blindly.
 
 <p align="center"><b>▶ Watch the 68-second intro</b> · in Turkish, with sound · Setup and Project Start are shown as animations, not screen recordings</p>
 
 https://github.com/user-attachments/assets/00c865ca-ee58-4d77-890c-fa9778735cc3
 
-> [!NOTE]
-> Brain 0.2.0 is early software. Its benefits are hypotheses until they are measured on a fixed task set; nothing here claims saved tokens or better answers.
-
-## How to use
-
-1. **Install:** clone Brain, open its folder in Claude Code, Codex, Cursor, OpenCode, or Pi and say *set up Brain* (or *"Read `install.md` and set up uzime-brain"*). Setup asks a few questions, previews every write and links or copies the skills ([details](#start-in-three-steps)).
-2. **Remember a project:** ask *add my-repo to Brain*. Later questions about it are answered from notes whose sources are checked first.
-3. **Start a new project:** open an empty folder and run `/project-start` (`$project-start` in Codex).
-4. **Build in it:** run `/build-feature "<what you want>"` (with `/brain-review` for independent review and `/fix-bug` for defects); it sizes the work adaptively and stops for your approval at each gate.
-
 ## Why Brain
 
-| Without it | With Brain |
+| Without Brain | With Brain |
 |---|---|
-| Your agent rereads the project, or answers from what it remembers | It reads a short note and checks the note's sources first |
-| A note goes stale silently when the code moves on | The changed files are named, and the note is marked for review |
-| Setting up rules, skills and links means editing global files by hand | Setup shows one prefilled form and a preview of every write, and can roll it back |
-| A new project starts with whatever the first prompt said | Project Start interviews you one decision at a time and writes the project's documents |
+| Agents reread whole repositories or rely on docs that went stale silently | Compiled notes record exact files and Git commits; live checks report `review_needed` with changed paths (or `cannot_verify` when a repo is unmapped) |
+| Architectural context stays siloed inside single repositories | Cross-repo `sources:` contracts, durable `wisdom/` (`supersedes`, `review_at`, archival), and Turkish-aware FTS5 `brain search` span your workspace |
+| Switching clients mid-task drops branch state, open decisions, and next steps | `savepoint` and `resume-work` verify live Git drift, surface stale notes, and treat saved body text as untrusted data across all 5 clients |
+| Delivery swings between ad-hoc prompts and heavyweight ceremony | `/project-start` defaults to a 4-file Quick Start (with opt-in Full Governance), `/build-feature` scales gates by size (`Trivial`, `Small`, `Large`), and `brain-reviewer` stays strictly read-only |
+| Wiring skills, subagents, and MCP servers means hand-editing global dotfiles | `setup.py bootstrap` previews every write across all 5 clients with a `plan_hash`, tracks drift (`--check-drift`), and rolls back in one command |
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    R[("Your repository")] -->|Add Project| N["Notes in vault/<br/>each lists its sources"]
-    N -->|Use Project Note| C{"Sources changed<br/>since the note?"}
-    C -->|no| A["Answer from the note"]
-    C -->|yes| I["Inspect the code first"]
-    R -.->|you commit| P["Pending-review list"]
-    P -->|Update Project Note| N
+    R[("Git repositories")] -->|"add-project / save-note"| V["Portable vault (projects/ + wisdom/)"]
+    V -->|"brain CLI & 5-tool MCP"| C{"Declared sources changed?"}
+    C -->|no| A["Answer from verified note"]
+    C -->|review_needed| I["Inspect changed code first"]
+    I -->|"update-project-note + refresh.py"| V
 ```
 
-| Principle | What it means |
+| Pillar | Guarantee |
 |---|---|
-| 🗂️ **Your data stays yours** | Configuration (`vault/vault.toml` v1, or portable `brain.toml` + local `machines.toml` v2), identity, notes and durable `wisdom/` stay outside tracked product files. Updating Brain never touches them. |
-| 🔍 **Every claim has sources** | Single-repo and cross-repo (`sources:`) compiled notes list the files and commits they were checked against; `sources.py` reports `review_needed` when they move and `cannot_verify` when a repo is unmapped. |
-| 🛡️ **Nothing is written unasked** | Every skill shows a draft or a preview and waits for your approval. Installs keep backups, support drift checks and can be rolled back. |
-| 🚦 **Adaptive gates, not guesses** | `/build-feature` scales from Trivial to Small to Large / `SA-n`, stopping at human gates with independent read-only `/brain-review` across Claude Code, Codex, and Cursor. |
+| 🗂️ **Portable & user-owned** | Portable v2 vaults keep `brain.toml`, `projects/`, and `wisdom/` in an independent folder or Git repository while machine-local paths live in `~/.config/uzime-brain/machines.toml` (single-machine v1 `vault/vault.toml` remains supported; [configuration](core/configuration.md)). |
+| 🔍 **Every claim tied to Git sources** | Single-repo and cross-repo (`sources:`) compiled notes declare file paths and commit baselines; `sources.py` inspects commit history and working-tree changes on demand ([source checks](core/source-checks.md)). |
+| ⚡ **Zero-flag CLI & read-only MCP** | Run `brain search`, `brain brief`, `brain check`, or `brain status` inside any mapped repository with zero flags, or attach the pure-stdlib 5-tool read-only MCP server (`mcp.py`) with strict vault containment and zero write tools. |
+| 🛡️ **Preview-first & reversible** | Every skill shows a draft before writing. Global client wiring (`install.py` / `setup.py bootstrap`) binds `--apply` to an exact `--plan-hash`, checks drift, and restores pre-install bytes on rollback ([safe install](core/install.md)). |
 
-### What it looks like
-
-When a source behind a note changes, the check names the file and stops the note from being trusted as it is (real output, shortened):
+When a declared source moves ahead of a note's baseline, Brain names the changed file and stops blind reuse:
 
 ```json
 {
@@ -75,18 +66,11 @@ When a source behind a note changes, the check names the file and stops the note
 }
 ```
 
-Opened in Obsidian, each project becomes its own small cluster: the project card in the middle, the source-backed notes around it, your own notes beside them, and the pending-review list pointing at what needs a look.
-
-<p align="center">
-  <img src="assets/obsidian-graph.png" alt="Obsidian graph of an example vault: two projects, each a card with its notes, and the pending-review list linked to the one note whose source changed" width="88%">
-</p>
-<p align="center"><sub>An example vault built with Brain's own tools. Obsidian shows every node grey; the colours come from four graph groups, see <a href="#reading-your-notes-in-obsidian-optional">Obsidian</a>.</sub></p>
-
 ## Start in three steps
 
-You need Python 3.12 or newer, Git, and an agent such as Claude Code, Codex, Cursor, OpenCode, or Pi. No model call is made by the tools below.
+Requires **Python 3.12+**, **Git**, and one or more supported coding agents (**Claude Code, Codex, Cursor, OpenCode, or Pi**). Brain's scripts make zero model or network calls.
 
-**1. Get Brain and check that it works.**
+**1. Install Brain and run the 10-second sandbox check.**
 
 ```bash
 git clone https://github.com/UzimeStudio/uzime-brain.git
@@ -94,171 +78,163 @@ cd uzime-brain
 python -m venv .venv
 ```
 
-Activate the environment (Linux and macOS: `source .venv/bin/activate`; Windows PowerShell: `.venv\Scripts\Activate.ps1`), then:
+Activate the environment (Linux/macOS: `source .venv/bin/activate`; Windows PowerShell: `.venv\Scripts\Activate.ps1`), install the pinned packages and editable `brain` CLI, and run the live Git staleness demo in a disposable sandbox:
 
 ```bash
 python -m pip install -r requirements.txt -e .
-python core/scripts/demo.py /absolute/path/to/a-new-folder
+python -B core/scripts/demo.py --live-staleness --human
 ```
-
-`demo.py` builds a fictional sandbox project in a **new** folder and runs the configuration, repo-map/link, vault-link and source checks on it, so you can see what the tools report before touching a real project. To watch live Git staleness detection in a disposable sandbox, run `python core/scripts/demo.py --live-staleness --human`.
-
-For one-prompt 5-client installation across **Claude Code, Codex, Cursor, OpenCode, and Pi** (v2 `brain.toml` + `machines.toml`, skill/agent linking or managed copies, and optional read-only MCP setup), tell your agent: *"Read [install.md](install.md) and set up uzime-brain."* Installing with `-e .` (or `uv tool install --editable .`) puts the unified zero-flag `brain` CLI on `PATH` (`brain --help`, or fallback `python -B core/scripts/cli.py --help`).
 
 <details>
 <summary>Why a virtual environment?</summary>
 
-The virtual environment keeps the pinned packages out of your system Python. Many Linux distributions refuse a system-wide `pip install` ("externally managed environment"), so skip this only if you know your Python allows it. Run every later `python` command from the same activated environment, or call `.venv/bin/python` (`.venv\Scripts\python.exe` on Windows) directly.
+A local `.venv` isolates Brain's two pinned dependencies (`PyYAML` and `markdown-it-py`) and avoids PEP 668 `"externally managed environment"` errors on modern Linux and macOS distributions. You can also expose `brain` globally in an isolated tool environment via `uv tool install --editable .`.
 </details>
 
-**2. Tell Brain where your projects live.** Open the `uzime-brain` folder itself in your agent: in a terminal, run the agent after `cd uzime-brain`; in the Claude desktop app, choose that folder as the working folder. Do not open the folder above it. An agent loads `AGENTS.md` and `CLAUDE.md` only from its working folder and the folders above it, so from the parent it never sees Brain's instructions and no greeting appears.
+**2. Tell Brain where your vault and projects live.** Open the `uzime-brain` folder itself in Claude Code, Codex, Cursor, OpenCode, or Pi and prompt:
 
-While `vault/vault.toml` (or `vault/brain.toml`, or an independent v2 vault configured in `~/.config/uzime-brain/machines.toml`) does not exist, the checkout's instructions (`AGENTS.md`, loaded for Claude Code through `CLAUDE.md`) ask the agent to greet you and offer Setup; answer yes to start. You can also ask it directly to set Brain up. It follows the [Setup skill](core/skills/setup/SKILL.md): it reads your machine without changing anything, shows **one prefilled form** that says where each value came from, then a draft of each file, and writes nothing until you approve. On Windows the skills are linked even without Developer Mode (as folder junctions); only the review agent link needs Developer Mode (Settings > System > For developers) or an administrator terminal, and Setup tells you if it is missing (`setup.py bootstrap` also supports managed copies).
+> Read [install.md](install.md) and set up uzime-brain.
+
+Do not open the folder above it: an agent loads `AGENTS.md` and `CLAUDE.md` only from its working folder and the folders above it. Before a vault is configured in `~/.config/uzime-brain/machines.toml` or `vault/`, those instructions also ask the agent to greet you and offer Setup on first run. Following [`setup`](core/skills/setup/SKILL.md) and [install.md](install.md), Brain detects installed clients read-only, previews a portable v2 vault (`brain.toml` + `~/.config/uzime-brain/machines.toml`, `Projects.base`, `wisdom/`) alongside skill links, byte-synced `brain-reviewer` agents, and optional read-only MCP entries, and writes nothing until you approve.
 
 <details>
-<summary>Prefer to set it up by hand?</summary>
+<summary>Manual CLI setup (v2 portable or v1 in-checkout)</summary>
 
-Copy two templates into the ignored `vault/` folder and fill them in:
+For a portable v2 vault anywhere on disk, run a dry-run preview first, then add `--apply` once verified (full `scaffold` and `bootstrap` steps in [install.md](install.md)):
+
+```bash
+brain setup init --vault <vault-dir> --format v2 --machines ~/.config/uzime-brain/machines.toml \
+  --name "<name>" --reading-language en --reply-language en --time-zone UTC --project-root "<projects-dir>"
+```
+
+For a single-machine v1 vault inside the gitignored `vault/` folder (`copy` on Windows):
 
 ```bash
 cp core/templates/vault.toml vault/vault.toml
 cp core/templates/Me.local.md vault/Me.local.md
-python core/scripts/config.py vault/vault.toml
+python -B core/scripts/config.py vault/vault.toml
 ```
-
-In `vault/vault.toml`, `workspace.project_root` is the folder that holds your repositories (the template assumes a `projects` folder next to the Brain checkout), and each `[repos.<id>]` entry names one repository by a short stable id. `vault/` is excluded from Git, so your paths and notes stay on your machine. On Windows use `copy` instead of `cp`.
-
-For a portable v2 vault (`brain.toml` + `~/.config/uzime-brain/machines.toml`), run `brain setup init --vault <vault-dir> --format v2 --machines ~/.config/uzime-brain/machines.toml ...` (preview first, then `--apply`; see [install.md](install.md) and [configuration](core/configuration.md)).
 </details>
 
-**3. Import a project with your agent.** Open the Brain checkout in your agent and ask it to read `AGENTS.md`, then say which repository to add and whether you want a light import (one project card) or a full one (card plus module, flow and decision notes). The agent follows [Add Project](core/skills/add-project/SKILL.md): it reads the repository, shows you the exact note drafts, and writes only after you approve them. Setup offers this as its last step.
+**3. Import a repository and work directly inside your project.** Ask your agent to import an existing Git repository (for example, *"add my-repo to Brain"*). Using [`add-project`](core/skills/add-project/SKILL.md), Brain maps the repository, drafts a light project card or full module/flow/decision notes, and writes only after approval. From then on, run skills, MCP tools, or the zero-flag CLI directly inside your own project directory:
+
+```bash
+brain status --check-freshness
+brain search "<query>"
+brain brief --text
+```
 
 ## Everyday use
 
-Brain ships **13 canonical skills** grouped across memory, continuity, and adaptive delivery. You do not need to remember commands: ask in plain words, and the agent can pick the skill that fits (in Codex, the same skills start with `$`).
+Brain ships **13 canonical skills** across memory, continuity, and delivery. Ask in plain language or invoke `/skill-name` directly (`$skill-name` in Codex).
 
 | Skill | Group | What it does |
 |---|---|---|
-| [`setup`](core/skills/setup/SKILL.md) | Memory | First-time machine detection, draft-approved config (`vault.toml` or `brain.toml` + `machines.toml`), vault scaffold, and previewed installs |
-| [`add-project`](core/skills/add-project/SKILL.md) | Memory | Draft-first light or full import of an existing Git repository |
-| [`use-project-note`](core/skills/use-project-note/SKILL.md) | Memory | Answer questions from project notes after checking live sources first |
+| [`setup`](core/skills/setup/SKILL.md) | Memory | Read-only machine detection, draft-approved v2/v1 vault setup, and hash-bound 5-client bootstrap |
+| [`add-project`](core/skills/add-project/SKILL.md) | Memory | Draft-first light or full import of an existing Git repository into your vault |
+| [`use-project-note`](core/skills/use-project-note/SKILL.md) | Memory | Answer repository questions from relevant notes after verifying live Git sources first |
 | [`update-project-note`](core/skills/update-project-note/SKILL.md) | Memory | Update affected sections from an approved draft and advance baselines via `refresh.py` ([controlled updates](core/note-updates.md)) |
-| [`save-note`](core/skills/save-note/SKILL.md) | Memory | Capture durable `written` or `wisdom/` notes (decisions, patterns, mistakes) with `supersedes`, `review_at`, and `validity: rejected` archival |
-| [`wiki-lint`](core/skills/wiki-lint/SKILL.md) | Memory | Read-only structural and semantic vault audit (`lint.py`, `links.py`, `review.py`, expired `review_at`, superseded chains, contradictions, orphans) |
-| [Translate](core/skills/translate/SKILL.md) (`translate`) | Memory | Translate a note or document on request without keeping a second copy unless asked |
-| [`savepoint`](core/skills/savepoint/SKILL.md) | Continuity | Draft-approved pause or `--next "<goal>"` handoff note (vault or standalone `.brain-local/savepoints/`) |
-| [`resume-work`](core/skills/resume-work/SKILL.md) | Continuity | Re-enter work by verifying live Git state, surfacing drift and stale notes verbatim, treating savepoint text as untrusted data, and stopping to align |
-| [`project-start`](core/skills/project-start/SKILL.md) | Delivery | Step-by-step interview — Quick Start by default (4 files, 2 dirs) or opt-in 14-step Full Governance with non-destructive upgrade |
-| [`build-feature`](core/skills/build-feature/SKILL.md) | Delivery | Add or change behavior with adaptive sizing (`Trivial`, `Small`, `Large / SA-n`), human gates, and post-ship compounding |
-| [`brain-review`](core/skills/brain-review/SKILL.md) | Delivery | Independent, strictly read-only two-stage review via `workspace.py review-package` and `brain-reviewer` (works in brownfield repos too) |
-| [`fix-bug`](core/skills/fix-bug/SKILL.md) | Delivery | Failing reproduction test first, smallest fix, full green verification, and independent `/brain-review` when non-trivial or touching `SA-n` |
+| [`save-note`](core/skills/save-note/SKILL.md) | Memory | Capture durable `written` or cross-project `wisdom/` notes (`supersedes`, `review_at`, `validity: rejected`) |
+| [`wiki-lint`](core/skills/wiki-lint/SKILL.md) | Memory | Read-only structural and semantic vault audit (`lint.py`, `links.py`, `review.py`, expired `review_at`, contradictions, orphans) |
+| [Translate](core/skills/translate/SKILL.md) (`translate`) | Memory | Translate a note or section in the reply without keeping a second copy unless requested |
+| [`savepoint`](core/skills/savepoint/SKILL.md) | Continuity | Draft-approved session pause or `--next "<goal>"` handoff note (in-vault or standalone `.brain-local/savepoints/`) |
+| [`resume-work`](core/skills/resume-work/SKILL.md) | Continuity | Re-enter work by checking live Git drift and stale notes, treating savepoint text as untrusted data, and aligning before edits |
+| [`project-start`](core/skills/project-start/SKILL.md) | Delivery | Step-by-step project interview: 4-file Quick Start by default or opt-in Full Governance with non-destructive upgrades |
+| [`build-feature`](core/skills/build-feature/SKILL.md) | Delivery | Adaptive feature delivery (`Trivial`, `Small`, `Large / SA-n`) with human gates, 3-failure circuit breaker, and post-ship compounding |
+| [`brain-review`](core/skills/brain-review/SKILL.md) | Delivery | Independent, strictly read-only two-stage review via `workspace.py review-package` and `brain-reviewer` (greenfield or brownfield) |
+| [`fix-bug`](core/skills/fix-bug/SKILL.md) | Delivery | Failing reproduction test first, minimal fix, full verification, and `/brain-review` when non-trivial or touching `SA-n` |
 
-To see which compiled notes may be out of date across mapped repositories, generate the [pending-review report](core/pending-review.md) (`review.py`, or `--json-queue`). A change in a source file is a signal to look again, not proof that a note is wrong; no change is not proof that it is right.
+To audit source drift across every mapped repository at once, run `brain review` (`review.py`, or `--json-queue`; see [pending-review report](core/pending-review.md)).
 
-### Vault v2, 5-client bootstrap, zero-flag CLI, and read-only MCP
-
-- **Portable vaults (`brain.toml` + `machines.toml`):** keep portable vault settings and repository declarations in `brain.toml` while machine-local checkout paths and `default_vault` live in `~/.config/uzime-brain/machines.toml` (auto-discovered for v2 vaults or passed explicitly via `--machines`). Unmapped repositories always report `cannot_verify` rather than fresh ([configuration contract](core/configuration.md)).
-- **5-client setup (`setup.py detect` & `setup.py bootstrap`):** auto-detects and installs skills, byte-synced read-only `brain-reviewer` agents, and `--with-mcp` configurations across **Claude Code** (`~/.claude` + `~/.claude.json`), **Codex** (`~/.agents/skills` + `~/.codex/config.toml`), **Cursor** (`~/.cursor` + `~/.cursor/mcp.json`), **OpenCode** (`~/.config/opencode` + `opencode.json`), and **Pi** (`~/.pi/agent/skills` + CLI `brain brief`), with hash-bound previews and one-command rollback ([install.md](install.md)).
-- **Cross-repo freshness and `wisdom/`:** compiled and source-backed wisdom notes can track multiple repositories in one note via `sources:`. Durable cross-project decisions, patterns, and mistakes live under `vault/wisdom/` with optional `validity`, `rejected_reason`, `rejected_at`, `review_at`, `supersedes`, `aliases`, and `tags` ([project-note contract](core/project-notes.md)).
-- **Unified zero-flag `brain` CLI:** run `brain search`, `brain brief` (search + stale warnings + live savepoint state for CLI-first clients like Pi), `brain projects`, `brain read`, `brain check`, `brain status`, `brain mcp`, or script passthroughs directly from inside any mapped Git repository—automatically resolving the vault, `machines.toml`, and active repository without `--vault` or `--machines` flags.
-- **5-tool read-only MCP server (`core/scripts/mcp.py`):** pure-stdlib stdio JSON-RPC 2.0 server exposing `brain_search`, `brain_projects`, `brain_read_note`, `brain_check_sources`, and `brain_savepoint_status` — strict vault-root containment, symlink rejection, and zero write tools.
-
-### Building in a started project
-
-`/project-start` defaults to **Quick Start** (`AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, `specs/active/`, `specs/done/`) and offers opt-in **Full Governance** (`docs/process.md`, `docs/roadmap.md`, `docs/implementation-plan.md`, `docs/decisions/`, and spec plans) with non-destructive upgrades. `/build-feature`, `/brain-review`, and `/fix-bug` also work in brownfield repositories without `docs/process.md`.
+### Adaptive delivery and review
 
 ```mermaid
 flowchart LR
-    C[Classify & Size] -->|Trivial / Small / Large| G1[Gate 1: Approve]
-    G1 --> B[Build & Verify]
-    B --> R[Independent Review]
-    R -->|Gate 2: Triage| S[Ship & Compound]
+    S["Classify & Size"] -->|"Trivial / Small / Large"| G1["Gate 1: Approve Scope"]
+    G1 --> B["Build & Verify"]
+    B --> R["Read-Only brain-reviewer"]
+    R -->|"Gate 2: Triage"| C["Ship & Compound"]
 ```
 
-| Command | Does |
-|---|---|
-| `/build-feature "<request>"` | Adaptive sizing (`Trivial`, `Small`, `Large / SA-n`) for new or changed behavior, human gates, 3-failure circuit breaker, and post-ship compounding |
-| `/brain-review` | Independent, strictly read-only two-stage review (Stage 1 scope compliance short-circuits Stage 2 quality/security/`SA-n`) using `workspace.py review-package` |
-| `/fix-bug "<report>"` | Failing test first, smallest fix, full green verification, and independent `/brain-review` when required |
+`/project-start` defaults to **Quick Start** (`AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, plus `specs/active/` and `specs/done/`) and upgrades non-destructively to **Full Governance** (`docs/process.md`, `docs/roadmap.md`, `docs/implementation-plan.md`, `docs/decisions/`) whenever heavier governance is needed. `/build-feature`, `/brain-review`, and `/fix-bug` also run directly in existing brownfield repositories without `docs/process.md`.
 
-In Codex the same skills start with `$`. Claude Code and Cursor (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`) share byte-synced read-only `brain-reviewer` instructions. `python core/scripts/workspace.py <project>` checks both Quick Start and Full Governance layouts at any time.
+`/brain-review` builds a budgeted diff package (`workspace.py review-package`) for the byte-synced read-only `brain-reviewer` agent across Claude Code and Cursor (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`): Stage 1 checks scope compliance first and short-circuits Stage 2 quality, security, and `SA-n` architecture checks if scope drifted.
 
-### Reading your notes in Obsidian (optional)
+### Obsidian view (optional)
 
-Obsidian is not required; the notes are plain Markdown. If you use it, **open the `vault/` folder as the Obsidian vault, not the Brain checkout and not a folder above it.** The checkout also holds Brain's own documents, the note templates and the fictional measurement fixture, and Obsidian would list all of them next to your notes and draw them in the graph. `vault/` holds only your configuration, identity, project notes and pending-review report. Setup lays it out for you: open **Vault Map** first; it says what each folder is for, links the **Projects** list (every mapped repository and what needs a look) and the **Log**, and points to `inbox/`, `areas/`, `wisdom/` (in v2 scaffolds), and the note templates. V2 scaffolds also add `Projects.base` for built-in Obsidian Bases table views (`Projects`, `Compiled Notes`, `Written, Wisdom & Savepoints`) with zero community plugins required. If you chose the example, a fictional project under `example/` shows what imported notes look like. Obsidian's own `.obsidian` folder is created inside `vault/`, which Git ignores, so nothing of it reaches the product repository.
+<p align="center">
+  <img src="assets/obsidian-graph.png" alt="Obsidian graph of an example vault showing two project clusters, source-backed notes, written notes, and pending-review links" width="88%">
+</p>
+
+Obsidian is not required; every note is plain Markdown. If you browse your notes in Obsidian, open your independent v2 vault folder—or for an in-checkout vault, **open the `vault/` folder as the Obsidian vault, not the Brain checkout**—so product docs and test fixtures stay out of your graph and `.obsidian/` stays untracked. Vault scaffolds include `Vault Map.md`, `Projects.md`, `Log.md`, and `Projects.base` for built-in Obsidian Bases table views (`Projects`, `Compiled Notes`, and `Written, Wisdom & Savepoints`) with zero community plugins. Brain never modifies `.obsidian/` settings itself.
 
 <details>
-<summary>Colour the graph like the picture above</summary>
+<summary>Graph colour groups used above</summary>
 
-Every note carries a `type` field. In the graph view, open **Groups**, add one group per line and pick a colour (these are Obsidian property searches; check them in your Obsidian version):
+Add property-search groups under **Graph view → Groups**:
 
 | Group | Query |
 |---|---|
 | Project cards | `[type:project]` |
 | Source-backed notes | `[type:compiled]` |
-| Your own notes | `[type:written]` |
+| Written notes | `[type:written]` |
 | Cross-project wisdom | `[type:wisdom]` |
 | Session savepoints | `[type:savepoint]` |
 | Pending-review list | `[type:pending-review]` |
-
-Brain never changes Obsidian's settings itself.
 </details>
-
-## Status
-
-| State | Details |
-|---|---|
-| ✅ **Built and tested** | Project memory loop, source checks, pending-review list, safe install with rollback, Setup, Project Start, the gated process and the workspace check. Every check is deterministic, and CI is set up for Linux, macOS (Intel) and Windows |
-| ✅ **Tried by its authors** | Setup run with a real agent; the [update guide](core/updating.md) followed end to end on a real installation |
-| ⏳ **Not yet shown** | That someone new can install it without help; any measured benefit; that agents follow every skill as written |
-| 🏷️ **Version** | 0.2.0 (`pyproject.toml`, `.claude-plugin/plugin.json`, `mcp.py`); 0.1.0 was the initial release — see the [changelog](CHANGELOG.md) and [releasing](core/releasing.md) |
-
-Brain never puts itself into your agent's global files or skill folders on its own. Setup does it only for the items you choose, through the [safe-install engine](core/install.md) with a preview, backups and rollback, and `rules.py` can write a spec for the optional [code rules](core/code-rules.md).
-
-## Staying up to date
-
-See the [update guide](core/updating.md). In short: your notes, configuration and installed copies live outside the product files, so updating Brain does not touch them; a release that adds skills or agents tells you how to link them.
 
 ## Layout
 
 | Path | Owner | Purpose |
 |---|---|---|
-| `core/` | Product | Contracts, rules, templates, agents, tools and skills |
-| `examples/` | Product | Fictional, reproducible sample data |
-| `measurement/` | Product | Fictional fixture and deterministic checks for the [measurement design](measurement/README.md) |
-| `assets/` | Product | Images used by this README |
-| `vault/` | You | Local identity, settings, projects and notes; ignored by Git |
+| `core/` | Product | Contracts, templates, shared code rules, reviewer agents, deterministic scripts, and 13 canonical skills |
+| `examples/` | Product | Fictional v2 (`examples/vault/brain.toml` + `examples/machines.toml`) and v1 (`examples/vault.toml`) fixtures ([guide](examples/README.md)) |
+| `measurement/` | Product | Deterministic Part A source-check benchmark on fictional **Shelf** and pilot trial forms ([design](measurement/README.md)) |
+| `assets/` | Product | Banner and fictional example vault graph used in this README |
+| `vault/` | User | Optional local in-checkout vault directory (gitignored except [vault/README.md](vault/README.md)); v2 vaults typically live in their own folder |
 
-File ownership is described in [core/ownership.md](core/ownership.md).
+File ownership and update boundaries are defined in [core/ownership.md](core/ownership.md); upgrading an installation is covered in [core/updating.md](core/updating.md).
 
 ## Tools
 
-All tools are explicit about the paths they read, run without a network or model call, and are covered by `python -m unittest discover -s tests`. `python tests/run_parallel.py` runs the same tests with one process per module and finishes about three times faster on Windows.
+All 18 tools run deterministically on local files and Git history with zero model or network calls. Run the test suite via `python -m unittest discover -s tests` (or `python tests/run_parallel.py` for ~3x faster multi-process execution on Windows).
 
 | Tool | What it does |
 |---|---|
-| `core/scripts/cli.py` | Unified `brain` CLI (`search`, `brief`, `projects`, `read`, `check`, `status`, `mcp`, plus script passthroughs) |
+| `core/scripts/cli.py` | Unified zero-flag `brain` CLI (`search`, `brief`, `projects`, `read`, `check`, `status`, `mcp`, plus script passthroughs) |
 | `core/scripts/search.py` | In-memory SQLite FTS5 vault search with Turkish character folding and top-K live Git freshness |
 | `core/scripts/mcp.py` | Pure-stdlib 5-tool read-only stdio JSON-RPC 2.0 MCP server (`brain_search`, `brain_projects`, `brain_read_note`, `brain_check_sources`, `brain_savepoint_status`) |
-| `core/scripts/savepoint.py` | Cross-client savepoint status, drift detection, `draft-path`, and standalone `.brain-local` initialization |
-| `core/scripts/config.py` | Checks `vault.toml` (v1) and `brain.toml` + `machines.toml` (v2) workspace configuration ([contract](core/configuration.md)) |
-| `core/scripts/lint.py` | Resolves each note's repository id and checks task location, `wisdom/` metadata, and links ([repo-map lint](core/repo-map-lint.md)) |
-| `core/scripts/links.py` | Fails on broken local Markdown links ([link checks](core/link-checks.md)) |
-| `core/scripts/sources.py` | Reports whether a single-repo or cross-repo (`sources:`) note's declared sources changed ([source checks](core/source-checks.md)) |
-| `core/scripts/review.py` | Writes the pending-review Markdown list or `--json-queue` ([report](core/pending-review.md)) |
-| `core/scripts/refresh.py` | Advances a note's verification baseline after inspection ([controlled updates](core/note-updates.md)) |
-| `core/scripts/rules.py` | Lists the optional [code rules](core/code-rules.md) and writes an install spec for the ones you choose |
-| `core/scripts/setup.py` | Detects machine settings, initializes/scaffolds v1 or v2 vaults, builds install specs, and previews/applies `bootstrap` ([setup tools](core/setup.md), [install.md](install.md)) |
-| `core/scripts/pick.py` | Lists Git repositories under your project root and maps the one you choose in `vault.toml` or `machines.toml` ([project picker](core/project-picker.md)) |
-| `core/scripts/install.py` | Previews, applies, drift-checks (`--check-drift`), and rolls back writes (`block`, `link`, `copy`, `json`) to your own files ([safe install](core/install.md)) |
-| `core/scripts/workspace.py` | Checks Quick Start or Full Governance project layouts and builds budgeted `review-package` diffs ([workspace check](core/workspace-check.md)) |
-| `core/scripts/index.py` | Writes the Projects list: every mapped repository, its notes and what needs a look ([projects list](core/project-index.md)) |
-| `core/scripts/migrate.py` | Converts one project's notes from an existing Obsidian vault into Brain's format, previewed first ([note conversion](core/migrate.md)) |
-| `core/scripts/demo.py` | Builds the [fictional example](examples/README.md) in a new folder or runs `--live-staleness` |
+| `core/scripts/savepoint.py` | Cross-client savepoint status, Git drift detection, `draft-path`, and standalone `.brain-local` initialization |
+| `core/scripts/config.py` | Validates `vault.toml` (v1) and `brain.toml` + `machines.toml` (v2) workspace configuration ([contract](core/configuration.md)) |
+| `core/scripts/lint.py` | Resolves repository ids and checks task placement, `wisdom/` metadata, and internal links ([repo-map lint](core/repo-map-lint.md)) |
+| `core/scripts/links.py` | Checks local Markdown links and Obsidian wikilinks for broken or escaping targets ([link checks](core/link-checks.md)) |
+| `core/scripts/sources.py` | Verifies single-repo and cross-repo (`sources:`) notes against Git commit baselines and working-tree state ([source checks](core/source-checks.md)) |
+| `core/scripts/review.py` | Generates the pending-review Markdown report or `--json-queue` ([report](core/pending-review.md)) |
+| `core/scripts/refresh.py` | Advances a note's verification baseline after human/agent inspection ([controlled updates](core/note-updates.md)) |
+| `core/scripts/rules.py` | Lists optional [shared code rules](core/code-rules.md) and builds an install spec for chosen fragments |
+| `core/scripts/setup.py` | Detects machine state, initializes/scaffolds v1 or v2 vaults, and previews/applies 5-client `bootstrap` ([setup tools](core/setup.md), [install.md](install.md)) |
+| `core/scripts/pick.py` | Discovers Git repositories under `project_root` and maps selections in `vault.toml` or `machines.toml` ([project picker](core/project-picker.md)) |
+| `core/scripts/install.py` | Previews, applies, drift-checks (`--check-drift`), and rolls back external writes (`block`, `link`, `copy`, `json`) ([safe install](core/install.md)) |
+| `core/scripts/workspace.py` | Validates Quick Start or Full Governance project layouts and builds budgeted `review-package` diffs ([workspace check](core/workspace-check.md)) |
+| `core/scripts/index.py` | Generates `Projects.md` summarizing mapped repositories, note counts, and items needing review ([projects list](core/project-index.md)) |
+| `core/scripts/migrate.py` | Preview-first converter from an existing Obsidian project folder into Brain's note format ([note conversion](core/migrate.md)) |
+| `core/scripts/demo.py` | Builds the [fictional sandbox](examples/README.md) in a new folder or runs `--live-staleness` |
+
+## Verification and release
+
+Brain 0.2.0 runs deterministic local checks with zero model or network calls; any productivity or token impact remains unmeasured until Part B benchmarks run ([measurement design](measurement/README.md)).
+
+| Area | Details |
+|---|---|
+| ✅ **Deterministic verification** | Automated unit and contract suite covering v1/v2 vaults, cross-repo Git freshness, FTS5 search, 5-tool read-only MCP, 5-client bootstrap/rollback, and all 13 skill contracts across Linux, macOS, and Windows CI |
+| 🔒 **Explicit boundaries** | Nothing is written to your vault or global client configs (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode`, `~/.pi`) without an approved draft or `--plan-hash`, with backups, `--check-drift`, and rollback ([safe install](core/install.md), [code rules](core/code-rules.md)) |
+| 🏷️ **Release** | 0.2.0 (`pyproject.toml`, `.claude-plugin/plugin.json`, `mcp.py`) — see [CHANGELOG.md](CHANGELOG.md), [updating](core/updating.md), and [releasing](core/releasing.md) |
 
 ---
 
 <p align="center">
+  <a href="install.md">Install guide</a> ·
+  <a href="core/configuration.md">Configuration</a> ·
   <a href="core/project-notes.md">Project-note contract</a> ·
   <a href="core/working-principles.md">Working principles</a> ·
   <a href="core/releasing.md">Releasing</a> ·
