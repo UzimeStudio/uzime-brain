@@ -359,8 +359,13 @@ def cmd_init(args):
             machines_path = Path(os.path.abspath(raw_machines))
             if _has_link_or_reparse_ancestor(raw_machines) or _has_link_or_reparse_ancestor(machines_path):
                 raise Refusal("machines.toml or ancestor is a symbolic link or junction; refusing to initialize")
-            if machines_path == vault:
-                raise ValueError("machines.toml path cannot be the vault folder")
+            if (
+                machines_path == vault
+                or vault in machines_path.parents
+                or machines_path.resolve() == vault.resolve()
+                or vault.resolve() in machines_path.resolve().parents
+            ):
+                raise Refusal("machines.toml holds machine-local paths and must live outside the portable v2 vault")
             machines_text = render_machines_config(project_root, default_vault=str(vault), vault_id=vault_id)
 
     existing = [name for name in files if os.path.lexists(vault / name)]

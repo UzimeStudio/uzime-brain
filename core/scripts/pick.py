@@ -291,7 +291,7 @@ def cmd_resolve(args):
         "relative": relative,
         "has_process": (repo_path / "docs/process.md").is_file() or (wt_root is not None and (wt_root / "docs/process.md").is_file()),
     }
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 

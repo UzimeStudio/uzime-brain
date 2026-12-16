@@ -465,6 +465,9 @@ def serve(vault_root: Path | str, *, config_path: Path | str | None = None,
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stderr, "reconfigure"):
+        with contextlib.suppress(OSError, ValueError):
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Read-only stdio JSON-RPC 2.0 MCP server for uzime-brain")
     parser.add_argument("--vault", default=None, help="Vault root directory (auto-discovered when omitted)")
     parser.add_argument("--config", default=None, help="Explicit brain.toml or vault.toml path")

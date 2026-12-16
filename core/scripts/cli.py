@@ -85,13 +85,35 @@ def _emit_json(payload: dict) -> None:
     print(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True))
 
 
+_OPTIONAL_DEP_MODULES = frozenset({"yaml", "markdown_it"})
+
+
+def _is_missing_optional_dep(exc: ModuleNotFoundError) -> bool:
+    name = exc.name or ""
+    return name in _OPTIONAL_DEP_MODULES or name.startswith(("yaml.", "markdown_it."))
+
+
 def _dispatch_script(module_name: str, rest: list[str], *, prefix_args: tuple[str, ...] = ()) -> int:
-    module = importlib.import_module(module_name)
+    full_args = [*prefix_args, *rest]
     old_argv = sys.argv
-    sys.argv = [f"{module_name}.py", *prefix_args, *rest]
     try:
+        module = importlib.import_module(module_name)
+        sys.argv = [f"{module_name}.py", *full_args]
         code = module.main()
         return 0 if code is None else int(code)
+    except ModuleNotFoundError as exc:
+        if not _is_missing_optional_dep(exc):
+            raise
+        missing_pkg = "PyYAML" if (exc.name or "").split(".", 1)[0] == "yaml" else "markdown-it-py"
+        msg = (
+            f"missing optional dependency '{exc.name}' ({missing_pkg}) required by '{module_name}.py'; "
+            "install dependencies with: python -m pip install -r requirements.txt"
+        )
+        if _has_flag(full_args, "--json") or _has_flag(full_args, "--json-queue"):
+            _emit_json({"error": msg, "missing_module": exc.name, "state": "unavailable_without_requirements"})
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 2
     except SystemExit as exit_exc:
         if exit_exc.code is None or isinstance(exit_exc.code, int):
             return 0 if exit_exc.code is None else exit_exc.code

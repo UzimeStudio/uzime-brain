@@ -27,7 +27,7 @@ SCENARIO = ['checked out 978-1 due day 15', 'returned 978-1 fee 125 cents', 'ref
 
 
 def run(command, cwd=None, env=None):
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     if result.returncode:
         raise RuntimeError(f'Command failed: {" ".join(map(str, command))}\n{result.stderr.strip()}\n{result.stdout.strip()}')
     return result.stdout

@@ -331,6 +331,34 @@ sys.exit(setup.main())
         self.assertIn('vault/vault.toml', v1_me)
         self.assertIn('vault/Me.local.md', v1_me)
 
+    def test_init_v2_refuses_machines_path_inside_vault(self):
+        env = self._isolated_env()
+        existing_v2 = self.base / 'portable-existing-v2'
+        existing_v2.mkdir()
+        new_v2 = self.base / 'portable-new-v2'
+
+        for target_vault, existed_before in ((existing_v2, True), (new_v2, False)):
+            for bad_machines in (
+                target_vault,
+                target_vault / 'machines.toml',
+                target_vault / 'brain.toml',
+                target_vault / 'nested/machines.toml',
+            ):
+                for extra in ((), ('--apply',)):
+                    with self.subTest(vault=target_vault.name, machines=str(bad_machines.relative_to(self.base)), extra=extra):
+                        res = self._run_setup_isolated(
+                            'init', '--format', 'v2', '--vault', target_vault, '--machines', bad_machines, *ANSWERS, *extra, env=env,
+                        )
+                        self.assertEqual(res.returncode, 1, f'stdout={res.stdout!r} stderr={res.stderr!r}')
+                        payload = json.loads(res.stderr)
+                        self.assertEqual(payload['status'], 'refused')
+                        self.assertIn('machines.toml', payload['reason'])
+                        self.assertIn('outside', payload['reason'])
+                        if existed_before:
+                            self.assertEqual(list(target_vault.iterdir()), [])
+                        else:
+                            self.assertFalse(target_vault.exists())
+
 
 class SpecTests(SetupBase):
     def setUp(self):

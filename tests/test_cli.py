@@ -640,6 +640,69 @@ class BrainCliTests(unittest.TestCase):
         self.assertIn("mode: `pause`", pause_res.stdout)
         self.assertNotIn("Next goal:", pause_res.stdout)
 
+    def test_zero_dep_missing_yaml_and_markdown_it_emit_clean_actionable_error_without_traceback(self):
+        sub_env = {k: v for k, v in os.environ.items() if not k.startswith("UZIME_BRAIN_")}
+        sub_env.update(self._isolated_env("zero-dep-home"))
+
+        def _run_zero_dep(*cli_args: str) -> subprocess.CompletedProcess:
+            script = (
+                "import sys\n"
+                f"sys.path.insert(0, {str(SCRIPTS)!r})\n"
+                "sys.modules['yaml'] = None\n"
+                "sys.modules['markdown_it'] = None\n"
+                "import cli\n"
+                f"sys.exit(cli.main({list(cli_args)!r}))\n"
+            )
+            return subprocess.run(
+                [sys.executable, "-B", "-c", script],
+                cwd=str(self.root),
+                env=sub_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+
+        for args in (
+            ("lint", "--help"),
+            ("links", "--help"),
+            ("check", str(self.vault), "--projects", str(self.vault / "projects")),
+        ):
+            with self.subTest(args=args):
+                res = _run_zero_dep(*args)
+                self.assertEqual(res.returncode, 2, f"{args}: stdout={res.stdout!r} stderr={res.stderr!r}")
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertNotIn("Traceback", res.stdout)
+                self.assertIn("requirements.txt", res.stderr)
+                self.assertIn("pip install -r requirements.txt", res.stderr)
+
+        json_res = _run_zero_dep("lint", "--json")
+        self.assertEqual(json_res.returncode, 2, json_res.stderr)
+        self.assertNotIn("Traceback", json_res.stderr)
+        json_payload = json.loads(json_res.stdout)
+        self.assertIn("requirements.txt", json_payload["error"])
+
+        # Unrelated internal ModuleNotFoundError is never swallowed
+        with mock.patch.object(cli_mod.importlib, "import_module", side_effect=ModuleNotFoundError("No module named 'internal_bug'", name="internal_bug")):
+            with self.assertRaises(ModuleNotFoundError):
+                cli_mod._dispatch_script("lint", ["--help"])
+
+    def test_mcp_stderr_reconfigures_utf8_under_cp1252_while_keeping_binary_stdout(self):
+        sub_env = {k: v for k, v in os.environ.items() if not k.startswith("UZIME_BRAIN_")}
+        sub_env.update(self._isolated_env("mcp-utf8-home"))
+        sub_env["PYTHONUTF8"] = "0"
+        sub_env["PYTHONIOENCODING"] = "cp1252"
+        missing_turkish_vault = self.root / "Çağrı-Şirket-İğne"
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "mcp.py"), "--vault", str(missing_turkish_vault)],
+            cwd=str(self.root),
+            env=sub_env,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        stderr_utf8 = proc.stderr.decode("utf-8")
+        self.assertIn("Çağrı-Şirket-İğne", stderr_utf8)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -715,9 +715,10 @@ project_root = {json.dumps(vault_ws.as_posix())}
             self.assertEqual(ctx_walk_checkout["vault_root"], self.vault)
             self.assertEqual(ctx_walk_checkout["config_path"], self.brain)
 
-            # Checked-in fictional fixtures inside product_root (examples/brain.toml, measurement/vault) are NEVER treated as live user vaults
+            # Checked-in fictional fixtures inside product_root (examples/vault/brain.toml, measurement/vault) are NEVER treated as live user vaults
             (fake_product / "examples/repos/demo").mkdir(parents=True)
-            (fake_product / "examples/brain.toml").write_text(BRAIN_TOML, encoding="utf-8")
+            (fake_product / "examples/vault").mkdir(parents=True)
+            (fake_product / "examples/vault/brain.toml").write_text(BRAIN_TOML, encoding="utf-8")
             (fake_product / "measurement/vault").mkdir(parents=True)
             (fake_product / "measurement/vault/vault.toml").write_text(V1_TOML, encoding="utf-8")
             ctx_fixture_ignored = config_mod.resolve_runtime_context(
@@ -749,7 +750,7 @@ path = {json.dumps(ext_beta.as_posix())}
                 encoding="utf-8",
             )
 
-            # Even from inside product_root/examples/repos/demo, real machines.toml default_vault wins over examples/brain.toml
+            # Even from inside product_root/examples/repos/demo, real machines.toml default_vault wins over examples/vault/brain.toml
             ctx_fixture_with_machines = config_mod.resolve_runtime_context(
                 cwd=fake_product / "examples/repos/demo",
                 product_root=fake_product,
@@ -949,6 +950,66 @@ path = {json.dumps(self.alpha.as_posix())}
             self.assertIsNone(ctx_env_machines["config_error"])
             self.assertEqual(ctx_env_machines["vault_root"], ext_vault)
             self.assertEqual(ctx_env_machines["machines_path"], ext_machines)
+
+    def test_resolve_runtime_context_explicit_machines_with_missing_default_vault_never_falls_back(self):
+        local_checkout = self.base / "checkout-with-local-vault"
+        (local_checkout / ".git").mkdir(parents=True)
+        (local_checkout / "vault").mkdir(parents=True)
+        (local_checkout / "vault/brain.toml").write_text(
+            'schema_version = 2\n[vault]\nname = "Local Checkout Vault"\n'
+            '[preferences]\nreading_language = "en"\nreply_language = "en"\ntime_zone = "UTC"\n',
+            encoding="utf-8",
+        )
+        missing_default = self.base / "missing-default-vault"
+        bad_machines = self.base / "missing-default-machines.toml"
+        bad_machines.write_text(
+            f"""schema_version = 1
+default_vault = {json.dumps(missing_default.as_posix())}
+
+[repos.alpha]
+path = {json.dumps(self.alpha.as_posix())}
+""",
+            encoding="utf-8",
+        )
+
+        # 1) Explicit machines= with nonexistent default_vault inside a checkout with valid local vault/brain.toml
+        ctx_explicit_v2 = config_mod.resolve_runtime_context(
+            machines=bad_machines,
+            cwd=local_checkout,
+            product_root=local_checkout,
+        )
+        self.assertIsNone(ctx_explicit_v2["vault_root"])
+        self.assertIsNone(ctx_explicit_v2["config_path"])
+        self.assertIsNone(ctx_explicit_v2["config"])
+        self.assertIsNotNone(ctx_explicit_v2["config_error"])
+        self.assertIn("default_vault", ctx_explicit_v2["config_error"])
+        self.assertIn("missing-default-vault", ctx_explicit_v2["config_error"])
+
+        # 2) UZIME_BRAIN_MACHINES with nonexistent default_vault inside a checkout with valid local vault/vault.toml
+        (local_checkout / "vault/brain.toml").unlink()
+        (local_checkout / "vault/vault.toml").write_text(V1_TOML, encoding="utf-8")
+        with mock.patch.dict(os.environ, {"UZIME_BRAIN_MACHINES": str(bad_machines)}, clear=False):
+            ctx_env_v1 = config_mod.resolve_runtime_context(
+                cwd=local_checkout,
+                product_root=local_checkout,
+            )
+        self.assertIsNone(ctx_env_v1["vault_root"])
+        self.assertIsNone(ctx_env_v1["config_path"])
+        self.assertIsNone(ctx_env_v1["config"])
+        self.assertIsNotNone(ctx_env_v1["config_error"])
+        self.assertIn("default_vault", ctx_env_v1["config_error"])
+        self.assertIn("missing-default-vault", ctx_env_v1["config_error"])
+
+        # 3) Implicit ~/.config/uzime-brain/machines.toml with missing default_vault STILL preserves CWD vault discovery
+        default_m = self.isolated_home / ".config/uzime-brain/machines.toml"
+        default_m.parent.mkdir(parents=True, exist_ok=True)
+        default_m.write_text(bad_machines.read_text(encoding="utf-8"), encoding="utf-8")
+        ctx_implicit_cwd = config_mod.resolve_runtime_context(
+            cwd=local_checkout,
+            product_root=local_checkout,
+        )
+        self.assertIsNone(ctx_implicit_cwd["config_error"])
+        self.assertEqual(ctx_implicit_cwd["vault_root"], local_checkout / "vault")
 
 
 if __name__ == "__main__":

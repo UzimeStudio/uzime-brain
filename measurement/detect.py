@@ -23,7 +23,7 @@ def check_case(case, work):
     sandbox = fixture.build_case(work / case['id'], case['id'])
     notes = sandbox['notes']
     result = subprocess.run([sys.executable, '-B', str(CHECKER), str(sandbox['config']), *map(str, notes.values())],
-                            cwd=sandbox['root'], capture_output=True, text=True, timeout=120)
+                            cwd=sandbox['root'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
     if result.returncode not in (0, 1):
         raise RuntimeError(f'{case["id"]}: checker failed with status {result.returncode}: {result.stderr.strip()}')
     by_note = {Path(item['note']).resolve(): item for item in json.loads(result.stdout)['results']}

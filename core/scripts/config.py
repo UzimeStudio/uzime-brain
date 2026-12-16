@@ -381,7 +381,7 @@ def _walk_cwd_for_vault(active_cwd: Path, prod_root: Path | None = None):
     return None, None, None
 
 
-def _select_vault_from_machines(m_path: Path, active_cwd: Path):
+def _select_vault_from_machines(m_path: Path, active_cwd: Path, *, strict_default_vault: bool = False):
     _, raw_m = _read_machines_data(m_path)
     m_info = load_machines(m_path, vault_id=None)
     vaults_raw = raw_m.get("vaults") if isinstance(raw_m.get("vaults"), dict) else {}
@@ -428,8 +428,11 @@ def _select_vault_from_machines(m_path: Path, active_cwd: Path):
         _, best_vpath, best_cfg_path, best_cfg, best_rid, best_rpath = matched_candidates[0]
         return best_vpath, best_cfg_path, best_cfg, best_rid, best_rpath
 
-    if default_vault is not None and os.path.lexists(default_vault) and (is_link(default_vault) or default_vault.is_dir()):
-        return default_vault, None, None, None, None
+    if default_vault is not None:
+        if os.path.lexists(default_vault) and (is_link(default_vault) or default_vault.is_dir()):
+            return default_vault, None, None, None, None
+        if strict_default_vault:
+            raise ValueError(f"default_vault directory is missing or inaccessible: {default_vault}")
 
     if len(existing_named_vaults) == 1:
         return existing_named_vaults[0], None, None, None, None
@@ -548,7 +551,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
         if override_machines_path is not None:
             if config_error is None and machines_arg is not False:
                 try:
-                    sel = _select_vault_from_machines(override_machines_path, active_cwd)
+                    sel = _select_vault_from_machines(override_machines_path, active_cwd, strict_default_vault=True)
                     if sel[0] is not None:
                         vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
                 except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
@@ -574,7 +577,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
                             vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
                 except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
                     config_error = str(error)
-        if vault_root is None and is_checkout:
+        if vault_root is None and is_checkout and not (override_machines_path is not None and config_error is not None):
             raw_fb = prod_root / "vault"
             if is_link(raw_fb):
                 vault_root, config_error = raw_fb.absolute(), config_error or SYMLINK_CONFIG_ERROR

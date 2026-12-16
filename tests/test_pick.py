@@ -346,6 +346,41 @@ sys.exit(pick.main())
         self.assertEqual(wt_payload['id'], 'tool-two')
         self.assertEqual(wt_payload['relative'], 'sub')
 
+    def test_resolve_cwd_emits_raw_utf8_for_turkish_repository_paths(self):
+        fake_home = self.base / 'turkish-home'
+        fake_home.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('UZIME_BRAIN_')}
+        env.update(
+            {
+                'HOME': str(fake_home),
+                'USERPROFILE': str(fake_home),
+                'PYTHONUTF8': '0',
+                'PYTHONIOENCODING': 'cp1252',
+            }
+        )
+        turkish_repo = self.make_repo(self.projects / 'Çağrı-Şirket-İğne')
+        turkish_sub = turkish_repo / 'alt-klasör'
+        turkish_sub.mkdir()
+
+        mapped = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'map', str(self.config), '--id', 'cagri-sirket', '--path', str(turkish_repo), '--apply'],
+            cwd=self.base, env=env, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(mapped.returncode, 0, mapped.stderr)
+
+        resolved = subprocess.run(
+            [sys.executable, '-B', str(PICK), 'resolve', str(self.config), '--cwd', str(turkish_sub)],
+            cwd=self.base, env=env, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(resolved.returncode, 0, resolved.stderr)
+        self.assertIn('Çağrı-Şirket-İğne', resolved.stdout)
+        self.assertIn('alt-klasör', resolved.stdout)
+        payload = json.loads(resolved.stdout)
+        self.assertEqual(payload['id'], 'cagri-sirket')
+        self.assertEqual(Path(payload['path']), turkish_repo)
+        self.assertEqual(Path(payload['cwd']), turkish_sub)
+        self.assertEqual(payload['relative'], 'alt-klasör')
+
 
 if __name__ == '__main__':
     unittest.main()

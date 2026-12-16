@@ -17,11 +17,12 @@ Use a path appropriate to your OS; the same command works on Linux, macOS and Wi
 
 The command copies only fictional fixtures, initializes `repos/demo` as its own Git repository, commits the sample files using fixture-only identity, runs the greeting/blank-input checks, and records that actual commit and the UTC check date in the sandbox's compiled note. It does not use Brain's commit or populate the checked-in null baseline. Git signing/hooks are disabled for the fixture commit; line-ending normalization is pinned in the sandbox repo only. No global Git settings are written.
 
-It then runs the existing configuration, repo-map/link, vault-link and source checks. Successful JSON includes the actual `config`, `repository`, `note`, `source_commit` and check results. All paths and timestamps belong to this local sandbox. No network/model calls, credentials or personal repositories are used. A failure preserves partial output for inspection rather than deleting it.
+It then runs the existing configuration, repo-map/link, vault-link and source checks. Successful JSON includes the actual `config`, `machines`, `repository`, `note`, `source_commit` and check results. All paths and timestamps belong to this local sandbox. No network/model calls, credentials or personal repositories are used. A failure preserves partial output for inspection rather than deleting it.
 
 ```text
 new-brain-demo/
   vault.toml
+  machines.toml           local v2 machine mappings fixture (default_vault = "vault")
   repos/demo/             independent Git repository with README.md and app.py
   vault/brain.toml        portable v2 vault configuration fixture
   vault/projects/demo/    card, compiled overview and fictional written idea
