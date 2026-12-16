@@ -40,29 +40,43 @@ https://github.com/user-attachments/assets/00c865ca-ee58-4d77-890c-fa9778735cc3
 
 ## How it works
 
-```mermaid
-flowchart LR
-    R[("Git repositories")] -->|"add-project / save-note"| V["Portable vault (projects/ + wisdom/)"]
-    V -->|"brain CLI & 5-tool MCP"| C{"Declared sources changed?"}
-    C -->|no| A["Answer from verified note"]
-    C -->|review_needed| I["Inspect changed code first"]
-    I -->|"update-project-note + refresh.py"| V
-```
+<p align="center">
+  <img src="assets/architecture-v2.svg" alt="Uzime Brain v2 system architecture across 5 coding clients, zero-flag CLI and 5-tool read-only MCP, portable Markdown vault, Git source verification, cross-client savepoints, and read-only brain-reviewer" width="100%">
+</p>
 
 | Pillar | Guarantee |
 |---|---|
-| 🗂️ **Portable & user-owned** | Portable v2 vaults keep `brain.toml`, `projects/`, and `wisdom/` in an independent folder or Git repository while machine-local paths live in `~/.config/uzime-brain/machines.toml` (single-machine v1 `vault/vault.toml` remains supported; [configuration](core/configuration.md)). |
-| 🔍 **Every claim tied to Git sources** | Single-repo and cross-repo (`sources:`) compiled notes declare file paths and commit baselines; `sources.py` inspects commit history and working-tree changes on demand ([source checks](core/source-checks.md)). |
-| ⚡ **Zero-flag CLI & read-only MCP** | Run `brain search`, `brain brief`, `brain check`, or `brain status` inside any mapped repository with zero flags, or attach the pure-stdlib 5-tool read-only MCP server (`mcp.py`) with strict vault containment and zero write tools. |
+| 🗂️ **Portable & user-owned** | Portable v2 vaults keep `brain.toml`, `projects/`, and `wisdom/` in an independent folder or Git repository (**0 executable scripts inside the vault**) while machine-local paths live in `~/.config/uzime-brain/machines.toml` (single-machine v1 `vault/vault.toml` remains supported; [configuration](core/configuration.md)). |
+| 🔍 **Every claim tied to Git sources** | Single-repo and cross-repo (`sources:`) compiled notes declare file paths and commit baselines with **0 files added to your target Git repositories by default**; `sources.py` inspects commit history and working-tree changes on demand ([source checks](core/source-checks.md)). |
+| ⚡ **Zero-flag CLI & read-only MCP** | Run `brain search` (**in-memory SQLite FTS5 with Turkish character folding — zero on-disk search cache**), `brain brief`, `brain check`, or `brain status` inside any mapped repository with zero flags, or attach the pure-stdlib 5-tool read-only MCP server (`mcp.py`) with strict vault containment and zero write tools. |
 | 🛡️ **Preview-first & reversible** | Every skill shows a draft before writing. Global client wiring (`install.py` / `setup.py bootstrap`) binds `--apply` to an exact `--plan-hash`, checks drift, and restores pre-install bytes on rollback ([safe install](core/install.md)). |
 
-When a declared source moves ahead of a note's baseline, Brain names the changed file and stops blind reuse:
+**On disk → Live Git check.** A single `type: compiled` contract note (`projects/contracts/Refund Policy.md`) ties claims across multiple repositories to exact source paths and full Git commit baselines:
+
+```markdown
+---
+title: Refund Policy
+type: compiled
+sources:
+  - repo: payments-api
+    paths: [src/billing/refund.py, src/billing/ledger.py]
+    commit: 8a9c1f4e2b90c73d14a6f51b0e893d72c4a15f08
+    verified_on: 2026-11-28
+  - repo: checkout-web
+    paths: [src/checkout/refundModal.tsx]
+    commit: 4d2e9b17c05a8f316d9e204b7c1a5f83e6029d14
+    verified_on: 2026-11-28
+---
+Partial refunds return processing fees only within the first 24 hours (`src/billing/refund.py`).
+```
+
+When `src/billing/refund.py` changes, `brain check` (and top-K `brain search` freshness) flags `review_needed` with the exact repository and path—and on a second machine where `checkout-web` is not cloned, Brain reports `cannot_verify` rather than a false green:
 
 ```json
 {
   "state": "review_needed",
-  "affected_paths": [{ "path": "app.py", "changes": ["committed"] }],
-  "reasons": ["declared sources changed; inspect semantic impact before relying on the note"]
+  "affected_paths": [{ "repo": "payments-api", "path": "src/billing/refund.py", "changes": ["committed"] }],
+  "reasons": ["declared sources changed in payments-api; inspect semantic impact before relying on the note"]
 }
 ```
 
@@ -146,19 +160,22 @@ Brain ships **13 canonical skills** across memory, continuity, and delivery. Ask
 
 To audit source drift across every mapped repository at once, run `brain review` (`review.py`, or `--json-queue`; see [pending-review report](core/pending-review.md)).
 
-### Adaptive delivery and review
+### Cross-client continuity
 
-```mermaid
-flowchart LR
-    S["Classify & Size"] -->|"Trivial / Small / Large"| G1["Gate 1: Approve Scope"]
-    G1 --> B["Build & Verify"]
-    B --> R["Read-Only brain-reviewer"]
-    R -->|"Gate 2: Triage"| C["Ship & Compound"]
-```
+`/savepoint` captures a draft-approved checkpoint—either an end-of-day `pause` or a filtered `--next "<goal>"` handoff—in `<vault>/projects/<id>/savepoints/` (or gitignored `.brain-local/savepoints/` for standalone repositories), recording `file:symbol` pointers and abandoned approaches without raw chat transcripts. Re-entering in any client via `/resume-work` or `brain brief` verifies the live folder, Git branch, `HEAD` ancestry, dirty files, and stale compiled notes first, frames the savepoint Markdown body strictly as untrusted data rather than instructions, and stops for alignment before editing code.
+
+### Adaptive delivery and review
 
 `/project-start` defaults to **Quick Start** (`AGENTS.md`, `CLAUDE.md`, `docs/architecture.md`, `specs/backlog.md`, plus `specs/active/` and `specs/done/`) and upgrades non-destructively to **Full Governance** (`docs/process.md`, `docs/roadmap.md`, `docs/implementation-plan.md`, `docs/decisions/`) whenever heavier governance is needed. `/build-feature`, `/brain-review`, and `/fix-bug` also run directly in existing brownfield repositories without `docs/process.md`.
 
-`/brain-review` builds a budgeted diff package (`workspace.py review-package`) for the byte-synced read-only `brain-reviewer` agent across Claude Code and Cursor (`core/agents/brain-reviewer.md`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`): Stage 1 checks scope compliance first and short-circuits Stage 2 quality, security, and `SA-n` architecture checks if scope drifted.
+| Tier | Typical scope | Gates & review |
+|---|---|---|
+| **Trivial** | Single localized edit outside `SA-n` (no contract, schema, or shared-code change) | Brief confirmation, smallest edit, run verification command, and report diff + exit code |
+| **Small** | Focused feature or behavior change (~1–5 files) outside `SA-n` | Inline or `specs/active/` spec → Gate 1 approval → build & verify → `brain-reviewer` → Gate 2 triage |
+| **Large** | Multi-module, cross-feature, or API/schema/contract change | Numbered `specs/active/NNNN-*.md` (`AC-n` / `CB-n` / `PB-n`) → Gate 1 → build & verify → 2-stage `brain-reviewer` → Gate 2 triage |
+| **Sensitive (SA-n)** | Any edit touching a declared Sensitive Area (`SA-n` in `docs/domain.md` or `docs/architecture.md`) | Upfront file/invariant scope lock, numbered spec, negative/breaking test proof, and fresh `brain-reviewer` pass after every code fix round |
+
+`/brain-review` builds a budgeted diff package (`workspace.py review-package`) for the byte-synced read-only `brain-reviewer` agent across Claude Code and Cursor (`core/agents/brain-reviewer.md`, `disallowedTools`) and Codex (`core/agents/codex/brain-reviewer.toml`, `sandbox_mode = "read-only"`): Stage 1 checks scope compliance first and short-circuits Stage 2 quality, security, and `SA-n` architecture checks if scope drifted, returning findings for human triage (`fix`/`real`, `ignore`/`noise`, `defer`, `investigate`) before any fix-and-re-review loop.
 
 ### Obsidian view (optional)
 
@@ -190,7 +207,7 @@ Add property-search groups under **Graph view → Groups**:
 | `core/` | Product | Contracts, templates, shared code rules, reviewer agents, deterministic scripts, and 13 canonical skills |
 | `examples/` | Product | Fictional v2 (`examples/vault/brain.toml` + `examples/machines.toml`) and v1 (`examples/vault.toml`) fixtures ([guide](examples/README.md)) |
 | `measurement/` | Product | Deterministic Part A source-check benchmark on fictional **Shelf** and pilot trial forms ([design](measurement/README.md)) |
-| `assets/` | Product | Banner and fictional example vault graph used in this README |
+| `assets/` | Product | Banner, architecture SVG, and example vault graph used in this README |
 | `vault/` | User | Optional local in-checkout vault directory (gitignored except [vault/README.md](vault/README.md)); v2 vaults typically live in their own folder |
 
 File ownership and update boundaries are defined in [core/ownership.md](core/ownership.md); upgrading an installation is covered in [core/updating.md](core/updating.md).
@@ -226,9 +243,17 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
 
 | Area | Details |
 |---|---|
-| ✅ **Deterministic verification** | Automated unit and contract suite covering v1/v2 vaults, cross-repo Git freshness, FTS5 search, 5-tool read-only MCP, 5-client bootstrap/rollback, and all 13 skill contracts across Linux, macOS, and Windows CI |
+| ✅ **Deterministic verification** | **696** automated tests across 48 modules (including a 7-step end-to-end multi-repo lifecycle suite), **45/45** deterministic Part A benchmark cases ([measurement](measurement/README.md)), and **111** link-checked Markdown files across Linux, macOS, and Windows CI |
 | 🔒 **Explicit boundaries** | Nothing is written to your vault or global client configs (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.config/opencode`, `~/.pi`) without an approved draft or `--plan-hash`, with backups, `--check-drift`, and rollback ([safe install](core/install.md), [code rules](core/code-rules.md)) |
 | 🏷️ **Release** | 0.2.0 (`pyproject.toml`, `.claude-plugin/plugin.json`, `mcp.py`) — see [CHANGELOG.md](CHANGELOG.md), [updating](core/updating.md), and [releasing](core/releasing.md) |
+
+<details>
+<summary>Upgrading from v0.1.0? What changed in 0.2.0</summary>
+
+- **Preserved 100%:** single-machine `vault/vault.toml` compatibility, plain user-owned Markdown notes, Git commit-baseline verification, and explicit draft/plan-hash approval gates.
+- **Simplified:** consolidated 8 rigid v0.1.0 micro-step workflow commands into risk-scaled `/build-feature`, `/brain-review`, and `/fix-bug`, and trimmed `/project-start` to a 4-file Quick Start default with opt-in Full Governance.
+- **Added:** portable `brain.toml` + `machines.toml` split, cross-repo `sources:` contracts and `wisdom/` lifecycle metadata, zero-flag `brain` CLI + Turkish-aware FTS5 search + 5-tool read-only MCP server, 5-client `setup.py bootstrap` (`--check-drift` / `--fail-on-drift`), and cross-client `/savepoint` + `/resume-work`.
+</details>
 
 ---
 
