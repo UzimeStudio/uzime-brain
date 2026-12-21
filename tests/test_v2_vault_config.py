@@ -1,5 +1,6 @@
 import json
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -859,13 +860,28 @@ path = {json.dumps(work_vault.as_posix())}
         self.brain.write_bytes(b"\xef\xbb\xbf" + BRAIN_TOML.encode("utf-8"))
         (self.vault / "Me.local.md").write_bytes(b"\xef\xbb\xbf- Reading language: tr\n- Reply language: en\n")
 
+        class _PosixTildePath:
+            def __init__(self, raw: str) -> None:
+                self._raw = raw
+
+            def __str__(self) -> str:
+                return self._raw
+
+            def expanduser(self) -> Path:
+                return Path(posixpath.expanduser(self._raw))
+
         with mock.patch.object(config_mod.os, "name", "nt"), mock.patch.dict(
             os.environ,
             {"HOME": "/c/nonexistent-gitbash-home", "USERPROFILE": str(self.isolated_home)},
             clear=False,
         ):
-            cand = config_mod._default_machines_candidate()
-            self.assertEqual(cand.resolve(), default_m.resolve())
+            for patched_default in (
+                config_mod.DEFAULT_MACHINES_PATH,
+                _PosixTildePath("~/.config/uzime-brain/machines.toml"),
+            ):
+                with mock.patch.object(config_mod, "DEFAULT_MACHINES_PATH", patched_default):
+                    cand = config_mod._default_machines_candidate()
+                    self.assertEqual(cand.resolve(), default_m.resolve())
             outside_cwd = self.base / "unmapped-cwd"
             outside_cwd.mkdir()
             ctx = config_mod.resolve_runtime_context(cwd=outside_cwd)

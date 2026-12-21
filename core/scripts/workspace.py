@@ -338,6 +338,7 @@ def _collect_tracked(root, diff_base):
         res = _git_diff(root, "--raw", "--numstat", "-z", *diff_args)
     if res.returncode != 0:
         raise ValueError("git diff failed while listing changed files")
+    sym_idx = {t.split("\t", 1)[1] for t in _git(root, "ls-files", "-s", "-z", timeout=10).stdout.split("\0") if t.startswith("120000 ") and "\t" in t}
     entries, tokens, i = {}, res.stdout.split("\0"), 0
     while i < len(tokens) and re.match(r"^:[0-7]{6} [0-7]{6} ", tokens[i]):
         meta, i = tokens[i][1:].split(), i + 1
@@ -347,7 +348,7 @@ def _collect_tracked(root, diff_base):
         i += 2 if old_p is not None else 1
         entries[path] = {"path": path, "old_path": old_p, "status": meta[4], "added": 0, "removed": 0, "binary": False,
                          "lockfile": Path(path).name in LOCKFILES, "included": False,
-                         "symlink": "120000" in meta[:2] or _unsafe(root / path, root)}
+                         "symlink": "120000" in meta[:2] or path in sym_idx or (old_p in sym_idx) or _unsafe(root / path, root)}
     while i < len(tokens) and tokens[i]:
         cols, i = tokens[i].split("\t", 2), i + 1
         if len(cols) == 3:

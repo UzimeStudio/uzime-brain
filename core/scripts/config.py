@@ -51,6 +51,8 @@ def _default_machines_candidate() -> Path:
         userprofile = os.environ.get("USERPROFILE")
         if home and home != userprofile and Path(home).is_dir():
             return Path(home) / str(DEFAULT_MACHINES_PATH)[2:]
+        if userprofile:
+            return Path(userprofile) / str(DEFAULT_MACHINES_PATH)[2:]
     return DEFAULT_MACHINES_PATH.expanduser()
 
 

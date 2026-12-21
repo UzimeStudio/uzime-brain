@@ -678,12 +678,15 @@ class ReviewPackageTest(unittest.TestCase):
         git(self.root, "checkout", "-b", "feat/sym")
         git(self.root, "commit", "-m", "add git symlink")
         (self.root / "sym.txt").write_text("/etc/passwd", encoding="utf-8")
-        res = run_ws("review-package", self.root, "--json")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        pkg = json.loads(res.stdout)
-        overflow = {o["path"]: o["reason"] for o in pkg["overflow"]}
-        self.assertEqual(overflow.get("sym.txt"), "symlink")
-        self.assertNotIn("/etc/passwd", pkg["diff"])
+        for symlinks in ("false", "true"):
+            with self.subTest(core_symlinks=symlinks):
+                git(self.root, "config", "core.symlinks", symlinks)
+                res = run_ws("review-package", self.root, "--json")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                pkg = json.loads(res.stdout)
+                overflow = {o["path"]: o["reason"] for o in pkg["overflow"]}
+                self.assertEqual(overflow.get("sym.txt"), "symlink")
+                self.assertNotIn("/etc/passwd", pkg["diff"])
 
     def test_os_symlinks_rejected_for_untracked_spec_and_root(self):
         self._seed_brownfield("main")
