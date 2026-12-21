@@ -15,6 +15,7 @@ from _common import PRODUCT, configure_utf8_stdio, is_link, run_git  # noqa: E40
 
 DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")
 SYMLINK_CONFIG_ERROR = "symlinked configuration files are not read"
+_IS_WINDOWS = os.name == "nt"
 
 
 def required_text(table, key):
@@ -46,7 +47,7 @@ def _is_blank_path(value) -> bool:
 
 
 def _default_machines_candidate() -> Path:
-    if os.name == "nt" and str(DEFAULT_MACHINES_PATH).startswith(("~/", "~\\")):
+    if _IS_WINDOWS and str(DEFAULT_MACHINES_PATH).startswith(("~/", "~\\")):
         home = os.environ.get("HOME")
         userprofile = os.environ.get("USERPROFILE")
         if home and home != userprofile and Path(home).is_dir():

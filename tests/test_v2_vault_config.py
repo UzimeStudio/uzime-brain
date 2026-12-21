@@ -870,7 +870,7 @@ path = {json.dumps(work_vault.as_posix())}
             def expanduser(self) -> Path:
                 return Path(posixpath.expanduser(self._raw))
 
-        with mock.patch.object(config_mod.os, "name", "nt"), mock.patch.dict(
+        with mock.patch.object(config_mod, "_IS_WINDOWS", True), mock.patch.dict(
             os.environ,
             {"HOME": "/c/nonexistent-gitbash-home", "USERPROFILE": str(self.isolated_home)},
             clear=False,
