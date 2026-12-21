@@ -239,7 +239,8 @@ class MigrateTests(unittest.TestCase):
             linked_sub.mkdir()
             (linked_sub / 'secret.md').write_text('---\ntitle: Secret\n---\nSecret.\n', encoding='utf-8')
             real_is_link = _common.is_link
-            fake_is_link = lambda p: Path(p) == linked_sub or real_is_link(p)
+            linked_targets = {linked_sub, linked_sub.resolve()}
+            fake_is_link = lambda p: Path(p) in linked_targets or Path(p).resolve() in linked_targets or real_is_link(p)
             with patch.object(_common, 'is_link', fake_is_link), patch.object(migrate_mod, 'is_link', fake_is_link):
                 _, items = migrate_mod.plan(migrate_mod.load_config(self.config), self.old, 'demo', self.projects, None)
             self.assertNotIn('secret.md', [Path(item['source']).name for item in items])

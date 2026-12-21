@@ -23,6 +23,13 @@ def load_install():
     return module
 
 
+def read_link(path):
+    raw = os.readlink(path)
+    if os.name == 'nt' and raw.startswith('\\\\?\\'):
+        return '\\\\' + raw[8:] if raw.startswith('\\\\?\\UNC\\') else raw[4:]
+    return raw
+
+
 class RelinkTests(unittest.TestCase):
     """A skill link left by another Brain checkout is replaced only through a previewed replace_link."""
 
@@ -74,7 +81,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(self.plan(spec)[1]['steps'][0]['action'], 'unchanged')
         rolled = self.run_install('rollback', '--state', self.state)
         self.assertEqual(rolled.returncode, 0, rolled.stdout)
-        self.assertEqual(os.readlink(self.target), str(old))
+        self.assertEqual(read_link(self.target), str(old))
 
     @skip_without_symlinks
     def test_a_dangling_link_from_a_deleted_checkout_is_refused(self):
@@ -84,7 +91,7 @@ class RelinkTests(unittest.TestCase):
         result, plan = self.plan(self.spec())
         self.assertEqual(result.returncode, 1)
         self.assertEqual(plan['steps'][0]['action'], 'refuse')
-        self.assertEqual(os.readlink(self.target), str(old))
+        self.assertEqual(read_link(self.target), str(old))
 
     @skip_without_symlinks
     def test_matching_path_in_an_unrelated_checkout_is_refused(self):
@@ -95,7 +102,7 @@ class RelinkTests(unittest.TestCase):
         result, plan = self.plan(self.spec())
         self.assertEqual(result.returncode, 1)
         self.assertEqual(plan['steps'][0]['action'], 'refuse')
-        self.assertEqual(os.readlink(self.target), str(old))
+        self.assertEqual(read_link(self.target), str(old))
 
     @skip_without_symlinks
     def test_relink_and_rollback_preserve_an_existing_temp_named_file(self):
@@ -110,7 +117,7 @@ class RelinkTests(unittest.TestCase):
         self.assertEqual(sibling.read_bytes(), b'user content')
         self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
         self.assertEqual(sibling.read_bytes(), b'user content')
-        self.assertEqual(os.readlink(self.target), str(old))
+        self.assertEqual(read_link(self.target), str(old))
 
     def test_failed_symlink_does_not_leave_a_new_agents_folder(self):
         install = load_install()
@@ -136,7 +143,7 @@ class RelinkTests(unittest.TestCase):
                 result, plan = self.plan(self.spec())
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(plan['steps'][0]['action'], 'refuse')
-                self.assertEqual(os.readlink(self.target), str(current))
+                self.assertEqual(read_link(self.target), str(current))
 
     def test_a_real_folder_is_never_replaced(self):
         self.target.mkdir()
@@ -157,12 +164,12 @@ class RelinkTests(unittest.TestCase):
         self.target.symlink_to(moved, target_is_directory=True)
         refused = self.run_install('apply', spec, '--state', self.state, '--plan-hash', stale_hash)
         self.assertEqual(refused.returncode, 1)
-        self.assertEqual(os.readlink(self.target), str(moved))
+        self.assertEqual(read_link(self.target), str(moved))
         install = load_install()
         item = {'id': 'setup-claude', 'kind': 'link', 'target': self.target, 'source': self.source}
         with self.assertRaises(install.Refusal):
             install.apply_step(item, {'action': 'replace_link', 'target': str(self.target), 'current_link': str(old)}, self.base / 'b')
-        self.assertEqual(os.readlink(self.target), str(moved))
+        self.assertEqual(read_link(self.target), str(moved))
 
     @skip_without_symlinks
     def test_the_reviewer_agent_link_is_handled_the_same_way(self):
@@ -204,6 +211,47 @@ class RelinkTests(unittest.TestCase):
         guide = (ROOT / 'core/install.md').read_text(encoding='utf-8')
         self.assertIn('| `replace_link` |', guide)
         self.assertIn('another Brain checkout', guide)
+
+    def test_windows_extended_length_readlink_prefix_is_stripped_in_plan_apply_and_rollback(self):
+        install = load_install()
+        old = (self.old_checkout / 'core/skills/setup').resolve()
+        self.target.mkdir()
+        prefixed = '\\\\?\\' + str(old)
+        item = {'id': 'setup-claude', 'kind': 'link', 'target': self.target, 'source': self.source.resolve()}
+        replaced_calls = []
+
+        def fake_replace(target, source, is_directory, **kwargs):
+            replaced_calls.append((target, source, is_directory, kwargs))
+            return 'symlink'
+
+        with (
+            patch.object(install, '_IS_WINDOWS', True, create=True),
+            patch.object(install, 'is_link', side_effect=lambda p: Path(p) == self.target),
+            patch.object(install.os, 'readlink', return_value=prefixed),
+            patch.object(install, 'replace_link_with', side_effect=fake_replace),
+        ):
+            self.assertEqual(install._strip_extended_prefix('\\\\?\\UNC\\srv\\share\\setup'), '\\\\srv\\share\\setup')
+            step = install.plan_item(item)
+            self.assertEqual(step['action'], 'replace_link')
+            self.assertEqual(step['current_link'], str(old))
+            record = install.apply_step(item, step, self.base / 'backups')
+            self.assertEqual(record['previous_link'], str(old))
+            self.assertEqual(replaced_calls[-1][3]['previous_link'], str(old))
+
+        with (
+            patch.object(install, '_IS_WINDOWS', True, create=True),
+            patch.object(install, 'is_link', side_effect=lambda p: Path(p) == self.target),
+            patch.object(
+                Path,
+                'resolve',
+                autospec=True,
+                side_effect=lambda p, *a, **kw: self.source.resolve() if p == self.target else Path(os.path.realpath(p)),
+            ),
+            patch.object(install.os, 'readlink', return_value='\\\\?\\' + str(self.source.resolve())),
+            patch.object(install, 'replace_link_with', side_effect=fake_replace),
+        ):
+            install.undo_record(record)
+            self.assertEqual(replaced_calls[-1][3]['previous_link'], str(self.source.resolve()))
 
 
 

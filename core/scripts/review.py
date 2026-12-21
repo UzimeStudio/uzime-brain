@@ -26,9 +26,10 @@ def cell(text):
 
 
 def note_link(note, output):
-    label = cell(note.stem).replace("[", "\\[").replace("]", "\\]")
+    note_path = Path(note)
+    label = cell(note_path.stem).replace("[", "\\[").replace("]", "\\]")
     try:
-        relative = Path(os.path.relpath(note, output.parent)).as_posix()
+        relative = Path(os.path.relpath(note_path.resolve(), Path(output).parent.resolve())).as_posix()
     except ValueError:
         return label
     return f"[{label}]({quote(relative, safe='/')})"

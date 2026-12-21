@@ -19,6 +19,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import index as index_mod  # noqa: E402
 import links as links_mod  # noqa: E402
+import review as review_mod  # noqa: E402
 
 SETUP = ROOT / 'core/scripts/setup.py'
 INDEX = ROOT / 'core/scripts/index.py'
@@ -40,7 +41,7 @@ class ScaffoldTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.vault = Path(temp.name) / 'vault'
+        self.vault = Path(temp.name).resolve() / 'vault'
         self.vault.mkdir()
         shutil.copy(ROOT / 'core/templates/vault.toml', self.vault / 'vault.toml')
 
@@ -123,9 +124,10 @@ class ScaffoldTests(unittest.TestCase):
         with patch.object(sys, 'path', [str(ROOT / 'core/scripts'), *sys.path]):
             spec.loader.exec_module(module)
         raced = self.vault / 'templates/Source note.md'
+        raced_resolved = raced.resolve()
 
         def racing_open(path, *args, **kwargs):
-            if Path(path) == raced and not raced.exists():
+            if Path(path).resolve() == raced_resolved and not raced.exists():
                 raced.write_text('mine\n', encoding='utf-8')
             return open(path, *args, **kwargs)
 
@@ -263,6 +265,20 @@ class ProjectIndexTests(unittest.TestCase):
         shutil.copy(ROOT / 'core/templates/vault/Projects.md', self.output)
         self.assertEqual(self.index().returncode, 0)
         self.assertNotIn('Not generated yet', self.output.read_text(encoding='utf-8'))
+
+    def test_note_link_normalizes_resolved_note_against_unresolved_output_alias(self):
+        alias_root = self.base / 'alias_root'
+        real_vault = self.output.parent.resolve()
+        if os.name == 'nt':
+            import _winapi
+
+            _winapi.CreateJunction(str(real_vault), str(alias_root))
+            self.addCleanup(lambda: os.rmdir(alias_root) if alias_root.is_junction() else None)
+        else:
+            alias_root.symlink_to(real_vault, target_is_directory=True)
+        resolved_card = (self.projects / 'demo/demo.md').resolve()
+        unresolved_output = alias_root / 'Projects.md'
+        self.assertEqual(review_mod.note_link(resolved_card, unresolved_output), '[demo](projects/demo/demo.md)')
 
     def test_wisdom_freshness_counts_appear_in_summary_and_rendered_page(self):
         repo = self.base / 'repos/demo'

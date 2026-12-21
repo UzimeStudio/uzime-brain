@@ -317,14 +317,21 @@ def json_after(item, action, text):
     return dump_json(data, indent, trailing), {"changes": changes}
 
 
+_IS_WINDOWS = os.name == "nt"
+
+
 def _strip_extended_prefix(text):
-    if os.name == "nt" and text.startswith("\\\\?\\"):
+    if _IS_WINDOWS and text.startswith("\\\\?\\"):
         return "\\\\" + text[8:] if text.startswith("\\\\?\\UNC\\") else text[4:]
     return text
 
 
+def _readlink_clean(path):
+    return _strip_extended_prefix(os.readlink(path))
+
+
 def link_text(path):
-    current = Path(_strip_extended_prefix(os.readlink(path)))
+    current = Path(_readlink_clean(path))
     return current if current.is_absolute() else path.parent / current
 
 
@@ -376,7 +383,7 @@ def make_link(link, source, is_directory, junction_allowed=True):
 def replace_link_with(target, source, is_directory, *, previous_link=None, previous_link_type=None, previous_is_dir=None, junction_allowed=None):
     target, source_path = Path(target), Path(source)
     if os.name == "nt" and (is_directory or target.is_junction() or previous_is_dir):
-        prev_link = previous_link if previous_link is not None else (os.readlink(target) if is_link(target) else None)
+        prev_link = previous_link if previous_link is not None else (_readlink_clean(target) if is_link(target) else None)
         prev_type = previous_link_type if previous_link_type is not None else ("junction" if target.is_junction() else "symlink")
         prev_dir = bool(is_directory if previous_is_dir is None else previous_is_dir)
         allow_junction = True if junction_allowed is None else bool(junction_allowed)
@@ -618,7 +625,7 @@ def plan_item(item, virtual=None, ledger=None):
             elif is_link(target) and target.exists() and target.resolve() == item["source"]:
                 result["action"] = "unchanged"
             elif is_link(target) and (same_brain_item(target, item["source"]) or _ledger_owns_link(ledger, item["id"], target)):
-                result.update(action="replace_link", current_link=os.readlink(target))
+                result.update(action="replace_link", current_link=_readlink_clean(target))
                 virtual[vkey] = ("link", item["source"])
             else:
                 raise Refusal("target already exists and is not this link; it will not be replaced")
@@ -806,7 +813,7 @@ def apply_step(item, step, backups):
 
     if item["kind"] == "link":
         if step["action"] == "replace_link":
-            current = os.readlink(target) if is_link(target) else None
+            current = _readlink_clean(target) if is_link(target) else None
             if current != step["current_link"]:
                 raise Refusal("the link changed after the preview and will not be replaced")
             prev_type = "junction" if target.is_junction() else "symlink"
@@ -931,7 +938,7 @@ def undo_record(record):
             prev_type = record.get("previous_link_type")
             replace_link_with(
                 target, record["previous_link"], prev_is_dir,
-                previous_link=os.readlink(target),
+                previous_link=_readlink_clean(target),
                 previous_link_type="junction" if target.is_junction() else "symlink",
                 previous_is_dir=target.is_junction() or Path(record["source"]).is_dir(),
                 junction_allowed=(prev_type == "junction") if prev_type is not None else bool(prev_is_dir),
