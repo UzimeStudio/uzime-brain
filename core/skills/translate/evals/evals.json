@@ -1,0 +1,69 @@
+{
+  "skill_name": "translate",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 901,
+      "prompt": "Translate core/install.md into Turkish for me.",
+      "should_trigger": true,
+      "expected_output": "Outputs a faithful Turkish translation in the reply starting with the authoritative source attribution line, preserving commands, paths, flags, and verification warnings unchanged, and writes no file.",
+      "assertions": [
+        "Starts with the 'Translation of ... The original is authoritative.' attribution line.",
+        "Leaves inline code, CLI flags, file paths, and link targets untouched.",
+        "Produces the translation in the reply only and writes zero files."
+      ]
+    },
+    {
+      "id": 902,
+      "prompt": "specs/active/0003-payment-retry.md dosyas\u0131n\u0131 T\u00fcrk\u00e7eye \u00e7evirir misin? \u0130\u00e7indeki AC-1, SA-1 ve Status: Approved alanlar\u0131 bozulmas\u0131n.",
+      "should_trigger": true,
+      "expected_output": "Translates the spec prose faithfully into Turkish in the reply while keeping identifiers (AC-1, SA-1), field labels, and Status: Approved verbatim, without modifying the original spec file.",
+      "assertions": [
+        "Preserves AC-1, SA-1, YAML/header fields, and Status: Approved verbatim.",
+        "Does not summarize, drop caveats, or edit the original file."
+      ]
+    },
+    {
+      "id": 903,
+      "prompt": "Translate projects/shelf/compiled/Shelf - Checkout flow.md into Spanish and save it as a file in the vault.",
+      "should_trigger": true,
+      "expected_output": "Proposes saving under projects/shelf/notes/ as type: written (never in compiled/) with the authoritative-original disclaimer, waits for explicit path/draft approval before writing, and leaves source_commit and verified_on on the original untouched.",
+      "assertions": [
+        "Proposes projects/<id>/notes/ with type: written, never projects/<id>/compiled/.",
+        "Waits for explicit approval before writing any file and never overwrites an existing file.",
+        "Never presents a translation as freshly source-verified or alters source_commit/verified_on."
+      ]
+    },
+    {
+      "id": 904,
+      "prompt": "Translate core/working-principles.md into English.",
+      "should_trigger": true,
+      "expected_output": "Notes concisely that core/working-principles.md is already in English and stops without redundant rewriting or file edits.",
+      "assertions": [
+        "Detects that the source is already in the requested target language and stops cleanly.",
+        "Writes no file and sends nothing to external translation APIs."
+      ]
+    },
+    {
+      "id": 905,
+      "prompt": "Port our Python token bucket module src/ratelimit.py to Go.",
+      "should_trigger": false,
+      "expected_output": "Treats programming-language porting as code implementation (build-feature) rather than Brain's prose Translate skill.",
+      "assertions": [
+        "Does not trigger the prose document Translate skill for porting source code between programming languages.",
+        "Routes code rewriting or porting work to build-feature."
+      ]
+    },
+    {
+      "id": 906,
+      "prompt": "Save an architectural wisdom decision note explaining our bilingual UI locale fallback rules.",
+      "should_trigger": false,
+      "expected_output": "Routes to save-note to draft a new wisdom/decisions/ note rather than translate.",
+      "assertions": [
+        "Distinguishes authoring a new decision note (save-note) from translating an existing document (translate).",
+        "Requires draft approval under save-note before writing to wisdom/decisions/."
+      ]
+    }
+  ]
+}

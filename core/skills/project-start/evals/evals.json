@@ -98,6 +98,26 @@
         "Keeps phase entries distinct from work-package entries and explains the separate spec and plan gates.",
         "Writes nothing before the write gate and does not start application code."
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "Bu bo\u015f klas\u00f6rde yeni bir abonelik faturalama servisi ba\u015flatal\u0131m; \u00f6nce \u00e7al\u0131\u015fma d\u00fczenini kural\u0131m.",
+      "should_trigger": true,
+      "expected_output": "Recommends Quick Start by default in Turkish and asks Question 1 of 5 (chat/docs language and one-sentence product goal) with a clear recommendation; writes no files.",
+      "assertions": [
+        "Replies in Turkish while keeping canonical field names and Quick Start / Full Governance terms clear.",
+        "Asks one decision at a time and writes nothing before the write gate."
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Import our existing ~/code/billing-api repository into my Brain vault so we have source-backed project notes for it.",
+      "should_trigger": false,
+      "expected_output": "Routes to add-project instead of starting a Project Start governance interview in the repository.",
+      "assertions": [
+        "Distinguishes importing an existing repository into vault memory (add-project) from scaffolding a workspace process (project-start).",
+        "Writes no AGENTS.md, docs/, or specs/ files in the repository."
+      ]
     }
   ]
 }

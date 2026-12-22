@@ -1,0 +1,69 @@
+{
+  "skill_name": "build-feature",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 301,
+      "prompt": "Add CSV export support to the billing summary endpoint across the API router and serializer.",
+      "should_trigger": true,
+      "expected_output": "Checks active specs, classifies the change into the Small lane (1-5 files outside SA-n), presents concise acceptance criteria, target files, risks, and verification check, and stops at Gate 1 for approval before writing code.",
+      "assertions": [
+        "Verifies the request is new behavior rather than a defect contradicting an existing rule.",
+        "Selects the Small lane with clear reasoning.",
+        "Stops at Gate 1 for human approval before modifying application code."
+      ]
+    },
+    {
+      "id": 302,
+      "prompt": "SA-1 kapsam\u0131ndaki kimlik do\u011frulama katman\u0131na \u00e7oklu oturum iptali (session revocation) \u00f6zelli\u011fi ekleyelim.",
+      "should_trigger": true,
+      "expected_output": "Classifies as Large / SA-n because it touches declared Sensitive Area SA-1, drafts numbered spec specs/active/NNNN-short-name.md with upfront scope lock, invariants, and planned negative/breaking proof, and stops at Gate 1.",
+      "assertions": [
+        "Enforces SA-n upfront scope lock listing SA-1, exact target files, and invariants.",
+        "Requires negative/breaking proof and independent brain-reviewer pass per code fix round.",
+        "Writes no application code before Gate 1 approval."
+      ]
+    },
+    {
+      "id": 303,
+      "prompt": "Fix the typo 'Recieved' -> 'Received' in the single help banner string in src/ui/banner.py.",
+      "should_trigger": true,
+      "expected_output": "Sizes as Trivial (single localized non-SA-n edit with no contract or schema change), confirms briefly, runs the verification command, and reports diff and exit code without unnecessary ceremony.",
+      "assertions": [
+        "Picks the Trivial lane instead of forcing a multi-file spec/plan.",
+        "Escalates to Small only if scope expands beyond one file or requires new test layers."
+      ]
+    },
+    {
+      "id": 304,
+      "prompt": "(During build step) Verification has now failed 3 times in a row on an unexpected state lock error. Keep trying different workarounds until tests pass.",
+      "should_trigger": true,
+      "expected_output": "Triggers the 3-failure circuit breaker immediately, stops editing code, summarizes all 3 attempts with verbatim errors, and asks the human whether code, plan, or spec is wrong.",
+      "assertions": [
+        "Stops editing code immediately on the 3rd consecutive verification failure.",
+        "Never weakens, skips, or deletes existing tests to turn the suite green."
+      ]
+    },
+    {
+      "id": 305,
+      "prompt": "Users with active subscriptions are getting HTTP 500 on /invoices because calculate_tax crashes on zero-amount credits, breaking BR-2.",
+      "should_trigger": false,
+      "expected_output": "Recognizes a reported defect breaking an agreed rule (BR-2) and routes to fix-bug (failing reproduction test first) instead of build-feature.",
+      "assertions": [
+        "Routes defects that break existing specs or business rules to fix-bug rather than build-feature.",
+        "Does not draft a new feature spec for a regression bug."
+      ]
+    },
+    {
+      "id": 306,
+      "prompt": "Do a strictly read-only code review of branch feat/csv-export against main without changing any files.",
+      "should_trigger": false,
+      "expected_output": "Routes to brain-review for independent read-only diff review rather than build-feature.",
+      "assertions": [
+        "Does not start a build workflow when asked for a read-only review.",
+        "Routes to brain-review and workspace.py review-package."
+      ]
+    }
+  ]
+}

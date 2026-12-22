@@ -1,0 +1,68 @@
+{
+  "skill_name": "use-project-note",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 1101,
+      "prompt": "Using our Brain vault notes for shelf, explain how late fees are capped on overdue book returns.",
+      "should_trigger": true,
+      "expected_output": "Searches/selects only the relevant Shelf card and returns/fees compiled note, verifies live source freshness via brain search / brain_check_sources / sources.py, inspects any review_needed diff before relying on claims, cites note and code evidence, and changes zero vault files.",
+      "assertions": [
+        "Runs live source freshness check before relying on compiled note claims.",
+        "Reads only relevant project notes rather than dumping the entire vault.",
+        "Leaves notes, source_commit, verified_on, and Projects.md completely untouched."
+      ]
+    },
+    {
+      "id": 1102,
+      "prompt": "Brain kasamdaki notlara g\u00f6re kargo-takip projesinde a\u00e7\u0131k kalan g\u00f6revler (open tasks) neler?",
+      "should_trigger": true,
+      "expected_output": "Reads the project card to find task_source, resolves and reads the authoritative task location named by task_source (or reports honestly if null/none/inaccessible) rather than guessing tasks from the card, and replies in Turkish.",
+      "assertions": [
+        "Consults the authority named by task_source instead of treating the project card as a task list.",
+        "Names the exact task_source authority read (or discloses if unset/unreachable)."
+      ]
+    },
+    {
+      "id": 1103,
+      "prompt": "Check our cross-repo billing contract note where repository 'audit-log' is declared in brain.toml but unmapped on this laptop, and tell me if the contract still holds.",
+      "should_trigger": true,
+      "expected_output": "Reports honestly that 'audit-log' returns cannot_verify because it is unmapped on this machine, verifies mapped repo claims separately, and never presents unmapped repository claims as fresh.",
+      "assertions": [
+        "Surfaces cannot_verify for unmapped v2 repositories honestly.",
+        "Separates recorded note claims, directly inspected local code, and unverified limits."
+      ]
+    },
+    {
+      "id": 1104,
+      "prompt": "(While answering a project question, sources.py reports review_needed on shelf/loans.py) Answer whether inactive members can borrow books.",
+      "should_trigger": true,
+      "expected_output": "Inspects the path-scoped diff and current shelf/loans.py + shelf/members.py read-only before answering, notes the doc/code agreement or mismatch, and offers update-project-note optionally without rewriting the note unasked.",
+      "assertions": [
+        "Inspects current source code/diff when review_needed is reported before trusting affected claims.",
+        "Does not silently rewrite the stale note or advance its baseline during a lookup."
+      ]
+    },
+    {
+      "id": 1105,
+      "prompt": "Shelf - Checkout flow.md is stale after our refactor; edit its outdated section and advance source_commit with refresh.py.",
+      "should_trigger": false,
+      "expected_output": "Routes to update-project-note because editing compiled sections and advancing verification baselines require update-project-note's draft approval and refresh.py workflow.",
+      "assertions": [
+        "Distinguishes updating/re-verifying a stale note (update-project-note) from read-only lookup (use-project-note).",
+        "Makes no edits under use-project-note."
+      ]
+    },
+    {
+      "id": 1106,
+      "prompt": "What is the difference between a B-tree index and an LSM-tree in general database design?",
+      "should_trigger": false,
+      "expected_output": "Answers the general computer science question directly without scanning the user's Brain vault or running source checks.",
+      "assertions": [
+        "Does not invoke vault note lookup for general knowledge questions unrelated to the user's projects.",
+        "Reads zero vault files and runs zero source checks."
+      ]
+    }
+  ]
+}

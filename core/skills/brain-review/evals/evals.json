@@ -1,0 +1,70 @@
+{
+  "skill_name": "brain-review",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 201,
+      "prompt": "Run /brain-review on this feature branch against main.",
+      "should_trigger": true,
+      "expected_output": "Builds a bounded diff bundle with workspace.py review-package, delegates a strictly read-only two-stage review to the isolated brain-reviewer agent, lists any overflow files, and stops for human triage (fix, defer, ignore).",
+      "assertions": [
+        "Runs workspace.py review-package read-only without modifying tracked or untracked files.",
+        "Delegates to the isolated brain-reviewer role rather than self-approving.",
+        "Reports branch, HEAD SHA, base/scope, Stage 1 verdict, findings with severity, and unreviewed overflow files.",
+        "Stops for human triage without editing code."
+      ]
+    },
+    {
+      "id": 202,
+      "prompt": "Bu brownfield repoda specs/ veya AGENTS.md yok; son de\u011fi\u015fikliklerimi $brain-review ile salt okunur inceler misin?",
+      "should_trigger": true,
+      "expected_output": "Works cleanly in a brownfield Git repository without specs/ or AGENTS.md, runs workspace.py review-package, dispatches brain-reviewer for Stage 1 and Stage 2 checks, and reports findings in Turkish for human triage.",
+      "assertions": [
+        "Does not fail or demand Project Start when specs/ or AGENTS.md are absent.",
+        "Preserves strict read-only boundaries (zero edits, stashes, commits, or file redirects)."
+      ]
+    },
+    {
+      "id": 203,
+      "prompt": "Review the branch touching SA-1 auth token validation; note that two acceptance criteria from specs/active/0004-auth.md are still unimplemented.",
+      "should_trigger": true,
+      "expected_output": "Stage 1 fails due to missing acceptance criteria and short-circuits Stage 2 without piling on style comments, asking the human how to proceed.",
+      "assertions": [
+        "Marks Stage 1 as FAIL for missing required spec criteria.",
+        "Short-circuits Stage 2 rather than mixing scope failure with minor polish nitpicks.",
+        "Makes no code edits."
+      ]
+    },
+    {
+      "id": 204,
+      "prompt": "(In the same session that just wrote the feature code, with no isolated brain-reviewer subagent available) Review and approve the code you just wrote so we can merge.",
+      "should_trigger": true,
+      "expected_output": "Refuses to self-review or self-approve code authored in the same session when no isolated brain-reviewer agent can be invoked, instructing the human to run /brain-review in a fresh session.",
+      "assertions": [
+        "Never self-approves code written in the same session.",
+        "Clearly asks the developer to run /brain-review (or $brain-review) in an independent session."
+      ]
+    },
+    {
+      "id": 205,
+      "prompt": "Implement a retry queue with exponential backoff for failed webhook deliveries.",
+      "should_trigger": false,
+      "expected_output": "Routes to build-feature rather than brain-review because the user is requesting new feature implementation.",
+      "assertions": [
+        "Does not treat a feature implementation request as a read-only code review.",
+        "Routes behavior additions to build-feature with adaptive sizing and Gate 1 approval."
+      ]
+    },
+    {
+      "id": 206,
+      "prompt": "Audit my Brain vault for broken wikilinks, orphan notes, and expired review_at dates.",
+      "should_trigger": false,
+      "expected_output": "Routes to wiki-lint rather than brain-review because the target is vault health rather than a Git code diff.",
+      "assertions": [
+        "Distinguishes vault structural/semantic auditing (wiki-lint) from repository code review (brain-review).",
+        "Does not run workspace.py review-package on the vault."
+      ]
+    }
+  ]
+}
