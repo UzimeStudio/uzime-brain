@@ -8,7 +8,7 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path, PureWindowsPath
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
@@ -31,7 +31,10 @@ PROCESS_SKILLS = ("build-feature", "brain-review", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
 WINDOWS_STORE_PYTHON_RE = re.compile(r"(?:^|\\)windowsapps\\(?:[^\\]+\\)?python(?:\d+(?:\.\d+)*)?[tw]?\.exe$", re.IGNORECASE)
-EPHEMERAL_UV_PYTHON_RE = re.compile(r"(?:^|/)builds-v\d+/\.tmp[^/]+(?:/|$)", re.IGNORECASE)
+EPHEMERAL_UV_PYTHON_RE = re.compile(
+    r"(?:^|/)(?:builds-v\d+/\.tmp[^/]+|archive-v\d+/[^/]+|environments-v\d+/[^/]+)(?:/|$)",
+    re.IGNORECASE,
+)
 PROJECT_FOLDERS = (
     "Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
     "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub",
@@ -195,7 +198,8 @@ def _abs_preserving_venv(raw):
 
 
 def build_mcp_args(mcp_script, vault_path, machines_path=None):
-    return ["-B", str(mcp_script), "--vault", str(vault_path), *(["--machines", str(machines_path)] if machines_path is not None else [])]
+    entry = [str(mcp_script)] if (PRODUCT / ".git").exists() else ["-m", "core.scripts.mcp"]
+    return ["-B", *entry, "--vault", str(vault_path), *(["--machines", str(machines_path)] if machines_path is not None else [])]
 
 
 def build_claude_mcp_entry(python_path, mcp_script, vault_path, machines_path=None):
@@ -207,7 +211,27 @@ def build_cursor_mcp_entry(python_path, mcp_script, vault_path, machines_path=No
 
 
 def build_opencode_mcp_entry(python_path, mcp_script, vault_path, machines_path=None):
-    return {"type": "local", "command": [str(python_path), *build_mcp_args(mcp_script, vault_path, machines_path)], "enabled": True}
+    return {"type": "local", "command": [str(python_path), *build_mcp_args(mcp_script, vault_path, machines_path)]}
+
+
+def _uses_legacy_opencode_mcp(target: Path) -> bool:
+    if not os.path.lexists(target) or is_link(target) or not target.is_file():
+        return False
+    with suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(target.read_bytes().decode("utf-8-sig"))
+        if isinstance(data, dict) and isinstance(mcp_obj := data.get("mcp"), dict) and "servers" not in mcp_obj:
+            return any(k != "uzime-brain" and isinstance(v, dict) and "type" in v for k, v in mcp_obj.items())
+    return False
+
+
+@contextmanager
+def _bootstrap_create_depth(depth: int = 2):
+    prev = install_mod.MAX_CREATE_DEPTH
+    install_mod.MAX_CREATE_DEPTH = max(prev, depth)
+    try:
+        yield
+    finally:
+        install_mod.MAX_CREATE_DEPTH = prev
 
 
 def render_codex_mcp_block(python_path, mcp_script, vault_path, machines_path=None):
@@ -595,7 +619,8 @@ def cmd_skills(args):
     family = [n for n in PROCESS_SKILLS if n in available]
     if any(n in chosen for n in family) and not all(n in chosen for n in family):
         raise ValueError("the process skills link to each other; choose all of them or none: " + ", ".join(family))
-    mode = getattr(args, "mode", "link") or "link"
+    default_mode = "link" if (PRODUCT / ".git").exists() else "copy"
+    mode = getattr(args, "mode", None) or default_mode
     items = [{"id": make_item_id(n, lbl), "kind": mode, "target": folder / n, "source": SKILLS / n} for lbl, folder in parse_targets(args.folder) for n in chosen]
     output, next_hint = _write_mode_spec(args.output, items, mode)
     print(json.dumps({"spec": str(output), "skills": chosen, "mode": mode, "next": next_hint}, indent=2, ensure_ascii=False))
@@ -606,7 +631,8 @@ def cmd_agents(args):
     client = getattr(args, "client", "claude") or "claude"
     if client not in ("claude", "codex", "cursor"):
         raise ValueError("client must be 'claude', 'codex' or 'cursor'")
-    mode = getattr(args, "mode", "link") or "link"
+    default_mode = "link" if (PRODUCT / ".git").exists() else "copy"
+    mode = getattr(args, "mode", None) or default_mode
     discovered = _discover_codex_agents() if client == "codex" else _discover_claude_agents()
     if not discovered:
         raise ValueError(f"Brain has no {client} agent definitions in core/agents")
@@ -727,16 +753,16 @@ def cmd_bootstrap(args):
         if ephemeral_uv:
             ephemeral_detail = repr(python_raw) if is_ephemeral_uv_python(python_raw) else f"{python_raw!r} (sys.prefix={sys.prefix!r})"
             raise Refusal(
-                f"Refusing to register MCP with ephemeral uv build environment Python {ephemeral_detail}. "
-                "Ephemeral uv build environments (builds-v0/.tmp*) change on every invocation, so --plan-hash cannot "
-                "match between preview and --apply and client MCP configs would point to a deleted temporary directory. "
-                "Re-run with --python <path-to-persistent-python> (for example .venv\\Scripts\\python.exe on Windows "
-                "or .venv/bin/python on macOS/Linux)."
+                f"Refusing to register MCP with ephemeral uv environment Python {ephemeral_detail}. "
+                "Ephemeral uv environments (builds-v0/.tmp*, uvx archive-v0/*, or uv run --with environments-v2/*) "
+                "change or disappear across invocations, so --plan-hash cannot match and client MCP configs would break. "
+                "Install persistently with `uv tool install uzime-brain`, or re-run with --python <path-to-persistent-python> "
+                "(for example .venv\\Scripts\\python.exe on Windows or .venv/bin/python on macOS/Linux)."
             )
         if not _is_absolute_path_text(python_raw):
             raise Refusal(f"--python must be an absolute path to a Python executable, got {python_raw!r}")
         python_abs = _abs_preserving_venv(python_raw)
-        if not mcp_script.is_file():
+        if (PRODUCT / ".git").exists() and not mcp_script.is_file():
             warnings.append(f"MCP server script not found yet at {mcp_script}; install or merge it before launching the client")
 
     cursor_raw, opencode_raw, pi_raw = getattr(args, "cursor_dir", None), getattr(args, "opencode_dir", None), getattr(args, "pi_dir", None)
@@ -758,7 +784,10 @@ def cmd_bootstrap(args):
         opencode_dir = _autodetect_client_dir(_default_opencode_dir(home, os.environ), stop_root=None if os.environ.get("XDG_CONFIG_HOME") else home)
         pi_dir = _autodetect_client_dir(home / ".pi" / "agent", stop_root=home)
         if codex_dir is not None and agents_dir is None:
-            warnings.append(f"Codex directory found at {codex_dir}, but {cand_agents} does not exist yet; create ~/.agents or pass --agents-dir to install shared Codex skills")
+            if not os.path.lexists(cand_agents) and _is_nonlink_within(home, home) and not _has_link_or_reparse_ancestor(home) and home.is_dir():
+                agents_dir = home.resolve() / ".agents"
+            else:
+                warnings.append(f"Codex directory found at {codex_dir}, but {cand_agents} is a link or non-directory; pass --agents-dir to install shared Codex skills")
 
     is_checkout = (PRODUCT / ".git").exists()
     use_copy = bool(args.copy or (not is_checkout and not explicit_link))
@@ -823,16 +852,27 @@ def cmd_bootstrap(args):
 
     if opencode_dir is not None:
         _add_skills(opencode_dir / "skills", "opencode")
+        jsonc_file = opencode_dir / "opencode.jsonc"
+        if os.path.lexists(jsonc_file):
+            warnings.append(
+                f"OpenCode JSONC config found at {jsonc_file}; Brain writes standard JSON to {opencode_dir / 'opencode.json'} "
+                "(verify opencode.jsonc does not override Brain's MCP server entry)"
+            )
         if args.with_mcp:
             target = opencode_dir / "opencode.json"
             entry = build_opencode_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
-            items.append(_json_mcp_item("mcp-opencode", target, {"mcp.uzime-brain": entry}))
-            mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"uzime-brain": entry}}}
+            if _uses_legacy_opencode_mcp(target):
+                items.append(_json_mcp_item("mcp-opencode", target, {"mcp.uzime-brain": entry}))
+                mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"uzime-brain": entry}}}
+            else:
+                items.append(_json_mcp_item("mcp-opencode", target, {"mcp.servers.uzime-brain": entry}))
+                mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"servers": {"uzime-brain": entry}}}}
 
     if pi_dir is not None:
         _add_skills(pi_dir / "skills", "pi")
 
-    plan = install_mod.build_plan(items, ledger=ledger)
+    with _bootstrap_create_depth(2):
+        plan = install_mod.build_plan(items, ledger=ledger)
     report = {
         "applied": bool(args.apply), "status": "preview", "state": str(state), "vault": str(vault_path),
         "machines": str(machines_path) if machines_path is not None else None, "plan_hash": plan["plan_hash"], "blocked": plan["blocked"],
@@ -880,7 +920,8 @@ def cmd_bootstrap(args):
         atomic_write(source_file, codex_block_text.encode("utf-8"))
 
     try:
-        outcome = install_mod.execute_plan(items, state, args.plan_hash, before_apply=persist_sources)
+        with _bootstrap_create_depth(2):
+            outcome = install_mod.execute_plan(items, state, args.plan_hash, before_apply=persist_sources)
     except (OSError, Refusal):
         if codex_source_path is not None:
             with suppress(OSError, Refusal):
@@ -995,7 +1036,13 @@ def agent_facts(home, env):
             "override_file": {"path": str(override), "exists": _is_nonlink_within(override, codex_stop) and override.is_file() and override.stat().st_size > 0},
         },
         "cursor": exists_flags(stop_root=home, home=cursor, skills_folder=cursor / "skills", agents_folder=cursor / "agents", mcp_file=cursor / "mcp.json"),
-        "opencode": exists_flags(stop_root=opencode_stop, home=opencode, skills_folder=opencode / "skills", mcp_file=opencode / "opencode.json"),
+        "opencode": exists_flags(
+            stop_root=opencode_stop,
+            home=opencode,
+            skills_folder=opencode / "skills",
+            mcp_file=opencode / "opencode.json",
+            mcp_jsonc_file=opencode / "opencode.jsonc",
+        ),
         "pi": exists_flags(stop_root=home, home=pi, skills_folder=pi / "skills"),
     }
 
@@ -1058,14 +1105,7 @@ def detect(home, env, checkout):
         requirements = True
     except ImportError:
         requirements = False
-    if is_checkout:
-        existing_files = exists_flags(
-            stop_root=checkout,
-            vault_toml=checkout / "vault/vault.toml",
-            brain_toml=checkout / "vault/brain.toml",
-            identity=checkout / "vault/Me.local.md",
-        )
-    elif configured_vault is not None:
+    if configured_vault is not None:
         cv_root = Path(configured_vault["vault_root"])
         existing_files = exists_flags(
             stop_root=cv_root,
@@ -1073,12 +1113,20 @@ def detect(home, env, checkout):
             brain_toml=cv_root / "brain.toml",
             identity=cv_root / "Me.local.md",
         )
+    elif is_checkout:
+        existing_files = exists_flags(
+            stop_root=checkout,
+            vault_toml=checkout / "vault/vault.toml",
+            brain_toml=checkout / "vault/brain.toml",
+            identity=checkout / "vault/Me.local.md",
+        )
     else:
         existing_files = {
             "vault_toml": {"path": None, "exists": False},
             "brain_toml": {"path": None, "exists": False},
             "identity": {"path": None, "exists": False},
         }
+    agents = agent_facts(home, env)
     report = {
         "checks": {
             "python": sys.version.split()[0],
@@ -1093,10 +1141,15 @@ def detect(home, env, checkout):
         "languages": {"reading": languages, "reply": languages},
         "time_zone": time_zone,
         "project_root_candidates": roots,
-        "agents": agent_facts(home, env),
+        "agents": agents,
         "configured_vault": configured_vault,
         "existing_files": existing_files,
     }
+    if agents["opencode"]["mcp_jsonc_file"]["exists"]:
+        report["warnings"] = [
+            f"OpenCode JSONC config found at {agents['opencode']['mcp_jsonc_file']['path']}; "
+            "Brain writes standard JSON to opencode.json (verify opencode.jsonc does not override Brain's MCP server entry)"
+        ]
     report["missing"] = [f for f, v in (("name", report["identity"]["name"]), ("languages", languages), ("time_zone", time_zone), ("project_root", roots)) if not v]
     return report
 
@@ -1141,12 +1194,12 @@ def main(argv=None):
     skills = commands.add_parser("skills", help="write an install spec that links or copies Brain skills into an agent's skill folder")
     skills.add_argument("--skill", action="append", default=[], help="skill name; default is all")
     skills.add_argument("--folder", action="append", default=[], help="label=absolute path of the agent's skills folder; repeatable")
-    skills.add_argument("--mode", choices=("link", "copy"), default="link", help="link (default) or managed copy")
+    skills.add_argument("--mode", choices=("link", "copy"), default=None, help="link (checkout default) or managed copy (wheel default)")
     skills.add_argument("--output", required=True)
 
     agents = commands.add_parser("agents", help="write an install spec that links or copies Brain's agent definitions into an agents folder")
     agents.add_argument("--client", choices=("claude", "codex", "cursor"), default="claude", help="target client (default claude)")
-    agents.add_argument("--mode", choices=("link", "copy"), default="link", help="link (default) or managed copy")
+    agents.add_argument("--mode", choices=("link", "copy"), default=None, help="link (checkout default) or managed copy (wheel default)")
     agents.add_argument("--folder", action="append", default=[], help="label=absolute path of the agents folder, such as claude=~/.claude/agents")
     agents.add_argument("--output", required=True)
 

@@ -3,6 +3,7 @@ name: brain-reviewer
 description: Independent, read-only reviewer for code changes and Brain's REVIEW stage. Use when /brain-review, /build-feature, or /fix-bug asks for an isolated review by someone other than the builder.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit
+readonly: true
 maxTurns: 30
 ---
 

@@ -139,7 +139,7 @@ class UseNoteTaskAuthorityTests(unittest.TestCase):
 
     def test_section_exists_and_links_the_contract(self):
         self.assertIn('## Questions about open work', self.text)
-        self.assertIn('../../project-notes.md#task-authority', self.section)
+        self.assertIn('`core/project-notes.md#task-authority`', self.section)
         self.assertTrue((ROOT / 'core/project-notes.md').is_file())
 
     def test_reads_authority_not_card(self):

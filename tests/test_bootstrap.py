@@ -346,10 +346,20 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(result.stdout)
         self.assertFalse(report['blocked'])
-        self.assertIsNone(report['targets']['agents_dir'])
-        self.assertTrue(any('.agents' in w for w in report.get('warnings', [])))
+        self.assertEqual(Path(report['targets']['agents_dir']), (fake_home / '.agents').resolve())
+        self.assertFalse((fake_home / '.agents').exists())
         self.assertEqual(report['summary'].get('refuse', 0), 0)
         self.assertFalse(self.state.exists())
+
+        empty_home = self.base / 'no-codex-home'
+        empty_home.mkdir()
+        empty_env = dict(env, HOME=str(empty_home), USERPROFILE=str(empty_home))
+        empty_res = subprocess.run(
+            [sys.executable, '-B', str(SETUP), 'bootstrap', '--vault', str(self.vault), '--state', str(self.state)],
+            cwd=self.base, env=empty_env, capture_output=True, text=True, encoding='utf-8',
+        )
+        self.assertEqual(empty_res.returncode, 0, empty_res.stdout + empty_res.stderr)
+        self.assertIsNone(json.loads(empty_res.stdout)['targets']['agents_dir'])
 
     def test_bootstrap_preview_is_read_only_deterministic_and_requires_matching_hash(self):
         common = [
@@ -436,13 +446,13 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(cursor_mcp['mcpServers']['uzime-brain']['command'], srv['command'])
         self.assertEqual(cursor_mcp['mcpServers']['uzime-brain']['args'], srv['args'])
 
-        # 4. OpenCode: skills and <opencode>/opencode.json nested mcp.uzime-brain object
+        # 4. OpenCode: skills and <opencode>/opencode.json legacy fallback when mcp.<other>.type already exists
         self.assertTrue((self.opencode / 'skills/setup/SKILL.md').is_file())
         opencode_mcp = json.loads((self.opencode / 'opencode.json').read_text(encoding='utf-8'))
         self.assertIn('keep_oc', opencode_mcp['mcp'])
         oc_srv = opencode_mcp['mcp']['uzime-brain']
         self.assertEqual(oc_srv['type'], 'local')
-        self.assertIs(oc_srv['enabled'], True)
+        self.assertNotIn('enabled', oc_srv)
         self.assertEqual(oc_srv['command'], [srv['command'], *srv['args']])
 
         # 5. Pi: skills only (CLI-first via brain brief, zero MCP files)

@@ -432,7 +432,7 @@ class V2EndToEndWorkflowTests(unittest.TestCase):
             persistent_py,
         )
         self.assertEqual(
-            json.loads((self.opencode_dir / "opencode.json").read_text(encoding="utf-8"))["mcp"]["uzime-brain"]["command"][0],
+            json.loads((self.opencode_dir / "opencode.json").read_text(encoding="utf-8"))["mcp"]["servers"]["uzime-brain"]["command"][0],
             persistent_py,
         )
         self.assertEqual([p.name for p in self.pi_dir.iterdir()], ["skills"])
