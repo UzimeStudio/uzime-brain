@@ -2,14 +2,19 @@ import argparse, datetime, json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import (  # noqa: E402
-    atomic_write, configure_utf8_stdio, first_link_ancestor, has_symlink_ancestor, has_user_link,
-    is_link, iter_markdown_notes, parse_frontmatter_checked, run_git, slugify, split_frontmatter_raw,
+from core.scripts._common import (  # noqa: E402
+    _sync_sibling_alias, atomic_write, configure_utf8_stdio, first_link_ancestor, has_symlink_ancestor,
+    has_user_link, is_link, iter_markdown_notes, parse_frontmatter_checked, run_git, slugify, split_frontmatter_raw,
 )
-import config as brain_config  # noqa: E402
+_sync_sibling_alias("config")
+from core.scripts import config as brain_config  # noqa: E402
+_sync_sibling_alias("config", brain_config)
+_sync_sibling_alias("savepoint", sys.modules.get(__name__))
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 DATE_PREFIX_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-|$)")
@@ -311,7 +316,9 @@ def _check_related_stale_notes(vault_match):
         return {"state": "not_applicable", "count": 0, "notes": []}
     try:
         import yaml  # noqa: F401
-        import sources
+        _sync_sibling_alias("sources")
+        from core.scripts import sources
+        _sync_sibling_alias("sources", sources)
     except ImportError:
         return {"state": "unavailable_without_pyyaml", "count": 0, "notes": []}
     vault_root, repo_id = vault_match["vault_root"], vault_match["repo_id"]

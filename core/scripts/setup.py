@@ -8,19 +8,27 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path, PureWindowsPath
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
-if _SCRIPTS not in sys.path:
-    sys.path.insert(0, _SCRIPTS)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-import install as install_mod  # noqa: E402
-from _common import (  # noqa: E402
-    ID_RE, PRODUCT, Refusal, atomic_write, configure_utf8_stdio, emit_refusal, first_link_ancestor,
-    format_install_spec, is_link, make_item_id, parse_targets, slugify, toml_basic_string, toml_literal_string, write_new_file,
+from core.scripts._common import (  # noqa: E402
+    ID_RE, PRODUCT, Refusal, _sync_sibling_alias, atomic_write, configure_utf8_stdio, emit_refusal,
+    file_lock, first_link_ancestor, format_install_spec, is_link, make_item_id, parse_targets, slugify,
+    toml_basic_string, toml_literal_string, write_new_file,
 )
-from config import SYMLINK_CONFIG_ERROR, load_config, load_machines, resolve_runtime_context  # noqa: E402
+_sync_sibling_alias("install")
+_sync_sibling_alias("config")
+from core.scripts import install as install_mod  # noqa: E402
+from core.scripts.config import SYMLINK_CONFIG_ERROR, load_config, load_machines, resolve_runtime_context  # noqa: E402
+_sync_sibling_alias("install", install_mod)
+_sync_sibling_alias("config")
+_sync_sibling_alias("setup", sys.modules.get(__name__))
 
 TEMPLATES, SKILLS, AGENTS = PRODUCT / "core/templates", PRODUCT / "core/skills", PRODUCT / "core/agents"
 SCAFFOLD, EXAMPLE_INTRO = TEMPLATES / "vault", TEMPLATES / "example-vault"
@@ -669,54 +677,63 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
     raw_vid = (brain_data.get("vault") or {}).get("id")
     vault_id = raw_vid.strip() if isinstance(raw_vid, str) and raw_vid.strip() and ID_RE.fullmatch(raw_vid.strip()) else None
 
-    if not os.path.lexists(machines_path):
-        rendered = render_machines_config(default_vault=str(vault_path), vault_id=vault_id)
-        if apply:
-            created = _mkdirs_checked(machines_path.parent, error_cls=Refusal)
-            try:
-                with open(machines_path, "x", encoding="utf-8", newline="\n") as stream:
-                    stream.write(rendered)
+    created: list[Path] = []
+    if apply and not os.path.lexists(machines_path.parent):
+        created = _mkdirs_checked(machines_path.parent, error_cls=Refusal)
+    lock_ctx = file_lock(Path(str(machines_path) + ".lock")) if apply else nullcontext()
+    try:
+        with lock_ctx:
+            if install_mod._has_user_link_ancestor(machines_path):
+                raise Refusal("machines.toml or ancestor is a symbolic link or junction")
+            if not os.path.lexists(machines_path):
+                rendered = render_machines_config(default_vault=str(vault_path), vault_id=vault_id)
+                if apply:
+                    try:
+                        with open(machines_path, "x", encoding="utf-8", newline="\n") as stream:
+                            stream.write(rendered)
+                        load_machines(machines_path, vault_id=vault_id)
+                    except (OSError, ValueError):
+                        machines_path.unlink(missing_ok=True)
+                        raise
+                return {"path": str(machines_path), "action": "create", "default_vault": str(vault_path), "vault_id": vault_id}
+
+            if not machines_path.is_file():
+                raise Refusal("machines.toml exists and is not a regular file")
+            raw_text = machines_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+            m_data = tomllib.loads(raw_text)
+            if m_data.get("schema_version") != 1:
+                raise Refusal("machines.toml schema_version must be integer 1")
+            need_default = "default_vault" not in m_data
+            vaults_tbl = m_data.get("vaults") if isinstance(m_data.get("vaults"), dict) else {}
+            v_entry = vaults_tbl.get(vault_id) if (vault_id and isinstance(vaults_tbl.get(vault_id), dict)) else None
+            need_vault_path = bool(vault_id) and (v_entry is None or "path" not in v_entry)
+            if not need_default and not need_vault_path:
+                return {"path": str(machines_path), "action": "unchanged", "default_vault": str(m_data.get("default_vault")), "vault_id": vault_id}
+
+            updated = raw_text
+            if need_default:
+                sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1[ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
+                if not sv_re.search(updated):
+                    raise Refusal("machines.toml is missing top-level schema_version = 1 line")
+                updated = sv_re.sub(lambda m: f"{m.group(1)}\ndefault_vault = {toml_basic_string(str(vault_path))}", updated, count=1)
+            if need_vault_path:
+                esc = re.escape(vault_id)
+                hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\][ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
+                if hdr_re.search(updated):
+                    updated = hdr_re.sub(lambda m: f"{m.group(1)}\npath = {toml_basic_string(str(vault_path))}", updated, count=1)
+                else:
+                    sep = "" if updated.endswith("\n\n") else ("\n" if updated.endswith("\n") else "\n\n")
+                    updated = f"{updated}{sep}[vaults.{vault_id}]\npath = {toml_basic_string(str(vault_path))}\n"
+            tomllib.loads(updated)
+            if apply:
+                atomic_write(machines_path, updated.encode("utf-8"), machines_path)
                 load_machines(machines_path, vault_id=vault_id)
-            except (OSError, ValueError):
-                machines_path.unlink(missing_ok=True)
-                for folder in reversed(created):
-                    with suppress(OSError):
-                        folder.rmdir()
-                raise
-        return {"path": str(machines_path), "action": "create", "default_vault": str(vault_path), "vault_id": vault_id}
-
-    if not machines_path.is_file():
-        raise Refusal("machines.toml exists and is not a regular file")
-    raw_text = machines_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    m_data = tomllib.loads(raw_text)
-    if m_data.get("schema_version") != 1:
-        raise Refusal("machines.toml schema_version must be integer 1")
-    need_default = "default_vault" not in m_data
-    vaults_tbl = m_data.get("vaults") if isinstance(m_data.get("vaults"), dict) else {}
-    v_entry = vaults_tbl.get(vault_id) if (vault_id and isinstance(vaults_tbl.get(vault_id), dict)) else None
-    need_vault_path = bool(vault_id) and (v_entry is None or "path" not in v_entry)
-    if not need_default and not need_vault_path:
-        return {"path": str(machines_path), "action": "unchanged", "default_vault": str(m_data.get("default_vault")), "vault_id": vault_id}
-
-    updated = raw_text
-    if need_default:
-        sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1[ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
-        if not sv_re.search(updated):
-            raise Refusal("machines.toml is missing top-level schema_version = 1 line")
-        updated = sv_re.sub(lambda m: f"{m.group(1)}\ndefault_vault = {toml_basic_string(str(vault_path))}", updated, count=1)
-    if need_vault_path:
-        esc = re.escape(vault_id)
-        hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\][ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
-        if hdr_re.search(updated):
-            updated = hdr_re.sub(lambda m: f"{m.group(1)}\npath = {toml_basic_string(str(vault_path))}", updated, count=1)
-        else:
-            sep = "" if updated.endswith("\n\n") else ("\n" if updated.endswith("\n") else "\n\n")
-            updated = f"{updated}{sep}[vaults.{vault_id}]\npath = {toml_basic_string(str(vault_path))}\n"
-    tomllib.loads(updated)
-    if apply:
-        atomic_write(machines_path, updated.encode("utf-8"), machines_path)
-        load_machines(machines_path, vault_id=vault_id)
-    return {"path": str(machines_path), "action": "update", "default_vault": str(m_data.get("default_vault") or vault_path), "vault_id": vault_id}
+            return {"path": str(machines_path), "action": "update", "default_vault": str(m_data.get("default_vault") or vault_path), "vault_id": vault_id}
+    except (OSError, ValueError):
+        for folder in reversed(created):
+            with suppress(OSError):
+                folder.rmdir()
+        raise
 
 
 def cmd_bootstrap(args):
@@ -975,7 +992,8 @@ def detect_languages(env, fallback=system_language):
 def system_time_zone():
     if sys.platform != "win32":
         return None
-    from _tz_win import detect_windows_time_zone
+    _sync_sibling_alias("_tz_win")
+    from core.scripts._tz_win import detect_windows_time_zone
     zone = detect_windows_time_zone()
     return {"value": zone, "source": "Windows registry (TimeZoneKeyName)"} if zone and TIME_ZONE.fullmatch(zone) else None
 

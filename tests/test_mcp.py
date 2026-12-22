@@ -303,7 +303,7 @@ class McpSubprocessStdioTests(unittest.TestCase):
         self.assertEqual(sp_payload["latest_savepoint"]["filename"], "2026-03-01-auth.md")
         self.assertEqual(sp_payload["git"]["head"], self.commit)
         self.assertEqual(sp_payload["stale_notes"]["state"], "checked")
-        self.assertTrue(frames[10]["result"]["isError"])
+        self.assertEqual(frames[10]["error"]["code"], -32602)
         self.assertEqual(frames[11]["result"], {})
 
     def test_read_note_clamps_max_chars_and_rejects_symlinks_and_git(self):

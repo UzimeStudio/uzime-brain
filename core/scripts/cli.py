@@ -4,16 +4,23 @@ import argparse, contextlib, contextvars, importlib, json, sys
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import __version__, configure_utf8_stdio, is_link, run_git  # noqa: E402
-import config as config_mod  # noqa: E402
-from mcp import SERVER_INFO, check_sources, list_projects, read_note, savepoint_status, serve as serve_mcp  # noqa: E402
-from search import (  # noqa: E402
-    _build_doc, _doc_to_hit, _make_snippet, _matches_filters,
-    enrich_top_k_freshness, iter_safe_vault_notes, search_vault,
+from core.scripts._common import __version__, _sync_sibling_alias, configure_utf8_stdio, is_link, run_git, turkish_fold  # noqa: E402
+_sync_sibling_alias("config")
+_sync_sibling_alias("mcp")
+_sync_sibling_alias("search")
+from core.scripts import config as config_mod  # noqa: E402
+from core.scripts.mcp import SERVER_INFO, check_sources, list_projects, read_note, savepoint_status, serve as serve_mcp  # noqa: E402
+from core.scripts.search import (  # noqa: E402
+    _build_doc, _compute_superseded_by, _doc_to_hit, _is_meta_doc, _make_snippet, _matches_filters,
+    _normalize_tags_filter, enrich_top_k_freshness, iter_safe_vault_notes, search_vault,
 )
+_sync_sibling_alias("config", config_mod)
+_sync_sibling_alias("cli", sys.modules.get(__name__))
 
 _ACTIVE_CTX: contextvars.ContextVar[dict | None] = contextvars.ContextVar("_ACTIVE_CTX", default=None)
 _ORIG_LOAD_VAULT_CONFIG = getattr(
@@ -83,9 +90,11 @@ def _add_vault_globals(parser: argparse.ArgumentParser, *, suppress_default: boo
 def _add_query_filters(parser: argparse.ArgumentParser, *, default_limit: int) -> None:
     parser.add_argument("--repo", help="Filter by repository id")
     parser.add_argument("--type", dest="note_type", help="Filter by note type")
+    parser.add_argument("--tag", dest="tags", action="append", default=None, help="Filter by tag (repeatable)")
     parser.add_argument("--limit", type=int, default=default_limit, help=f"Max results (1..50, default {default_limit})")
     parser.add_argument("--no-freshness", action="store_true", help="Skip live Git freshness checks")
     parser.add_argument("--include-rejected", action="store_true", help="Include rejected notes")
+    parser.add_argument("--exclude-superseded", action="store_true", help="Exclude superseded active notes")
     parser.add_argument("--backend", choices=("fts5", "qmd"), default="fts5", help="Search backend")
 
 
@@ -134,7 +143,13 @@ def _dispatch_script(module_name: str, rest: list[str], *, prefix_args: tuple[st
     full_args = [*prefix_args, *rest]
     old_argv = sys.argv
     try:
-        module = importlib.import_module(module_name)
+        override = sys.modules.get(module_name)
+        if override is not None and getattr(override, "__file__", None) is None and callable(getattr(override, "main", None)):
+            module = override
+        else:
+            _sync_sibling_alias(module_name)
+            module = importlib.import_module(f"core.scripts.{module_name}")
+            _sync_sibling_alias(module_name, module)
         sys.argv = [f"{module_name}.py", *full_args]
         code = module.main()
         return 0 if code is None else int(code)
@@ -170,27 +185,38 @@ def _cwd_git_toplevel(active_cwd: Path) -> str | None:
 
 def _default_brief_notes(root: Path, *, repo: str | None, note_type: str | None, limit: int,
                          include_rejected: bool, check_freshness: bool,
-                         config_path: Path | None, machines_path: Path | None) -> tuple[list[tuple[dict, dict]], int]:
-    all_docs, filtered = [], []
+                         config_path: Path | None, machines_path: Path | None,
+                         tags: list[str] | None = None, exclude_superseded: bool = False) -> tuple[list[tuple[dict, dict]], int]:
+    norm_tags = _normalize_tags_filter(tags)
+    tags_folded = tuple(turkish_fold(t) for t in norm_tags)
+    docs_by_path: dict[str, dict] = {}
     for path in iter_safe_vault_notes(root):
-        if (doc := _build_doc(root, path)) is None:
-            continue
-        all_docs.append(doc)
-        if not (note_type is None and doc["type"] == "savepoint"):
-            if _matches_filters(doc, repo=repo, note_type=note_type, include_rejected=include_rejected):
-                filtered.append(doc)
+        if (doc := _build_doc(root, path)) is not None:
+            docs_by_path[doc["rel_path"]] = doc
+    sup_map = _compute_superseded_by(docs_by_path) if exclude_superseded else {}
+    filtered = [
+        doc for doc in docs_by_path.values()
+        if not (note_type is None and doc["type"] == "savepoint")
+        and _matches_filters(
+            doc, repo=repo, note_type=note_type, tags_folded=tags_folded,
+            include_rejected=include_rejected, exclude_superseded=exclude_superseded,
+            superseded_by_map=sup_map,
+        )
+    ]
+    total_indexed = sum(1 for d in docs_by_path.values() if not _is_meta_doc(d)) if note_type is None else len(docs_by_path)
     filtered.sort(key=lambda d: (_TYPE_PRIORITY.get(d["type"] or "", 4), d["rel_path"]))
     pairs = [(d, _doc_to_hit(d, score=0.0, snippet=_make_snippet(d, []))) for d in filtered[:max(1, min(50, int(limit)))]]
     enrich_top_k_freshness(pairs, root, check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
-    return pairs, len(all_docs)
+    return pairs, total_indexed
 
 
 def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path | None = None,
                 machines_path: Path | str | None = None, repo: str | None = None, project: str | None = None,
                 matched_repo_id: str | None = None, matched_repo_path: Path | None = None,
                 active_worktree_path: Path | None = None, cwd: Path | None = None,
-                note_type: str | None = None, limit: int = 5, check_freshness: bool = True,
-                include_rejected: bool = False, backend: str = "fts5") -> dict:
+                note_type: str | None = None, tags: list[str] | None = None, limit: int = 5,
+                check_freshness: bool = True, include_rejected: bool = False,
+                exclude_superseded: bool = False, backend: str = "fts5") -> dict:
     if is_link(vault_root):
         raise ValueError(config_mod.SYMLINK_CONFIG_ERROR)
     root = vault_root.resolve()
@@ -225,15 +251,16 @@ def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path
     with _effective_config_scope(scope_ctx):
         if query and query.strip():
             report = search_vault(root, query, config_path=config_path, machines_path=machines_path, repo=repo,
-                                  note_type=note_type, limit=limit, check_freshness=check_freshness,
-                                  include_rejected=include_rejected, backend=backend)
+                                  note_type=note_type, tags=tags, limit=limit, check_freshness=check_freshness,
+                                  include_rejected=include_rejected, exclude_superseded=exclude_superseded, backend=backend)
             match_mode, total_indexed = report["match_mode"], report["total_indexed"]
             for item in report["results"]:
                 _record_hit(item)
         else:
             pairs, total_indexed = _default_brief_notes(
                 root, repo=effective_repo, note_type=note_type, limit=limit, include_rejected=include_rejected,
-                check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
+                check_freshness=check_freshness, config_path=config_path, machines_path=machines_path,
+                tags=tags, exclude_superseded=exclude_superseded)
             match_mode = "recent" if pairs else "none"
             for _, item in pairs:
                 _record_hit(item)
@@ -363,6 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_search = sub.add_parser("search", help="Search vault Markdown notes (Turkish FTS5 + live Git freshness)")
     _add_vault_globals(p_search, suppress_default=True)
     p_search.add_argument("query", nargs="+", help="Search query terms")
+    p_search.add_argument("--project", help="Filter by project/repository id (alias alongside --repo)")
     _add_query_filters(p_search, default_limit=8)
 
     p_brief = sub.add_parser("brief", help="Compact search + stale warnings + savepoint summary for zero-MCP clients")
@@ -670,8 +698,10 @@ def main(argv: list[str] | None = None) -> int:
             vault, cfg, machines = _ctx_paths(args, ctx)
             with _effective_config_scope(ctx):
                 _emit_json(search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
-                                        repo=args.repo, note_type=args.note_type, limit=args.limit,
-                                        check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend))
+                                        repo=args.repo, project=args.project, note_type=args.note_type,
+                                        tags=args.tags, limit=args.limit,
+                                        check_freshness=not args.no_freshness, include_rejected=args.include_rejected,
+                                        exclude_superseded=args.exclude_superseded, backend=args.backend))
             return 0
 
         if args.command == "brief":
@@ -682,8 +712,9 @@ def main(argv: list[str] | None = None) -> int:
                                 machines_path=machines, repo=args.repo, project=args.project,
                                 matched_repo_id=ctx["matched_repo_id"], matched_repo_path=ctx["matched_repo_path"],
                                 active_worktree_path=ctx["active_worktree_path"], cwd=active_cwd,
-                                note_type=args.note_type, limit=args.limit,
-                                check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend)
+                                note_type=args.note_type, tags=args.tags, limit=args.limit,
+                                check_freshness=not args.no_freshness, include_rejected=args.include_rejected,
+                                exclude_superseded=args.exclude_superseded, backend=args.backend)
             print(_format_brief_text(brief)) if args.text else _emit_json(brief)
             return 0
 

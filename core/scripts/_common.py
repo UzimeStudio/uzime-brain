@@ -19,7 +19,43 @@ else:
     import fcntl
 
 __version__ = "0.2.0"
-PRODUCT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = Path(__file__).resolve().parent
+PRODUCT = SCRIPTS_DIR.parent.parent
+if str(PRODUCT) not in sys.path:
+    sys.path.insert(0, str(PRODUCT))
+_THIS_MODULE = sys.modules.get(__name__)
+if _THIS_MODULE is not None and __name__ in ("_common", "core.scripts._common"):
+    sys.modules.setdefault("_common", _THIS_MODULE)
+    sys.modules.setdefault("core.scripts._common", _THIS_MODULE)
+    if (_cs_pkg := sys.modules.get("core.scripts")) is not None:
+        setattr(_cs_pkg, "_common", _THIS_MODULE)
+
+
+def _sync_sibling_alias(bare_name: str, mod=None):
+    qual = f"core.scripts.{bare_name}"
+    if mod is not None:
+        if getattr(mod, "__name__", "") in (bare_name, qual):
+            sys.modules.setdefault(qual, mod)
+            if bare_name not in sys.modules:
+                sys.modules[bare_name] = mod
+            if (pkg := sys.modules.get("core.scripts")) is not None:
+                setattr(pkg, bare_name, mod)
+        return mod
+    bare_mod = sys.modules.get(bare_name)
+    qual_mod = sys.modules.get(qual)
+    if bare_mod is not None and qual_mod is None:
+        mod_file = getattr(bare_mod, "__file__", None)
+        if mod_file:
+            with suppress(OSError):
+                if Path(mod_file).resolve().parent == SCRIPTS_DIR:
+                    sys.modules[qual] = bare_mod
+                    if (pkg := sys.modules.get("core.scripts")) is not None:
+                        setattr(pkg, bare_name, bare_mod)
+    elif qual_mod is not None and bare_mod is None:
+        sys.modules[bare_name] = qual_mod
+    return sys.modules.get(qual) or bare_mod
+
+
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL_RE = re.compile(r"[a-z0-9]{1,16}")
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -62,7 +98,11 @@ def configure_utf8_stdio():
 def turkish_fold(text: str) -> str:
     if not text:
         return ""
+    if text.isascii():
+        return text.lower()
     mapped = text.translate(_TURKISH_MAP).lower()
+    if mapped.isascii():
+        return mapped
     decomposed = unicodedata.normalize("NFKD", mapped)
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
@@ -514,7 +554,9 @@ def get_unique_safe_loader(raw_string_keys=()):
         return cached
     import yaml
 
-    class UniqueSafeLoader(yaml.SafeLoader):
+    base_loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class UniqueSafeLoader(base_loader):
         pass
 
     def unique_mapping(loader, node):

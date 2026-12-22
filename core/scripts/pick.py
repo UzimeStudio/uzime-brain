@@ -11,12 +11,15 @@ import tomllib
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import (  # noqa: E402
+from core.scripts._common import (  # noqa: E402
     ID_RE as ID,
     PRODUCT,
+    _sync_sibling_alias,
     atomic_write,
     check_repository,
     configure_utf8_stdio,
@@ -28,7 +31,10 @@ from _common import (  # noqa: E402
     slugify,
     toml_basic_string,
 )
-from config import _default_machines_candidate, _git_toplevel_and_common, git_common_root, load_config, load_machines, match_repo_for_cwd, resolve_vault_config
+_sync_sibling_alias("config")
+from core.scripts.config import _default_machines_candidate, _git_toplevel_and_common, git_common_root, load_config, load_machines, match_repo_for_cwd, resolve_vault_config  # noqa: E402
+_sync_sibling_alias("config")
+_sync_sibling_alias("pick", sys.modules.get(__name__))
 
 _ENV_LINKS = frozenset(
     anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
