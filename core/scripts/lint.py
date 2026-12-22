@@ -26,7 +26,7 @@ from _common import (  # noqa: E402
     split_frontmatter_raw,
 )
 from config import load_config
-from links import check_links
+from links import build_link_index, check_links
 from sources import is_iso_date as _is_iso_date, sibling_wisdom, unmapped_repo_message as _unmapped_message
 
 UniqueSafeLoader = get_unique_safe_loader()
@@ -430,6 +430,14 @@ def _lifecycle_checks(inspected_notes, projects, wisdom, findings, today_str):
         title = data.get("title")
         if isinstance(title, str) and title.strip():
             by_key.setdefault(title.strip(), set()).add(label)
+        aliases = data.get("aliases")
+        if isinstance(aliases, list):
+            for alias in aliases:
+                if isinstance(alias, str) and alias.strip():
+                    clean_alias = alias.strip()
+                    by_key.setdefault(clean_alias, set()).add(label)
+                    if clean_alias.lower().endswith(".md"):
+                        by_key.setdefault(clean_alias[:-3], set()).add(label)
 
     edges: dict[str, list[str]] = {}
     for item in inspected_notes:
@@ -530,9 +538,13 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
         data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=True, lint_root=projects)
         if isinstance(data, dict):
             inspected_notes.append({"path": note.resolve(), "label": label, "root": projects, "data": data})
-    for finding in check_links(projects)["findings"]:
-        if wisdom is not None and _cross_link_into_root(projects, wisdom, finding):
-            continue
+    peer_roots = {"projects": projects, "wisdom": wisdom} if wisdom is not None else None
+    link_index = (
+        build_link_index((projects, wisdom), link_check=is_link)
+        if wisdom is not None
+        else build_link_index((projects,), link_check=is_link)
+    )
+    for finding in check_links(projects, peer_roots=peer_roots, link_check=is_link, _index=link_index)["findings"]:
         findings.append(finding)
     if wisdom is not None:
         for note in iter_markdown_notes(wisdom):
@@ -551,9 +563,7 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
             )
             if isinstance(data, dict):
                 inspected_notes.append({"path": note.resolve(), "label": label, "root": wisdom, "data": data})
-        for finding in check_links(wisdom)["findings"]:
-            if _cross_link_into_root(wisdom, projects, finding):
-                continue
+        for finding in check_links(wisdom, peer_roots=peer_roots, link_check=is_link, _index=link_index)["findings"]:
             findings.append({**finding, "note": f"wisdom/{finding['note']}"})
     today_str = (
         today.isoformat()

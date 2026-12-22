@@ -17,6 +17,7 @@ if _SCRIPTS_DIR not in sys.path:
 from _common import (  # noqa: E402
     ISO_DATE_RE,
     PRODUCT,
+    SKIP_DIRS,
     check_repository,
     configure_utf8_stdio,
     has_symlink_ancestor,
@@ -31,6 +32,81 @@ from config import load_config
 
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
 HEAD_DRIFT_REASON = "HEAD changed during the check; retry against a stable repository"
+BASELINE_UNAVAILABLE_REASON = "baseline commit is unavailable in the mapped repository"
+BASELINE_SHALLOW_UNAVAILABLE_REASON = (
+    "baseline commit is unavailable in shallow clone; fetch history (e.g. 'git fetch --unshallow') or re-verify"
+)
+BASELINE_NON_ANCESTOR_REASON = "baseline ancestry cannot be established against HEAD"
+BASELINE_SHALLOW_NON_ANCESTOR_REASON = (
+    "baseline ancestry cannot be established against HEAD in shallow clone; fetch deeper history (e.g. 'git fetch --unshallow') or re-verify"
+)
+BASELINE_HISTORY_REASONS = frozenset(
+    {
+        BASELINE_UNAVAILABLE_REASON,
+        BASELINE_SHALLOW_UNAVAILABLE_REASON,
+        BASELINE_NON_ANCESTOR_REASON,
+        BASELINE_SHALLOW_NON_ANCESTOR_REASON,
+    }
+)
+_IGNORED_ARTIFACT_DIRS = frozenset(
+    SKIP_DIRS
+    | {
+        ".angular",
+        ".cache",
+        ".dart_tool",
+        ".eggs",
+        ".gradle",
+        ".hypothesis",
+        ".idea",
+        ".mypy_cache",
+        ".next",
+        ".nox",
+        ".nuxt",
+        ".nyc_output",
+        ".parcel-cache",
+        ".pyre",
+        ".pytest_cache",
+        ".pytype",
+        ".ruff_cache",
+        ".svelte-kit",
+        ".tox",
+        ".turbo",
+        ".venv",
+        ".vite",
+        ".vs",
+        ".vscode",
+        "CMakeFiles",
+        "bin",
+        "bower_components",
+        "build",
+        "coverage",
+        "dist",
+        "htmlcov",
+        "obj",
+        "out",
+        "target",
+        "vendor",
+        "venv",
+    }
+)
+_IGNORED_ARTIFACT_FILES = frozenset({".DS_Store", ".coverage", "Desktop.ini", "Thumbs.db"})
+_IGNORED_ARTIFACT_SUFFIXES = (
+    ".a",
+    ".class",
+    ".dll",
+    ".dylib",
+    ".exe",
+    ".ilk",
+    ".lib",
+    ".o",
+    ".obj",
+    ".pdb",
+    ".pyc",
+    ".pyd",
+    ".pyo",
+    ".so",
+    ".tsbuildinfo",
+)
 _ENV_LINKS = frozenset(
     anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
 )
@@ -178,6 +254,66 @@ def in_scope(path, scope):
     return scope == "." or path == scope or path.startswith(scope.rstrip("/") + "/")
 
 
+def _is_shallow_repo(repo, entry=None) -> bool:
+    if entry is not None and "is_shallow" in entry:
+        return entry["is_shallow"]
+    try:
+        shallow = git(repo, "rev-parse", "--is-shallow-repository").decode().strip().lower() == "true"
+    except EvidenceError:
+        shallow = False
+    if entry is not None:
+        entry["is_shallow"] = shallow
+    return shallow
+
+
+def _submodule_reason(sub_path: str) -> str:
+    return (
+        f"Git submodule {sub_path!r} (mode 160000) in declared scope cannot be verified via parent repository; "
+        "map the submodule as its own repository"
+    )
+
+
+def _detect_submodule_overlap(records, paths) -> str | None:
+    for record in records:
+        meta, rec_path = record.split("\t", 1)
+        parts = meta.split()
+        mode = parts[1] if len(parts) == 4 else parts[0]
+        if mode == "160000" and any(in_scope(rec_path, s) or in_scope(s, rec_path) for s in paths):
+            return rec_path
+    return None
+
+
+def _is_benign_ignored_in_scope(raw_ignored: str, declared_scopes: list[str]) -> bool:
+    clean_ig = raw_ignored.rstrip("/")
+    is_dir_entry = raw_ignored.endswith("/")
+    overlapping = [
+        s for s in declared_scopes
+        if in_scope(clean_ig, s) or (is_dir_entry and in_scope(s, clean_ig))
+    ]
+    if not overlapping:
+        return True
+    for scope in overlapping:
+        clean_scope = scope.rstrip("/")
+        if clean_ig == clean_scope or not in_scope(clean_ig, scope):
+            return False
+        sub_rel = clean_ig if clean_scope == "." else clean_ig[len(clean_scope) + 1:]
+        parts = PurePosixPath(sub_rel).parts
+        if not parts:
+            return False
+        has_artifact_dir = any(
+            part in _IGNORED_ARTIFACT_DIRS or part.endswith(".egg-info")
+            for part in (parts if is_dir_entry else parts[:-1])
+        )
+        leaf = parts[-1]
+        is_artifact_leaf = (
+            not is_dir_entry
+            and (leaf in _IGNORED_ARTIFACT_FILES or leaf.lower().endswith(_IGNORED_ARTIFACT_SUFFIXES))
+        )
+        if not (has_artifact_dir or is_artifact_leaf):
+            return False
+    return True
+
+
 def _verify_baseline_ancestry(repo, baseline, head, entry):
     if entry is None and baseline.lower() == head.lower():
         return
@@ -190,12 +326,22 @@ def _verify_baseline_ancestry(repo, baseline, head, entry):
         try:
             git(repo, "rev-parse", "--verify", f"{baseline}^{{commit}}")
         except EvidenceError as error:
-            raise EvidenceError("baseline commit is unavailable in the mapped repository") from error
+            reason = (
+                BASELINE_SHALLOW_UNAVAILABLE_REASON
+                if _is_shallow_repo(repo, entry)
+                else BASELINE_UNAVAILABLE_REASON
+            )
+            raise EvidenceError(reason) from error
         if baseline.lower() != head.lower():
             try:
                 git(repo, "merge-base", "--is-ancestor", baseline, head)
             except EvidenceError as error:
-                raise EvidenceError("baseline ancestry cannot be established against HEAD") from error
+                reason = (
+                    BASELINE_SHALLOW_NON_ANCESTOR_REASON
+                    if _is_shallow_repo(repo, entry)
+                    else BASELINE_NON_ANCESTOR_REASON
+                )
+                raise EvidenceError(reason) from error
     except EvidenceError as error:
         if ancestry is not None:
             ancestry[baseline] = str(error)
@@ -214,13 +360,38 @@ def compare_sources(repo, paths, baseline, *, repo_cache=None):
             head = git(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
             entry["start_head"] = head
     else:
-        head, v2_ignored, v2_items = _parse_porcelain_v2_branch(
-            git(repo, "status", "--porcelain=v2", "--branch", "--no-renames", "-uall", "--ignored=traditional", "-z", "--", *paths)
-        )
+        try:
+            raw_status = git(
+                repo,
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--no-renames",
+                "-uall",
+                "--ignored=traditional",
+                "-z",
+                "--",
+                *paths,
+            )
+        except EvidenceError:
+            try:
+                all_idx = paths_from(git(repo, "ls-files", "--stage", "-v", "-z"))
+            except EvidenceError:
+                all_idx = []
+            sub_hit = _detect_submodule_overlap(all_idx, paths)
+            if sub_hit is not None:
+                raise EvidenceError(_submodule_reason(sub_hit)) from None
+            raise
+        head, v2_ignored, v2_items = _parse_porcelain_v2_branch(raw_status)
+    if baseline is None:
+        baseline = head
     _verify_baseline_ancestry(repo, baseline, head, entry)
     if entry is not None:
         if "index_flags" not in entry:
             entry["index_flags"] = paths_from(git(repo, "ls-files", "--stage", "-v", "-z"))
+        sub_hit = _detect_submodule_overlap(entry["index_flags"], paths)
+        if sub_hit is not None:
+            raise EvidenceError(_submodule_reason(sub_hit))
         index = [rec for rec in entry["index_flags"] if any(in_scope(rec.split("\t", 1)[1], s) for s in paths)]
     else:
         index = paths_from(git(repo, "ls-files", "--stage", "-v", "-z", "--", *paths))
@@ -230,7 +401,9 @@ def compare_sources(repo, paths, baseline, *, repo_cache=None):
         meta, indexed_path = record.split("\t", 1)
         indexed_paths.append(indexed_path)
         tag, mode, _, stage = meta.split()
-        if mode in ("120000", "160000") or stage != "0":
+        if mode == "160000":
+            raise EvidenceError(_submodule_reason(indexed_path))
+        if mode == "120000" or stage != "0":
             raise EvidenceError("symlink, submodule or unresolved index conflict in scope")
         if tag.islower() or tag == "S":
             flagged_index = True
@@ -244,13 +417,12 @@ def compare_sources(repo, paths, baseline, *, repo_cache=None):
         for rec in entry["status_records"]:
             xy, rel = rec[:2], rec[3:]
             if xy == "!!":
-                clean_ig = rel.rstrip("/")
-                if any(in_scope(clean_ig, s) or (rel.endswith("/") and in_scope(s, clean_ig)) for s in paths):
+                if not _is_benign_ignored_in_scope(rel, paths):
                     ignored_hit = True
             elif any(in_scope(rel, s) for s in paths):
                 status_items.append((xy, rel))
     else:
-        ignored_hit = bool(v2_ignored)
+        ignored_hit = any(not _is_benign_ignored_in_scope(rel, paths) for rel in v2_ignored)
         status_items = v2_items
     has_staged = any(xy[0] not in (" ", "?", "!") for xy, _ in status_items)
     if baseline.lower() == head.lower() and not has_staged:
@@ -260,22 +432,30 @@ def compare_sources(repo, paths, baseline, *, repo_cache=None):
             trees = entry.setdefault("trees", {})
             if baseline not in trees:
                 trees[baseline] = paths_from(git(repo, "ls-tree", "-r", "-z", baseline))
+            sub_hit = _detect_submodule_overlap(trees[baseline], paths)
+            if sub_hit is not None:
+                raise EvidenceError(_submodule_reason(sub_hit))
             tree = [rec for rec in trees[baseline] if any(in_scope(rec.split("\t", 1)[1], s) for s in paths)]
         else:
             tree = paths_from(git(repo, "ls-tree", "-r", "-z", baseline, "--", *paths))
         baseline_paths = []
         for record in tree:
             meta, path = record.split("\t", 1)
-            if meta.split()[0] in ("120000", "160000"):
+            mode = meta.split()[0]
+            if mode == "160000":
+                raise EvidenceError(_submodule_reason(path))
+            if mode == "120000":
                 raise EvidenceError("symlink or submodule in baseline scope is unsupported")
             baseline_paths.append(path)
     for scope in paths:
         if not (repo / scope).exists() and not any(in_scope(path, scope) for path in baseline_paths):
+            if entry is None:
+                sub_hit = _detect_submodule_overlap(paths_from(git(repo, "ls-files", "--stage", "-z")), [scope])
+                if sub_hit is not None:
+                    raise EvidenceError(_submodule_reason(sub_hit))
             raise EvidenceError(f"source scope absent from baseline and working tree: {scope!r}")
     if flagged_index:
         raise EvidenceError("assume-unchanged or skip-worktree source cannot be verified")
-    if ignored_hit:
-        raise EvidenceError("ignored files in declared scope are not covered by Git comparison")
     affected = {}
     if baseline != head:
         for path in paths_from(git(repo, "log", "--no-renames", "--format=", "--name-only", "-z", "--full-history", "-m",
@@ -296,7 +476,13 @@ def compare_sources(repo, paths, baseline, *, repo_cache=None):
     known_paths = baseline_paths + indexed_paths + list(affected)
     for scope in paths:
         if not any(in_scope(path, scope) for path in known_paths):
+            if entry is None:
+                sub_hit = _detect_submodule_overlap(paths_from(git(repo, "ls-files", "--stage", "-z")), [scope])
+                if sub_hit is not None:
+                    raise EvidenceError(_submodule_reason(sub_hit))
             raise EvidenceError(f"no Git-visible source evidence for scope: {scope!r}")
+    if ignored_hit:
+        raise EvidenceError("ignored files in declared scope are not covered by Git comparison")
     if entry is None:
         if git(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip() != head:
             raise EvidenceError(HEAD_DRIFT_REASON)
