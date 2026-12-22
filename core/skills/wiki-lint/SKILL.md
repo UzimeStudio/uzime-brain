@@ -1,6 +1,6 @@
 ---
 name: wiki-lint
-description: Audit a Brain vault for structural and semantic health by running lint.py, links.py, and review.py, then inspecting for contradictions, orphan notes, expired review_at dates, and superseded decisions. Strictly read-only until the user approves edits. Use when auditing, maintaining, or cleaning up a vault.
+description: Audit a Brain vault for structural and semantic health by running lint.py --graph, links.py, and review.py, then inspecting for contradictions, orphan notes, zombie links, duplicate aliases, expired review_at dates, and superseded decisions. Strictly read-only until the user approves edits. Use when auditing, maintaining, or cleaning up a vault.
 argument-hint: "[<vault-path>]"
 ---
 
@@ -18,12 +18,12 @@ Identify `<vault>` and `<config>` (`<vault>/brain.toml` for v2, or `<vault>/vaul
 
 Run the existing scripts and record exact counts and raw findings:
 
-1. **Repo-map and metadata lint:**
+1. **Repo-map, metadata, lifecycle, and wiki-graph lint:**
    ```bash
-   python <Brain>/core/scripts/lint.py <config> <vault>/projects
+   python <Brain>/core/scripts/lint.py <config> <vault>/projects --graph
    ```
-   Pass `--machines <machines.toml>` when using `brain.toml`, and `--wisdom <vault>/wisdom` when `wisdom/` exists and the installed script supports it. Record `findings`, `expired_review_at`, and `superseded_active` from the JSON output.
-2. **Local Markdown and Obsidian link check:**
+   Pass `--machines <machines.toml>` when using `brain.toml`, and `--wisdom <vault>/wisdom` when `wisdom/` exists outside `<vault>/wisdom` (add `--fail-on-expired` or `--fail-on-superseded` only for strict CI checks). Record `findings` (including missing `#heading-slug` anchors, ambiguous multi-match `supersedes` targets, and `type: note` hints), `expired_review_at`, `superseded_active`, `orphans`, `zombie_links`, and `duplicate_aliases` from the JSON output.
+2. **Whole-vault local Markdown, wikilink, and `#heading-slug` anchor check:**
    ```bash
    python <Brain>/core/scripts/links.py <vault>
    ```
@@ -35,26 +35,23 @@ Run the existing scripts and record exact counts and raw findings:
 
 ## 3. Pass 2 — Semantic health audit (read-only)
 
-Read active Markdown notes under `<vault>/projects/` and `<vault>/wisdom/` (skipping `.git/`, templates, and symlinks) and inspect for five classes of drift:
+Read active Markdown notes under `<vault>/projects/` and `<vault>/wisdom/` (skipping `.git/`, templates, and symlinks) and cross-check Pass 1 outputs against five classes of drift:
 
-1. **Expired `review_at` dates:** cross-check Pass 1's `expired_review_at` output and flag any active note (`validity` not `rejected`) whose `review_at` ISO date (`YYYY-MM-DD`) is on or before today (`review_at <= today` UTC).
-2. **Superseded decisions:** cross-check Pass 1's `superseded_active` list and `lint.py` findings while following `supersedes` pointers for:
-   - dangling targets (superseded note path does not exist),
-   - cycles (`A` supersedes `B` and `B` supersedes `A`),
-   - old replaced notes that still appear active (`validity: current` without a reciprocal link or `validity: rejected` archival note).
+1. **Expired `review_at` dates:** verify Pass 1's `expired_review_at` list (`validity` not `rejected`, `review_at <= today` UTC) and inspect each due note to recommend bumping `review_at` or refreshing/archiving claims.
+2. **Superseded decisions & alias collisions:** inspect Pass 1's `superseded_active`, `duplicate_aliases`, and `lint.py` `supersedes` findings (dangling targets, ambiguous multi-match targets, and cycles) to flag replaced notes still left active (`validity: current` without archival) or active notes colliding on the same normalized alias.
 3. **Contradictions:** compare claims across active `compiled`, `written`, and `wisdom` notes covering the same repo or topic (ignore notes archived with `validity: rejected`). Quote both conflicting statements with exact note paths and headings.
-4. **Orphan notes:** list notes under `projects/` or `wisdom/` that have zero incoming links from `Vault Map.md`, `Projects.md`, project cards, or peer notes (exclude `Log.md`, index files, and `templates/`).
-5. **Stale source-backed notes:** group `review_needed` and `cannot_verify` items from `review.py` (covering source-backed project cards, `compiled` notes, and source-backed `wisdom` notes) with their affected paths and last verified commit/date.
+4. **Orphan notes & zombie links:** review Pass 1's deterministic `orphans` (active non-index project/wisdom notes with zero incoming links from active notes, project cards, or `Vault Map.md`) and `zombie_links` (active notes still linking to `validity: rejected` notes without replacement context).
+5. **Stale source-backed notes:** group `review_needed` and `cannot_verify` items from `review.py` (covering source-backed project cards, `compiled` notes, and source-backed `wisdom` notes, including `renamed_to` / `renamed_from` path moves) with affected paths and last verified commit/date.
 
 ## 4. Present the audit report
 
 Produce one compact, scannable report:
 
-- **Summary table:** counts for broken links/lint errors, contradictions, expired `review_at`, superseded-chain issues, orphan notes, `review_needed`, and `cannot_verify`.
-- **Prioritized findings:** group as `Broken` -> `Contradiction` -> `Stale / Expired` -> `Superseded` -> `Orphan`. Each item names the file path(s), concrete evidence, and **one recommended action**:
-  - Refresh stale source-backed note via [update-project-note](../update-project-note/SKILL.md) (`/update-project-note`)
+- **Summary table:** counts for broken links/lint errors, duplicate aliases, zombie links, contradictions, expired `review_at`, superseded-chain issues, orphan notes, `review_needed`, and `cannot_verify`.
+- **Prioritized findings:** group as `Broken` -> `Contradiction` -> `Zombie / Alias Collision` -> `Stale / Expired` -> `Superseded` -> `Orphan`. Each item names the file path(s), concrete evidence, and **one recommended action**:
+  - Refresh stale source-backed note (and update renamed `source_paths`) via [update-project-note](../update-project-note/SKILL.md) (`/update-project-note`)
   - Record resolution or archive outdated note with `validity: rejected` via [save-note](../save-note/SKILL.md) (`/save-note`)
-  - Add navigation link / fix broken target / bump `review_at` / keep as-is
+  - Add navigation link / update zombie link to replacement note / disambiguate duplicate alias / fix broken `#heading-slug` target / bump `review_at` / keep as-is
 - Separate deterministic tool findings from semantic observations. `"Clean"` is a valid result — never invent issues.
 
 ## 5. Stop at the approval gate

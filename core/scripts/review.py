@@ -8,13 +8,45 @@ from urllib.parse import quote
 
 import yaml
 
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+if _PRODUCT_DIR not in sys.path:
+    sys.path.insert(0, _PRODUCT_DIR)
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+_SELF_MOD = sys.modules.get(__name__)
+if _SELF_MOD is not None and __name__ in ("review", "core.scripts.review"):
+    sys.modules.setdefault("review", _SELF_MOD)
+    sys.modules.setdefault("core.scripts.review", _SELF_MOD)
+for _sib in ("_common", "config", "sources"):
+    _loaded = sys.modules.get(_sib)
+    if (
+        _loaded is not None
+        and f"core.scripts.{_sib}" not in sys.modules
+        and getattr(_loaded, "__file__", None)
+        and Path(_loaded.__file__).resolve().parent == Path(_SCRIPTS_DIR)
+    ):
+        sys.modules[f"core.scripts.{_sib}"] = _loaded
 
-from _common import atomic_write, configure_utf8_stdio, is_link, iter_markdown_notes, read_frontmatter  # noqa: E402
-from config import load_config
-from sources import check_note, finalize_repo_cache, has_user_link, is_iso_date, sibling_wisdom
+from core.scripts._common import (  # noqa: E402
+    atomic_write,
+    configure_utf8_stdio,
+    is_link,
+    iter_markdown_notes,
+    read_frontmatter,
+)
+from core.scripts.config import load_config  # noqa: E402
+from core.scripts.sources import (  # noqa: E402
+    check_note,
+    finalize_repo_cache,
+    has_user_link,
+    is_iso_date,
+    sibling_wisdom,
+)
+
+for _sib in ("_common", "config", "sources"):
+    if f"core.scripts.{_sib}" in sys.modules:
+        sys.modules.setdefault(_sib, sys.modules[f"core.scripts.{_sib}"])
 
 MARKER = "pending-review"
 LIMIT = 8
@@ -74,25 +106,35 @@ def _collect_all(config, projects, *, today=None):
         notes.extend(iter_markdown_notes(wisdom))
     for note in notes:
         note_abs = note.absolute()
-        result, _ = check_note(config, note_abs, repo_cache=repo_cache)
+        if is_link(note):
+            result, _ = check_note(config, note_abs, repo_cache=repo_cache)
+            meta = None
+        else:
+            try:
+                meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                meta = None
+                result = {
+                    "note": str(note_abs),
+                    "state": "cannot_verify",
+                    "reasons": [str(error)],
+                    "affected_paths": [],
+                }
+            else:
+                result, _ = check_note(config, note_abs, repo_cache=repo_cache, frontmatter=meta)
         if result is None:
             skipped += 1
         else:
             results.append(result)
-        if not is_link(note):
-            try:
-                meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
-            except (OSError, ValueError, yaml.YAMLError):
-                meta = None
-            if isinstance(meta, dict) and meta.get("validity") != "rejected" and is_iso_date(meta.get("review_at")):
-                rev_str = str(meta["review_at"])
-                if rev_str <= today_str:
-                    expired.append({
-                        "note": str(note_abs),
-                        "title": str(meta.get("title") or note.stem),
-                        "type": str(meta.get("type") or "note"),
-                        "review_at": rev_str,
-                    })
+        if isinstance(meta, dict) and meta.get("validity") != "rejected" and is_iso_date(meta.get("review_at")):
+            rev_str = str(meta["review_at"])
+            if rev_str <= today_str:
+                expired.append({
+                    "note": str(note_abs),
+                    "title": str(meta.get("title") or note.stem),
+                    "type": str(meta.get("type") or "note"),
+                    "review_at": rev_str,
+                })
     finalize_repo_cache(repo_cache, results)
     expired.sort(key=lambda item: (item["review_at"], item["note"]))
     return results, skipped, expired

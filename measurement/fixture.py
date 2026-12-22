@@ -18,9 +18,11 @@ import yaml
 HERE = Path(__file__).resolve().parent
 PRODUCT = HERE.parent
 SCRIPTS = PRODUCT / 'core/scripts'
+if str(PRODUCT) not in sys.path:
+    sys.path.insert(0, str(PRODUCT))
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
-from _common import configure_utf8_stdio  # noqa: E402
+from core.scripts._common import configure_utf8_stdio  # noqa: E402
 COMPILED = ('Shelf - Overview.md', 'Shelf - Checkout flow.md', 'Shelf - Returns and fees.md')
 NOTE_IDS = {'overview': COMPILED[0], 'checkout': COMPILED[1], 'returns': COMPILED[2]}
 SCENARIO = ['checked out 978-1 due day 15', 'returned 978-1 fee 125 cents', 'refused: member m3 is not active']
@@ -83,6 +85,14 @@ def copy_tree_lf(source, destination):
             target.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
 
 
+def _clear_readonly_git_objects(repo_path):
+    git_dir = Path(repo_path) / '.git'
+    if git_dir.is_dir():
+        for item in git_dir.rglob('*'):
+            if item.is_file():
+                os.chmod(item, stat.S_IWRITE | stat.S_IREAD)
+
+
 def set_baseline(vault, commit, date):
     for name in COMPILED:
         note = vault / 'projects/shelf/compiled' / name
@@ -92,13 +102,18 @@ def set_baseline(vault, commit, date):
         note.write_bytes(('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---' + body).encode('utf-8'))
 
 
-def build(destination):
+def _validate_destination(destination):
     destination = Path(destination)
     if os.path.lexists(destination):
         raise ValueError('destination already exists; choose a new directory')
     root = destination.resolve()
     if root.is_relative_to(PRODUCT):
         raise ValueError('choose a destination outside the product checkout')
+    return root
+
+
+def build(destination, *, check_scenario=True):
+    root = _validate_destination(destination)
     repo_dir = root / 'repos/shelf'
     repo_dir.mkdir(parents=True)
     copy_tree_lf(HERE / 'repo', repo_dir)
@@ -109,15 +124,84 @@ def build(destination):
     repo.git('config', '--local', 'core.autocrlf', 'false')
     repo.commit('Fictional Shelf baseline')
     baseline = repo.head()
-    scenario = run([sys.executable, '-B', '-m', 'shelf.cli'], cwd=repo_dir).splitlines()
-    if scenario != SCENARIO:
-        raise RuntimeError(f'scenario check failed: {scenario}')
+    _clear_readonly_git_objects(repo_dir)
+    if check_scenario:
+        scenario = run([sys.executable, '-B', '-m', 'shelf.cli'], cwd=repo_dir).splitlines()
+        if scenario != SCENARIO:
+            raise RuntimeError(f'scenario check failed: {scenario}')
     copy_tree_lf(HERE / 'vault', root / 'vault')
     shutil.copyfile(HERE / 'vault.toml', root / 'vault.toml')
     set_baseline(root / 'vault', baseline, datetime.datetime.now(datetime.timezone.utc).date().isoformat())
     compiled = root / 'vault/projects/shelf/compiled'
-    return {'root': root, 'repo': repo, 'config': root / 'vault.toml', 'baseline': baseline,
-            'notes': {key: compiled / name for key, name in NOTE_IDS.items()}}
+    return {
+        'root': root,
+        'repo': repo,
+        'config': root / 'vault.toml',
+        'machines': None,
+        'baseline': baseline,
+        'notes': {key: compiled / name for key, name in NOTE_IDS.items()},
+    }
+
+
+def clone_from_template(template_sandbox, destination):
+    root = _validate_destination(destination)
+    shutil.copytree(template_sandbox['root'], root)
+    repo = Repo(root / 'repos/shelf', root / '.empty-hooks')
+    compiled = root / 'vault/projects/shelf/compiled'
+    return {
+        'root': root,
+        'repo': repo,
+        'config': root / 'vault.toml',
+        'machines': None,
+        'baseline': template_sandbox['baseline'],
+        'notes': {key: compiled / name for key, name in NOTE_IDS.items()},
+    }
+
+
+def _configure_v2(sandbox, *, declared_repos, mapped_repos):
+    root = sandbox['root']
+    vault = root / 'vault'
+    v1_cfg = root / 'vault.toml'
+    if v1_cfg.exists():
+        v1_cfg.unlink()
+    brain_lines = [
+        'schema_version = 2',
+        '',
+        '[vault]',
+        'name = "Shelf Vault"',
+        'id = "shelf-vault"',
+        '',
+        '[preferences]',
+        'reading_language = "en"',
+        'reply_language = "en"',
+        'time_zone = "UTC"',
+        '',
+    ]
+    for rid in declared_repos:
+        brain_lines.extend([f'[repos.{rid}]', f'description = "{rid}"', ''])
+    brain_path = vault / 'brain.toml'
+    brain_path.write_bytes('\n'.join(brain_lines).encode('utf-8'))
+
+    machines_lines = [
+        'schema_version = 1',
+        '',
+        '[workspace]',
+        'project_root = "repos"',
+        '',
+    ]
+    for rid, rel_path in mapped_repos.items():
+        machines_lines.extend([f'[repos.{rid}]', f'path = {json.dumps(rel_path)}', ''])
+    machines_path = root / 'machines.toml'
+    machines_path.write_bytes('\n'.join(machines_lines).encode('utf-8'))
+    sandbox['config'] = brain_path
+    sandbox['machines'] = machines_path
+
+
+def _rewrite_note_frontmatter(note_path, updater):
+    _, header, body = note_path.read_bytes().decode('utf-8').split('---', 2)
+    fields = yaml.safe_load(header)
+    updater(fields)
+    note_path.write_bytes(('---\n' + yaml.safe_dump(fields, sort_keys=False) + '---' + body).encode('utf-8'))
 
 
 def add_outside_file(sandbox):
@@ -223,21 +307,101 @@ def baseline_not_ancestor(sandbox):
     _rewrite_baseline(sandbox, side)
 
 
+def v2_brain_and_machines(sandbox):
+    _configure_v2(sandbox, declared_repos=('shelf',), mapped_repos={'shelf': 'shelf'})
+    edit_readme(sandbox)
+
+
+def v2_cross_repo_sources(sandbox):
+    root = sandbox['root']
+    billing_dir = root / 'repos/billing'
+    billing_dir.mkdir(parents=True)
+    billing = Repo(billing_dir, root / '.empty-hooks')
+    billing.git('init', '--quiet')
+    billing.git('config', '--local', 'core.autocrlf', 'false')
+    billing.write('gateway.py', 'FEE_CURRENCY = "USD"\n')
+    billing.commit('Initial billing gateway')
+    billing_base = billing.head()
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    _configure_v2(sandbox, declared_repos=('shelf', 'billing'), mapped_repos={'shelf': 'shelf', 'billing': 'billing'})
+
+    for key in ('overview', 'returns'):
+        def _to_multi(fields):
+            shelf_paths = fields.pop('source_paths')
+            shelf_commit = fields.pop('source_commit')
+            verified = fields.pop('verified_on') or today
+            fields.pop('repo', None)
+            fields['sources'] = [
+                {'repo': 'shelf', 'paths': shelf_paths, 'commit': shelf_commit, 'verified_on': verified},
+                {'repo': 'billing', 'paths': ['gateway.py'], 'commit': billing_base, 'verified_on': verified},
+            ]
+
+        _rewrite_note_frontmatter(sandbox['notes'][key], _to_multi)
+
+    billing.write('gateway.py', 'FEE_CURRENCY = "EUR"\n')
+    billing.commit('Switch billing currency to EUR')
+
+
+def directory_scope_with_pycache(sandbox):
+    repo = sandbox['repo']
+    repo.write('.gitignore', '__pycache__/\n.pytest_cache/\n')
+    repo.commit('Ignore Python bytecode and pytest caches')
+    pycache = repo.path / 'shelf/__pycache__'
+    pycache.mkdir(parents=True, exist_ok=True)
+    (pycache / 'loans.cpython-312.pyc').write_bytes(b'\xcb\r\r\nbytecode')
+    pytest_cache = repo.path / 'shelf/.pytest_cache'
+    pytest_cache.mkdir(parents=True, exist_ok=True)
+    (pytest_cache / 'README.md').write_bytes(b'pytest cache\n')
+
+
+def v2_git_mv_rename(sandbox):
+    _configure_v2(sandbox, declared_repos=('shelf',), mapped_repos={'shelf': 'shelf'})
+    repo = sandbox['repo']
+    repo.git('mv', 'shelf/members.py', 'shelf/patron_registry.py')
+    repo.commit('Rename members module to patron_registry')
+
+
+def v2_unmapped_secondary_machine(sandbox):
+    _configure_v2(sandbox, declared_repos=('shelf', 'audit-log'), mapped_repos={'shelf': 'shelf'})
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    fake_audit_sha = 'b' * 40
+
+    def _overview_multi(fields):
+        shelf_paths = fields.pop('source_paths')
+        shelf_commit = fields.pop('source_commit')
+        verified = fields.pop('verified_on') or today
+        fields.pop('repo', None)
+        fields['sources'] = [
+            {'repo': 'shelf', 'paths': shelf_paths, 'commit': shelf_commit, 'verified_on': verified},
+            {'repo': 'audit-log', 'paths': ['audit.py'], 'commit': fake_audit_sha, 'verified_on': verified},
+        ]
+
+    def _returns_unmapped(fields):
+        fields['repo'] = 'audit-log'
+        fields['source_paths'] = ['audit.py']
+        fields['source_commit'] = fake_audit_sha
+
+    _rewrite_note_frontmatter(sandbox['notes']['overview'], _overview_multi)
+    _rewrite_note_frontmatter(sandbox['notes']['returns'], _returns_unmapped)
+
+
 CHANGES = {function.__name__: function for function in (
     add_outside_file, edit_readme, format_only, limit_change_committed, limit_change_unstaged,
     limit_change_staged, new_module_untracked, revert_change, move_fees, delete_fees, setting_loan_days,
-    setting_fee_rate, baseline_missing, repo_missing, baseline_not_ancestor)}
+    setting_fee_rate, baseline_missing, repo_missing, baseline_not_ancestor,
+    v2_brain_and_machines, v2_cross_repo_sources, directory_scope_with_pycache,
+    v2_git_mv_rename, v2_unmapped_secondary_machine)}
 
 
 def load_cases():
     return json.loads((HERE / 'cases.json').read_text(encoding='utf-8'))
 
 
-def build_case(destination, case_id):
+def build_case(destination, case_id, *, template=None):
     cases = {case['id']: case for case in load_cases()['cases']}
     if case_id not in cases:
         raise ValueError(f'unknown case {case_id}')
-    sandbox = build(destination)
+    sandbox = clone_from_template(template, destination) if template is not None else build(destination)
     CHANGES[cases[case_id]['change']](sandbox)
     return sandbox
 
@@ -256,9 +420,17 @@ def main(argv=None):
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f'Fixture failed; any partial sandbox is preserved: {error}', file=sys.stderr)
         return 1
-    print(json.dumps({'root': str(sandbox['root']), 'repository': str(sandbox['repo'].path), 'config': str(sandbox['config']),
-                      'source_commit': sandbox['baseline'], 'case': args.case,
-                      'notes': {key: str(path) for key, path in sandbox['notes'].items()}}, indent=2, ensure_ascii=False, sort_keys=True))
+    payload = {
+        'root': str(sandbox['root']),
+        'repository': str(sandbox['repo'].path),
+        'config': str(sandbox['config']),
+        'source_commit': sandbox['baseline'],
+        'case': args.case,
+        'notes': {key: str(path) for key, path in sandbox['notes'].items()},
+    }
+    if sandbox.get('machines') is not None:
+        payload['machines'] = str(sandbox['machines'])
+    print(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 
