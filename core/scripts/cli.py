@@ -1,6 +1,6 @@
 """Unified `brain` CLI entrypoint for uzime-brain."""
 
-import argparse, contextlib, contextvars, importlib, json, sys
+import argparse, contextlib, contextvars, importlib, io, json, sys
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
@@ -73,8 +73,10 @@ _PASSTHROUGH_SCRIPTS = {
     "review": ("review", (), "Generate Pending review.md or JSON review queue"),
     "savepoint": ("savepoint", (), "Inspect status, draft paths, or initialize local savepoints (status, draft-path, init-local)"),
     "demo": ("demo", (), "Create a disposable sandbox vault or run live staleness demo"),
-    "setup": ("setup", (), "Detect machine settings, initialize, scaffold, or bootstrap"),
+    "setup": ("setup", (), "Detect machine settings, initialize, scaffold, bootstrap, or sync"),
+    "sync": ("setup", ("sync",), "Preview or apply stateful 5-client skill, agent, and MCP updates"),
     "install": ("install", (), "Preview, apply, check, or roll back install specs"),
+    "doctor": ("doctor", (), "Run privacy-redacted self-service diagnostics across runtime, vault, clients, and MCP"),
 }
 _GLOBAL_VALUE_FLAGS = frozenset({"--vault", "--config", "--machines"})
 _TYPE_PRIORITY = {"project": 0, "compiled": 1, "wisdom": 2, "written": 3}
@@ -317,6 +319,48 @@ def _format_affected_paths(raw_paths) -> list[str]:
     return out
 
 
+def _format_savepoint_lines(sp: dict, vault_str: str | None = None) -> list[str]:
+    lines = ["## Latest savepoint"]
+    if sp.get("available") is False:
+        lines.append(f"- Unavailable: {sp.get('error', sp.get('status', 'not available'))}")
+        return lines
+    latest = sp.get("latest_savepoint")
+    if isinstance(latest, dict):
+        raw_path = str(latest["path"]).strip() if latest.get("path") is not None else ""
+        filename = (
+            (str(latest["filename"]).strip() if latest.get("filename") else "")
+            or (raw_path.replace("\\", "/").rsplit("/", 1)[-1] if raw_path else "")
+            or "(unknown)"
+        )
+        display_path = ""
+        if raw_path:
+            raw_p = Path(raw_path)
+            if vault_str and raw_p.is_absolute():
+                try:
+                    display_path = raw_p.resolve().relative_to(Path(str(vault_str)).resolve()).as_posix()
+                except (OSError, ValueError):
+                    display_path = raw_path
+            else:
+                display_path = raw_path
+        mode = (str(latest["mode"]).strip() if latest.get("mode") else "") or "unknown"
+        meta = f"`{display_path}`, mode: `{mode}`" if (display_path and display_path != filename) else f"mode: `{mode}`"
+        lines.append(f"- Savepoint: `{filename}` ({meta})")
+        if isinstance(latest.get("next_goal"), str) and (goal := latest["next_goal"].strip()):
+            lines.append(f"- Next goal: {goal}")
+    else:
+        lines.append("- (no savepoint recorded yet)")
+    git_info = sp.get("git") if isinstance(sp.get("git"), dict) else sp
+    branch = git_info.get("branch") or sp.get("branch") or "?"
+    head = git_info.get("head_short") or git_info.get("head") or sp.get("head_short") or sp.get("head") or "?"
+    staged = int(git_info.get("dirty_staged") or 0)
+    unstaged = int(git_info.get("dirty_unstaged") or 0)
+    untracked = int(git_info.get("untracked") or 0)
+    dirty = f" (dirty: staged={staged}, unstaged={unstaged}, untracked={untracked})" if (staged or unstaged or untracked) else ""
+    lines.append(f"- Branch `{branch}` at `{head}`{dirty}")
+    lines.extend(f"  - mismatch: {msg}" for msg in sp.get("mismatches") or ())
+    return lines
+
+
 def _format_brief_text(brief: dict) -> str:
     lines = [f"# Brain brief ({brief['vault']})"]
     if brief["query"]:
@@ -339,46 +383,118 @@ def _format_brief_text(brief: dict) -> str:
                 line += f" [{', '.join(affected)}]"
             lines.append(line)
     if (sp := brief["savepoint"]) is not None:
-        lines.extend(["", "## Latest savepoint"])
-        if sp.get("available") is False:
-            lines.append(f"- Unavailable: {sp.get('error', sp.get('status', 'not available'))}")
-        else:
-            latest = sp.get("latest_savepoint")
-            if isinstance(latest, dict):
-                raw_path = str(latest["path"]).strip() if latest.get("path") is not None else ""
-                filename = (
-                    (str(latest["filename"]).strip() if latest.get("filename") else "")
-                    or (raw_path.replace("\\", "/").rsplit("/", 1)[-1] if raw_path else "")
-                    or "(unknown)"
-                )
-                display_path = ""
-                if raw_path:
-                    vault_str = brief.get("vault")
-                    raw_p = Path(raw_path)
-                    if vault_str and raw_p.is_absolute():
-                        try:
-                            display_path = raw_p.resolve().relative_to(Path(str(vault_str)).resolve()).as_posix()
-                        except (OSError, ValueError):
-                            display_path = raw_path
-                    else:
-                        display_path = raw_path
-                mode = (str(latest["mode"]).strip() if latest.get("mode") else "") or "unknown"
-                meta = f"`{display_path}`, mode: `{mode}`" if (display_path and display_path != filename) else f"mode: `{mode}`"
-                lines.append(f"- Savepoint: `{filename}` ({meta})")
-                if isinstance(latest.get("next_goal"), str) and (goal := latest["next_goal"].strip()):
-                    lines.append(f"- Next goal: {goal}")
-            else:
-                lines.append("- (no savepoint recorded yet)")
-            git_info = sp.get("git") if isinstance(sp.get("git"), dict) else sp
-            branch = git_info.get("branch") or sp.get("branch") or "?"
-            head = git_info.get("head_short") or git_info.get("head") or sp.get("head_short") or sp.get("head") or "?"
-            staged = int(git_info.get("dirty_staged") or 0)
-            unstaged = int(git_info.get("dirty_unstaged") or 0)
-            untracked = int(git_info.get("untracked") or 0)
-            dirty = f" (dirty: staged={staged}, unstaged={unstaged}, untracked={untracked})" if (staged or unstaged or untracked) else ""
-            lines.append(f"- Branch `{branch}` at `{head}`{dirty}")
-            lines.extend(f"  - mismatch: {msg}" for msg in sp.get("mismatches") or ())
+        lines.extend(["", *_format_savepoint_lines(sp, brief.get("vault"))])
     return "\n".join(lines)
+
+
+def _format_search_text(report: dict) -> str:
+    results = report.get("results") or []
+    lines = [
+        f"# Brain search ({report.get('vault')})",
+        f"Query: `{report.get('query')}` (mode: {report.get('match_mode')}, {len(results)} of {report.get('total_indexed', 0)} indexed)",
+    ]
+    if not results:
+        lines.extend(["", "(no matching notes)"])
+        return "\n".join(lines)
+    lines.append("")
+    for item in results:
+        fresh = item.get("freshness") or {}
+        f_state = fresh.get("state") or "unknown"
+        repo_tag = item.get("repo") or (", ".join(item.get("repos") or ()) or "vault")
+        lines.append(f"- `{item['path']}` — {item['title']} [{item.get('type') or 'note'}, repo={repo_tag}, {f_state}]")
+        if affected := _format_affected_paths(fresh.get("affected_paths")):
+            lines.append(f"  affected: {', '.join(affected)}")
+        if item.get("snippet"):
+            lines.append(f"  {item['snippet']}")
+    return "\n".join(lines)
+
+
+def _format_projects_text(payload: dict, *, heading: str = "Brain projects") -> str:
+    lines = [f"# {heading} ({payload.get('vault')})"]
+    cfg_status = "configured" if payload.get("configured") else "unconfigured"
+    mapped = payload.get("mapped_repos") or []
+    unmapped = payload.get("unmapped_repos") or []
+    fresh_state = payload.get("freshness_status") or "skipped"
+    lines.append(
+        f"State: {cfg_status}, mapped={len(mapped)}, unmapped={len(unmapped)}, freshness={fresh_state}"
+    )
+    if cfg_path := payload.get("config"):
+        lines.append(f"Config: `{cfg_path}`")
+    if cfg_err := payload.get("config_error"):
+        lines.append(f"Config error: {cfg_err}")
+    if unmapped:
+        lines.append(f"Unmapped repositories: {', '.join(unmapped)}")
+
+    projects = payload.get("projects") or []
+    if projects:
+        lines.extend(["", "## Projects"])
+        for row in projects:
+            map_state = f"mapped ({row.get('path')})" if row.get("mapped") else "unmapped"
+            counts = f"compiled={row.get('compiled', 0)}, written={row.get('written', 0)}"
+            if "savepoints" in row:
+                counts += f", savepoints={row.get('savepoints', 0)}"
+            if row.get("fresh") is not None or row.get("review_needed") is not None or row.get("cannot_verify") is not None:
+                counts += (
+                    f", fresh={row.get('fresh', 0)}, review_needed={row.get('review_needed', 0)}, "
+                    f"cannot_verify={row.get('cannot_verify', 0)}"
+                )
+            lines.append(f"- `{row['id']}` [{map_state}]: {counts}")
+    else:
+        lines.extend(["", "## Projects", "- (no repositories configured)"])
+
+    if isinstance(wisdom := payload.get("wisdom"), dict):
+        w_parts = [f"{k}={v}" for k, v in sorted(wisdom.items()) if isinstance(v, int)]
+        if w_parts:
+            lines.extend(["", f"## Wisdom ({', '.join(w_parts)})"])
+    return "\n".join(lines)
+
+
+def _format_status_text(payload: dict) -> str:
+    lines = [_format_projects_text(payload, heading="Brain status")]
+    if isinstance(sp := payload.get("savepoint"), dict):
+        lines.extend(["", *_format_savepoint_lines(sp, payload.get("vault"))])
+    return "\n".join(lines)
+
+
+def _format_check_text(report: dict) -> str:
+    results = report.get("results") or []
+    skipped = report.get("skipped") or []
+    summary = report.get("summary") or {
+        "total": len(results),
+        "no_tracked_source_change_detected": sum(1 for r in results if r.get("state") == "no_tracked_source_change_detected"),
+        "review_needed": sum(1 for r in results if r.get("state") == "review_needed"),
+        "cannot_verify": sum(1 for r in results if r.get("state") == "cannot_verify"),
+        "skipped": len(skipped),
+    }
+    lines = [
+        "# Brain source check",
+        (
+            f"Summary: total={summary.get('total', len(results))}, "
+            f"no_tracked_source_change_detected={summary.get('no_tracked_source_change_detected', 0)}, "
+            f"review_needed={summary.get('review_needed', 0)}, "
+            f"cannot_verify={summary.get('cannot_verify', 0)}, "
+            f"skipped={summary.get('skipped', len(skipped))}"
+        ),
+    ]
+    if report.get("state") == "unavailable_without_pyyaml":
+        lines.append("State: unavailable_without_pyyaml (install PyYAML via requirements.txt)")
+        return "\n".join(lines)
+    if results:
+        lines.append("")
+        for res in results:
+            line = f"- `{res.get('note')}`: {res.get('state')}"
+            if reasons := res.get("reasons") or []:
+                line += f" — {'; '.join(str(r) for r in reasons)}"
+            if affected := _format_affected_paths(res.get("affected_paths")):
+                line += f" [{', '.join(affected)}]"
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _add_output_format_flags(parser: argparse.ArgumentParser, *, text_help: str) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--json", dest="output_json", action="store_true", help="Print structured JSON output (default)")
+    group.add_argument("--text", action="store_true", help=text_help)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -392,35 +508,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("query", nargs="+", help="Search query terms")
     p_search.add_argument("--project", help="Filter by project/repository id (alias alongside --repo)")
     _add_query_filters(p_search, default_limit=8)
+    _add_output_format_flags(p_search, text_help="Print human-readable search summary instead of JSON")
 
     p_brief = sub.add_parser("brief", help="Compact search + stale warnings + savepoint summary for zero-MCP clients")
     _add_vault_globals(p_brief, suppress_default=True)
     p_brief.add_argument("query", nargs="*", help="Optional search query terms")
     p_brief.add_argument("--project", help="Project path or mapped repo id for savepoint lookup")
     _add_query_filters(p_brief, default_limit=5)
-    p_brief.add_argument("--text", action="store_true", help="Print compact Markdown instead of JSON")
+    _add_output_format_flags(p_brief, text_help="Print compact Markdown instead of JSON")
 
     p_projects = sub.add_parser("projects", help="List mapped/declared repositories and note counts")
     _add_vault_globals(p_projects, suppress_default=True)
     p_projects.add_argument("--check-freshness", action="store_true", help="Include stale/unverifiable note counts")
+    _add_output_format_flags(p_projects, text_help="Print human-readable projects summary instead of JSON")
 
     p_read = sub.add_parser("read", help="Read a vault-contained note safely with pagination")
     _add_vault_globals(p_read, suppress_default=True)
     p_read.add_argument("path", help="Vault-relative note path")
     p_read.add_argument("--offset", type=int, default=0, help="Starting character offset (default 0)")
     p_read.add_argument("--max-chars", type=int, default=12000, help="Max characters to read (1..40000)")
-    p_read.add_argument("--raw", action="store_true", help="Print note content text without JSON wrapper")
+    read_fmt = p_read.add_mutually_exclusive_group()
+    read_fmt.add_argument("--raw", action="store_true", help="Print note content text without JSON wrapper")
+    read_fmt.add_argument("--json", dest="output_json", action="store_true", help="Print structured JSON output (default)")
 
     p_check = sub.add_parser("check", help="Run live read-only Git source-change checks")
     _add_vault_globals(p_check, suppress_default=True)
     p_check.add_argument("notes", nargs="*", help="Vault-relative note paths (or explicit config/vault path)")
     p_check.add_argument("--projects", type=Path, help="Project-note folder (when forwarding an explicit config/vault)")
     p_check.add_argument("--repo", help="Filter by repository id")
+    _add_output_format_flags(p_check, text_help="Print human-readable source-check summary instead of JSON")
 
     p_status = sub.add_parser("status", help="Show vault configuration, project/wisdom counts, and optional savepoint state")
     _add_vault_globals(p_status, suppress_default=True)
     p_status.add_argument("--check-freshness", action="store_true", help="Check Git freshness across project notes")
     p_status.add_argument("--project", help="Optional project path or repo id for savepoint status")
+    _add_output_format_flags(p_status, text_help="Print human-readable status summary instead of JSON")
 
     p_mcp = sub.add_parser("mcp", help="Start the read-only stdio JSON-RPC 2.0 MCP server")
     _add_vault_globals(p_mcp, suppress_default=True)
@@ -588,6 +710,27 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
             return fwd
         _reject_globals(command, exp_all)
         return list(rest)
+    if command == "doctor":
+        fwd = list(rest)
+        for flag, val in (("--vault", exp_v), ("--config", exp_c), ("--machines", exp_m)):
+            if val is not None and not _has_flag(fwd, flag):
+                fwd.extend([flag, str(Path(val).expanduser())])
+        return fwd
+    if command == "sync":
+        if exp_c is not None:
+            _reject_globals(command, ["--config"])
+        fwd = list(rest)
+        for flag, val in (("--vault", exp_v), ("--machines", exp_m)):
+            if val is not None and not _has_flag(fwd, flag):
+                fwd.extend([flag, str(Path(val).expanduser())])
+        if not _has_flag(fwd, "--vault") and not _has_flag(fwd, "--state"):
+            ns = argparse.Namespace(vault=None, config=None, machines=exp_m)
+            ctx = _resolve_context(ns)
+            vroot, _, resolved_m = _ctx_paths(ns, ctx)
+            fwd.extend(["--vault", str(vroot)])
+            if not _has_flag(fwd, "--machines") and resolved_m is not None:
+                fwd.extend(["--machines", str(resolved_m)])
+        return fwd
     if command == "setup":
         first_pos, fwd, bad = next((t for t in rest if not t.startswith("-")), None), list(rest), []
         for check_flag in ("--vault", "--machines"):
@@ -597,13 +740,13 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
         if exp_c is not None:
             bad.append("--config")
         if exp_v is not None:
-            if first_pos in ("init", "scaffold", "bootstrap"):
+            if first_pos in ("init", "scaffold", "bootstrap", "sync"):
                 if not _has_flag(fwd, "--vault"):
                     fwd.extend(["--vault", str(Path(exp_v).expanduser())])
             else:
                 bad.append("--vault")
         if exp_m is not None:
-            if first_pos in ("init", "bootstrap") or (
+            if first_pos in ("init", "bootstrap", "sync") or (
                 first_pos == "scaffold" and exp_v is None and not _has_flag(fwd, "--vault")
             ):
                 if not _has_flag(fwd, "--machines"):
@@ -611,14 +754,16 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
             else:
                 bad.append("--machines")
         _reject_globals(command, bad)
-        if first_pos in ("scaffold", "bootstrap") and not _has_flag(fwd, "--vault"):
+        if first_pos in ("scaffold", "bootstrap", "sync") and not _has_flag(fwd, "--vault") and not (
+            first_pos == "sync" and _has_flag(fwd, "--state")
+        ):
             sub_m = _find_flag_value(fwd, "--machines")
             eff_m = sub_m if sub_m is not None else exp_m
             ns = argparse.Namespace(vault=None, config=None, machines=eff_m)
             ctx = _resolve_context(ns)
             vroot, _, resolved_m = _ctx_paths(ns, ctx)
             fwd.extend(["--vault", str(vroot)])
-            if first_pos == "bootstrap" and not _has_flag(fwd, "--machines") and resolved_m is not None:
+            if first_pos in ("bootstrap", "sync") and not _has_flag(fwd, "--machines") and resolved_m is not None:
                 fwd.extend(["--machines", str(resolved_m)])
         return fwd
     if command == "config":
@@ -697,11 +842,12 @@ def main(argv: list[str] | None = None) -> int:
             ctx = _resolve_context(args)
             vault, cfg, machines = _ctx_paths(args, ctx)
             with _effective_config_scope(ctx):
-                _emit_json(search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
-                                        repo=args.repo, project=args.project, note_type=args.note_type,
-                                        tags=args.tags, limit=args.limit,
-                                        check_freshness=not args.no_freshness, include_rejected=args.include_rejected,
-                                        exclude_superseded=args.exclude_superseded, backend=args.backend))
+                report = search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
+                                      repo=args.repo, project=args.project, note_type=args.note_type,
+                                      tags=args.tags, limit=args.limit,
+                                      check_freshness=not args.no_freshness, include_rejected=args.include_rejected,
+                                      exclude_superseded=args.exclude_superseded, backend=args.backend)
+            print(_format_search_text(report)) if args.text else _emit_json(report)
             return 0
 
         if args.command == "brief":
@@ -720,7 +866,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "projects":
             vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
-            _emit_json(list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness))
+            payload = list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness)
+            print(_format_projects_text(payload)) if args.text else _emit_json(payload)
             return 0
 
         if args.command == "read":
@@ -745,7 +892,17 @@ def main(argv: list[str] | None = None) -> int:
                     fwd.extend(["--projects", str(args.projects)])
                 if args.repo:
                     fwd.extend(["--repo", args.repo])
-                return _dispatch_script("sources", fwd)
+                if not args.text:
+                    return _dispatch_script("sources", fwd)
+                cap = io.StringIO()
+                with contextlib.redirect_stdout(cap):
+                    rc = _dispatch_script("sources", fwd)
+                raw_out = cap.getvalue()
+                if rc in (0, 1) and raw_out.strip():
+                    print(_format_check_text(json.loads(raw_out)))
+                elif raw_out:
+                    sys.stdout.write(raw_out)
+                return rc
 
             if len(args.notes) == 1 and _is_config_or_vault_arg(args.notes[0]):
                 ctx = config_mod.resolve_runtime_context(vault=getattr(args, "vault", None), config=args.notes[0],
@@ -758,7 +915,7 @@ def main(argv: list[str] | None = None) -> int:
 
             with _effective_config_scope(ctx):
                 report = check_sources(vault, config_path=cfg, machines_path=machines, notes=note_list, repo=args.repo)
-            _emit_json(report)
+            print(_format_check_text(report)) if args.text else _emit_json(report)
             return 2 if report.get("state") == "unavailable_without_pyyaml" else int(
                 any(r["state"] != "no_tracked_source_change_detected" for r in report["results"]))
 
@@ -772,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
             if sp_target := (args.project or (str(live_repo_path) if live_repo_path is not None else None)):
                 with _effective_config_scope(ctx):
                     payload["savepoint"], sp_err = savepoint_status(vault, sp_target, config_path=cfg, machines_path=machines, brief=True)
-            _emit_json(payload)
+            print(_format_status_text(payload)) if args.text else _emit_json(payload)
             return 1 if sp_err else 0
 
         if args.command == "mcp":

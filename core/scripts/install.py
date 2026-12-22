@@ -475,16 +475,21 @@ def _norm_path_key(path):
     return os.path.normcase(str(_canonical_nonlink_path(path)))
 
 
-def latest_ledger_record(ledger, kind, item_id, target):
+def latest_active_record(ledger, item_id, target):
     if not ledger:
         return None
     want = _norm_path_key(target)
     for run in reversed(ledger.get("runs", [])):
         if not run.get("rolled_back"):
             for rec in reversed(run.get("items", [])):
-                if not rec.get("rolled_back") and rec.get("kind") == kind and rec.get("id") == item_id and _norm_path_key(rec.get("target", "")) == want:
+                if not rec.get("rolled_back") and rec.get("id") == item_id and _norm_path_key(rec.get("target", "")) == want:
                     return rec
     return None
+
+
+def latest_ledger_record(ledger, kind, item_id, target):
+    rec = latest_active_record(ledger, item_id, target)
+    return rec if (rec is not None and rec.get("kind") == kind and rec.get("action") != "remove_retired") else None
 
 
 def _ledger_owns_link(ledger, item_id, target):
@@ -511,14 +516,14 @@ def _attach_planned_folders(result, missing):
             result["create_folders"] = [str(f) for f in missing]
 
 
-def plan_item(item, virtual=None, ledger=None):
+def plan_item(item, virtual=None, ledger=None, *, keep_modified=False):
     virtual = {} if virtual is None else virtual
     target = item["target"]
     canon_target = _canonical_nonlink_path(target)
     vkey = os.path.normcase(str(canon_target))
 
     def exists():
-        return vkey in virtual or os.path.lexists(target)
+        return (vkey in virtual and virtual[vkey][0] != "removed") or (vkey not in virtual and os.path.lexists(target))
 
     def read():
         if vkey in virtual:
@@ -531,7 +536,7 @@ def plan_item(item, virtual=None, ledger=None):
         virtual[vkey] = ("file", (text.replace("\n", "\r\n") if crlf else text).encode("utf-8"), text, crlf)
 
     result = {"id": item["id"], "kind": item["kind"], "target": str(target)}
-    if item["source"] is not None:
+    if item.get("source") is not None:
         result["source"] = str(item["source"])
     try:
         parent_real = target.parent.resolve()
@@ -548,7 +553,29 @@ def plan_item(item, virtual=None, ledger=None):
                 raise Refusal("target resolves to the same physical path as another item")
         virtual.setdefault(phys_key, (vkey, has_link_anc))
 
-        if item["kind"] == "json":
+        if item["kind"] == "retired":
+            if not os.path.lexists(target):
+                result["action"] = "unchanged"
+            elif is_link(target):
+                if _ledger_owns_link(ledger, item["id"], target):
+                    result.update(action="remove_retired", retired_kind="link", current_link=_readlink_clean(target))
+                    virtual[vkey] = ("removed",)
+                else:
+                    raise Refusal("retired link target was modified or not installed by Brain; refusing to remove it")
+            else:
+                prev_copy = latest_ledger_record(ledger, "copy", item["id"], target)
+                if prev_copy is None or target.is_dir() != bool(prev_copy.get("is_dir")):
+                    raise Refusal("retired target was not installed as a Brain copy; refusing to remove it")
+                current_sha = compute_copy_sha256(target)
+                result.update(current_sha256=current_sha, is_dir=target.is_dir())
+                if prev_copy.get("installed_sha256") == current_sha:
+                    result.update(action="remove_retired", retired_kind="copy")
+                    virtual[vkey] = ("removed",)
+                elif keep_modified:
+                    result.update(action="keep_modified", reason="retired copied target was edited by hand; keeping modified target")
+                else:
+                    raise Refusal("retired copied target was edited by hand; refusing to remove it")
+        elif item["kind"] == "json":
             result["settings"] = item["set"]
             if not exists():
                 _attach_planned_folders(result, plan_missing_folders(target, item.get("create_folder", False), virtual))
@@ -580,45 +607,57 @@ def plan_item(item, virtual=None, ledger=None):
                 if match is None:
                     result["action"] = "append_block"
                 elif sha(match.group(2)) != match.group(1):
-                    raise Refusal("the managed block was edited by hand; resolve it before updating")
+                    if keep_modified:
+                        result.update(action="keep_modified", reason="the managed block was edited by hand; keeping modified block")
+                        remember(text, crlf)
+                    else:
+                        raise Refusal("the managed block was edited by hand; resolve it before updating")
                 else:
                     result["action"] = "unchanged" if match.group(2) == item["content"] else "replace_block"
-                if result["action"] != "unchanged":
+                if result["action"] not in ("unchanged", "keep_modified"):
                     remember(block_after(item, result["action"], text)[0], crlf)
         elif item["kind"] == "copy":
             result.update(source_sha256=item["source_sha256"], is_dir=item["is_dir"])
-            if vkey in virtual:
+            if vkey in virtual and virtual[vkey][0] != "removed":
                 if virtual[vkey] != ("copy", item["source_sha256"], item["is_dir"]):
                     raise Refusal("target already exists and conflicts with an earlier item in this plan")
                 result["action"] = "unchanged"
-            elif not os.path.lexists(target):
+            elif not os.path.lexists(target) or (vkey in virtual and virtual[vkey][0] == "removed"):
                 _attach_planned_folders(result, plan_missing_folders(target, item.get("create_folder", False), virtual))
                 result.update(action="create_copy", current_sha256=None)
                 virtual[vkey] = ("copy", item["source_sha256"], item["is_dir"])
             else:
                 if is_link(target):
-                    raise Refusal("target is a symbolic link; refusing to replace it")
-                if target.is_dir() != item["is_dir"]:
-                    raise Refusal("target exists with a different file/directory type; it will not be replaced")
-                current_sha = compute_copy_sha256(target)
-                result["current_sha256"] = current_sha
-                if current_sha == item["source_sha256"]:
-                    result["action"] = "unchanged"
-                else:
-                    prev = latest_ledger_record(ledger, "copy", item["id"], target)
-                    if prev is not None and prev.get("installed_sha256") == current_sha and bool(prev.get("is_dir")) == item["is_dir"]:
-                        result["action"] = "replace_copy"
+                    if ledger is not None and _ledger_owns_link(ledger, item["id"], target):
+                        result.update(action="replace_copy", previous_kind="link", current_link=_readlink_clean(target))
                         virtual[vkey] = ("copy", item["source_sha256"], item["is_dir"])
-                    elif ledger is None:
-                        raise Refusal("target already exists and differs from source; pass --state to verify ownership before replacing")
                     else:
-                        raise Refusal("copied target was edited by hand or not installed by Brain; resolve it before updating")
+                        raise Refusal("target is a symbolic link; refusing to replace it")
+                else:
+                    if target.is_dir() != item["is_dir"]:
+                        raise Refusal("target exists with a different file/directory type; it will not be replaced")
+                    current_sha = compute_copy_sha256(target)
+                    result["current_sha256"] = current_sha
+                    if current_sha == item["source_sha256"]:
+                        result["action"] = "unchanged"
+                    else:
+                        prev = latest_ledger_record(ledger, "copy", item["id"], target)
+                        if prev is not None and prev.get("installed_sha256") == current_sha and bool(prev.get("is_dir")) == item["is_dir"]:
+                            result["action"] = "replace_copy"
+                            virtual[vkey] = ("copy", item["source_sha256"], item["is_dir"])
+                        elif keep_modified and prev is not None and bool(prev.get("is_dir")) == item["is_dir"]:
+                            result.update(action="keep_modified", reason="copied target was edited by hand; keeping modified target")
+                            virtual[vkey] = ("copy", current_sha, item["is_dir"])
+                        elif ledger is None:
+                            raise Refusal("target already exists and differs from source; pass --state to verify ownership before replacing")
+                        else:
+                            raise Refusal("copied target was edited by hand or not installed by Brain; resolve it before updating")
         else:
-            if vkey in virtual:
+            if vkey in virtual and virtual[vkey][0] != "removed":
                 if virtual[vkey] != ("link", item["source"]):
                     raise Refusal("target already exists and is not this link; it will not be replaced")
                 result["action"] = "unchanged"
-            elif not os.path.lexists(target):
+            elif not os.path.lexists(target) or (vkey in virtual and virtual[vkey][0] == "removed"):
                 _attach_planned_folders(result, plan_missing_folders(target, item.get("create_folder", False), virtual))
                 result["action"] = "create_link"
                 virtual[vkey] = ("link", item["source"])
@@ -627,6 +666,19 @@ def plan_item(item, virtual=None, ledger=None):
             elif is_link(target) and (same_brain_item(target, item["source"]) or _ledger_owns_link(ledger, item["id"], target)):
                 result.update(action="replace_link", current_link=_readlink_clean(target))
                 virtual[vkey] = ("link", item["source"])
+            elif not is_link(target) and ledger is not None and (prev_copy := latest_ledger_record(ledger, "copy", item["id"], target)) is not None:
+                prev_is_dir = bool(prev_copy.get("is_dir"))
+                if target.is_dir() != prev_is_dir:
+                    raise Refusal("target already exists and is not this link; it will not be replaced")
+                current_sha = compute_copy_sha256(target)
+                if prev_copy.get("installed_sha256") == current_sha:
+                    result.update(action="replace_link", previous_kind="copy", current_sha256=current_sha, previous_is_dir=prev_is_dir)
+                    virtual[vkey] = ("link", item["source"])
+                elif keep_modified:
+                    result.update(action="keep_modified", current_sha256=current_sha, reason="copied target was edited by hand; keeping modified target")
+                    virtual[vkey] = ("copy", current_sha, prev_is_dir)
+                else:
+                    raise Refusal("copied target was edited by hand; resolve it before converting to a link")
             else:
                 raise Refusal("target already exists and is not this link; it will not be replaced")
     except Refusal as error:
@@ -634,9 +686,9 @@ def plan_item(item, virtual=None, ledger=None):
     return result
 
 
-def build_plan(items, ledger=None):
+def build_plan(items, ledger=None, *, keep_modified=False):
     virtual = {}
-    steps = [plan_item(item, virtual, ledger=ledger) for item in items]
+    steps = [plan_item(item, virtual, ledger=ledger, keep_modified=keep_modified) for item in items]
     return {"steps": steps, "plan_hash": sha(json.dumps(steps, sort_keys=True, separators=(",", ":"))), "blocked": any(s["action"] == "refuse" for s in steps)}
 
 
@@ -796,10 +848,37 @@ def _backup_and_update_text(target, item, step, backups, after_fn):
 
 
 def apply_step(item, step, backups):
-    if step["action"] == "unchanged":
+    if step["action"] in ("unchanged", "keep_modified"):
         return None
     record = {"id": item["id"], "kind": item["kind"], "target": step["target"], "action": step["action"], "source": step.get("source")}
     target = item["target"]
+
+    if item["kind"] == "retired":
+        if step.get("retired_kind") == "link":
+            current = _readlink_clean(target) if is_link(target) else None
+            if current != step.get("current_link"):
+                raise Refusal("the link changed after the preview and will not be removed")
+            prev_type = "junction" if target.is_junction() else "symlink"
+            cur_target = link_text(target)
+            prev_dir = target.is_junction() or cur_target.is_dir()
+            remove_link(target)
+            record.update(retired_kind="link", previous_link=current, previous_link_type=prev_type, previous_is_dir=prev_dir)
+            return record
+        is_dir = bool(step.get("is_dir"))
+        if is_link(target) or not os.path.lexists(target) or target.is_dir() != is_dir:
+            raise Refusal("target changed after preview; preview again")
+        before_sha = compute_copy_sha256(target)
+        if step.get("current_sha256") is None or before_sha != step["current_sha256"]:
+            raise Refusal("target changed after preview; preview again")
+        backup = _prepare_backup(backups, item["id"])
+        if is_dir:
+            _copy_tree_safe(target, backup)
+            shutil.rmtree(target)
+        else:
+            shutil.copy2(target, backup)
+            target.unlink()
+        record.update(retired_kind="copy", is_dir=is_dir, before_sha256=before_sha, backup=str(backup))
+        return record
 
     if item["kind"] == "json":
         if step["action"] == "create_file":
@@ -813,6 +892,24 @@ def apply_step(item, step, backups):
 
     if item["kind"] == "link":
         if step["action"] == "replace_link":
+            if step.get("previous_kind") == "copy":
+                prev_dir = bool(step.get("previous_is_dir"))
+                if is_link(target) or not os.path.lexists(target) or target.is_dir() != prev_dir:
+                    raise Refusal("target changed after preview; preview again")
+                before_sha = compute_copy_sha256(target)
+                if step.get("current_sha256") is None or before_sha != step["current_sha256"]:
+                    raise Refusal("target changed after preview; preview again")
+                backup = _prepare_backup(backups, item["id"])
+                _copy_tree_safe(target, backup) if prev_dir else shutil.copy2(target, backup)
+                shutil.rmtree(target) if prev_dir else target.unlink()
+                try:
+                    link_type = make_link(target, item["source"], item["source"].is_dir())
+                except (OSError, Refusal):
+                    with suppress(OSError, Refusal):
+                        _copy_tree_safe(backup, target) if prev_dir else shutil.copy2(backup, target)
+                    raise
+                record.update(previous_kind="copy", previous_is_dir=prev_dir, before_sha256=before_sha, backup=str(backup), link_type=link_type)
+                return record
             current = _readlink_clean(target) if is_link(target) else None
             if current != step["current_link"]:
                 raise Refusal("the link changed after the preview and will not be replaced")
@@ -855,6 +952,40 @@ def apply_step(item, step, backups):
 
             _run_with_planned_folders(step, record, _create_copy)
             record.update(source_sha256=current_source_sha, installed_sha256=compute_copy_sha256(target), is_dir=is_dir, backup=None)
+            return record
+        if step.get("previous_kind") == "link":
+            current = _readlink_clean(target) if is_link(target) else None
+            if current != step.get("current_link"):
+                raise Refusal("the link changed after the preview and will not be replaced")
+            prev_type = "junction" if target.is_junction() else "symlink"
+            cur_target = link_text(target)
+            prev_dir = target.is_junction() or (cur_target.is_dir() if os.path.lexists(cur_target) else is_dir)
+            remove_link(target)
+            try:
+                if is_dir:
+                    target.mkdir()
+                    _copy_tree_safe(source, target, create_root=False)
+                else:
+                    with open(target, "xb") as stream:
+                        stream.write(source.read_bytes())
+                    shutil.copymode(source, target)
+            except (OSError, Refusal):
+                if os.path.lexists(target) and not is_link(target):
+                    with suppress(OSError):
+                        shutil.rmtree(target) if target.is_dir() else target.unlink()
+                with suppress(OSError, Refusal):
+                    make_link(target, Path(current), prev_dir, junction_allowed=(prev_type == "junction"))
+                raise
+            record.update(
+                previous_kind="link",
+                previous_link=current,
+                previous_link_type=prev_type,
+                previous_is_dir=prev_dir,
+                source_sha256=current_source_sha,
+                installed_sha256=compute_copy_sha256(target),
+                is_dir=is_dir,
+                backup=None,
+            )
             return record
         if is_link(target) or not os.path.lexists(target) or target.is_dir() != is_dir:
             raise Refusal("target changed after preview; preview again")
@@ -917,6 +1048,17 @@ def undo_copy(record, target):
         shutil.rmtree(target) if is_dir else target.unlink()
         remove_created_folders(record)
         return
+    if record.get("previous_kind") == "link":
+        shutil.rmtree(target) if is_dir else target.unlink()
+        prev_dir = bool(record.get("previous_is_dir", is_dir))
+        prev_type = record.get("previous_link_type")
+        make_link(
+            target,
+            Path(record["previous_link"]),
+            prev_dir,
+            junction_allowed=(prev_type == "junction") if prev_type is not None else prev_dir,
+        )
+        return
     backup_raw = record.get("backup")
     if not backup_raw:
         raise Refusal("backup for copied target is missing")
@@ -930,10 +1072,49 @@ def undo_copy(record, target):
 
 def undo_record(record):
     target, action = Path(record["target"]), record["action"]
+    if record["kind"] == "retired" or action == "remove_retired":
+        if os.path.lexists(target):
+            raise Refusal("removed retired target reappeared since sync and will not be overwritten")
+        if record.get("retired_kind") == "link":
+            target.parent.mkdir(parents=True, exist_ok=True)
+            prev_dir = bool(record.get("previous_is_dir", True))
+            prev_type = record.get("previous_link_type")
+            make_link(
+                target,
+                Path(record["previous_link"]),
+                prev_dir,
+                junction_allowed=(prev_type == "junction") if prev_type is not None else prev_dir,
+            )
+            return
+        is_dir = bool(record.get("is_dir"))
+        backup_raw = record.get("backup")
+        if not backup_raw:
+            raise Refusal("backup for retired target is missing")
+        backup = Path(backup_raw)
+        if _has_user_link_ancestor(backup) or not os.path.lexists(backup) or is_link(backup) or backup.is_dir() != is_dir:
+            raise Refusal("backup for retired target is missing or invalid")
+        if record.get("before_sha256") is not None and compute_copy_sha256(backup) != record["before_sha256"]:
+            raise Refusal("backup for retired target does not match recorded digest")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _copy_tree_safe(backup, target) if is_dir else atomic_write(target, backup.read_bytes(), backup)
+        return
     if record["kind"] == "link":
         if not is_link(target) or target.resolve() != Path(record["source"]).resolve():
             raise Refusal("link was changed or removed since install")
         if action == "replace_link":
+            if record.get("previous_kind") == "copy":
+                prev_dir = bool(record.get("previous_is_dir"))
+                backup_raw = record.get("backup")
+                if not backup_raw:
+                    raise Refusal("backup for copied target is missing")
+                backup = Path(backup_raw)
+                if _has_user_link_ancestor(backup) or not os.path.lexists(backup) or is_link(backup) or backup.is_dir() != prev_dir:
+                    raise Refusal("backup for copied target is missing or invalid")
+                if record.get("before_sha256") is not None and compute_copy_sha256(backup) != record["before_sha256"]:
+                    raise Refusal("backup for copied target does not match recorded digest")
+                remove_link(target)
+                _copy_tree_safe(backup, target) if prev_dir else atomic_write(target, backup.read_bytes(), backup)
+                return
             prev_is_dir = record.get("previous_is_dir", Path(record["source"]).is_dir())
             prev_type = record.get("previous_link_type")
             replace_link_with(
@@ -970,25 +1151,25 @@ def undo_record(record):
         write_text(target, remaining, crlf, target)
 
 
-def execute_plan(items, state_path, plan_hash, *, before_apply=None):
+def execute_plan(items, state_path, plan_hash, *, before_apply=None, keep_modified=False):
     state = check_state(state_path)
     if not os.path.lexists(state):
-        pre_plan = build_plan(items, ledger={"runs": []})
+        pre_plan = build_plan(items, ledger={"runs": []}, keep_modified=keep_modified)
         if pre_plan["blocked"]:
             raise Refusal("the plan has refused items; nothing was changed")
         if plan_hash != pre_plan["plan_hash"]:
             raise Refusal("plan hash does not match the current plan (files changed, or the plan was not previewed); preview again")
-        if all(step["action"] == "unchanged" for step in pre_plan["steps"]):
+        if all(step["action"] in ("unchanged", "keep_modified") for step in pre_plan["steps"]):
             return {"status": "nothing_to_do", "plan_hash": pre_plan["plan_hash"]}
     lock_file = check_state_subpath(state, state / "ledger.lock")
     with file_lock(lock_file):
         ledger = load_ledger(state)
-        plan = build_plan(items, ledger=ledger)
+        plan = build_plan(items, ledger=ledger, keep_modified=keep_modified)
         if plan["blocked"]:
             raise Refusal("the plan has refused items; nothing was changed")
         if plan_hash != plan["plan_hash"]:
             raise Refusal("plan hash does not match the current plan (files changed, or the plan was not previewed); preview again")
-        if all(step["action"] == "unchanged" for step in plan["steps"]):
+        if all(step["action"] in ("unchanged", "keep_modified") for step in plan["steps"]):
             return {"status": "nothing_to_do", "plan_hash": plan["plan_hash"]}
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         run_id = f"{stamp}-{os.getpid():x}-{os.urandom(2).hex()}"
@@ -1088,6 +1269,8 @@ def _item_drift(record, target, ok, block_match, item_rolled_back):
     if item_rolled_back:
         return _drift_report(False, False, False, [], record.get("source_sha256"), None)
     kind, target_modified, reasons = record["kind"], not ok, []
+    if kind == "retired" or record.get("action") == "remove_retired":
+        return _drift_report(target_modified, target_modified, False, ["target_modified"] if target_modified else [])
     if kind in ("block", "copy"):
         fallback_sha = (block_match.group(1) if block_match is not None else None) if kind == "block" else record.get("installed_sha256")
         installed_sha = record.get("source_sha256") or fallback_sha
@@ -1106,25 +1289,25 @@ def _item_drift(record, target, ok, block_match, item_rolled_back):
     return _drift_report(target_modified, target_modified, False, ["target_modified"] if target_modified else [])
 
 
-def cmd_status(args):
-    state = check_state(args.state)
-    fail_on_drift = bool(getattr(args, "fail_on_drift", False))
-    check_drift = bool(getattr(args, "check_drift", False)) or fail_on_drift
-    runs = load_ledger(state)["runs"]
+def compute_status_report(state, *, check_drift=False):
+    checked_state = check_state(state)
+    runs = load_ledger(checked_state)["runs"]
     latest_active = {}
     if check_drift:
         for r_idx, run in enumerate(runs):
             if not run["rolled_back"]:
                 for i_idx, rec in enumerate(run["items"]):
                     if not rec.get("rolled_back"):
-                        latest_active[(rec["kind"], rec["id"], _norm_path_key(rec["target"]))] = (r_idx, i_idx)
+                        latest_active[(rec["id"], _norm_path_key(rec["target"]))] = (r_idx, i_idx)
     report = []
     for r_idx, run in enumerate(runs):
         entry = {"run": run["id"], "rolled_back": run["rolled_back"], "items": []}
         for i_idx, record in enumerate(run["items"]):
             target, block_match = Path(record["target"]), None
             try:
-                if record["kind"] == "link":
+                if record["kind"] == "retired" or record.get("action") == "remove_retired":
+                    ok = not os.path.lexists(target)
+                elif record["kind"] == "link":
                     ok = is_link(target) and target.exists() and target.resolve() == Path(record["source"]).resolve()
                 elif record["kind"] == "json":
                     data = parse_json(read_target(target)[1])
@@ -1144,7 +1327,7 @@ def cmd_status(args):
             item_report = {"target": record["target"], "present_and_unmodified": ok, "rolled_back": item_rb}
             if check_drift:
                 inactive = item_rb or run["rolled_back"]
-                superseded = (not inactive) and latest_active.get((record["kind"], record["id"], _norm_path_key(record["target"]))) != (r_idx, i_idx)
+                superseded = (not inactive) and latest_active.get((record["id"], _norm_path_key(record["target"]))) != (r_idx, i_idx)
                 item_report.update(_item_drift(record, target, ok, block_match, inactive or superseded))
                 if superseded:
                     item_report["superseded"] = True
@@ -1153,6 +1336,13 @@ def cmd_status(args):
     payload = {"runs": report}
     if check_drift:
         payload["has_drift"] = any(i["drifted"] for e in report for i in e["items"])
+    return payload
+
+
+def cmd_status(args):
+    fail_on_drift = bool(getattr(args, "fail_on_drift", False))
+    check_drift = bool(getattr(args, "check_drift", False)) or fail_on_drift
+    payload = compute_status_report(args.state, check_drift=check_drift)
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 1 if (fail_on_drift and payload.get("has_drift")) else 0
 
