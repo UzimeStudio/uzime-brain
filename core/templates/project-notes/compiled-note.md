@@ -9,7 +9,7 @@ verified_on: null
 
 # PROJECT - TOPIC
 
-Draft only. Fill the non-empty source_paths list and inspect the mapped repository before recording a verification baseline or relying on this note.
+Draft only. Place compiled notes under `projects/<id>/compiled/` (or `projects/contracts/` for cross-repo contracts, replacing single-repo `repo`, `source_paths`, `source_commit` and `verified_on` with a non-empty `sources:` list). Fill the non-empty `source_paths` (or `sources`) list with literal repository-relative paths and inspect the mapped repository before recording a verification baseline or relying on this note.
 
 ## Behavior or flow
 

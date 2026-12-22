@@ -1,0 +1,5 @@
+interface:
+  display_name: "Save note"
+  short_description: "Save a written or wisdom note after draft approval"
+policy:
+  allow_implicit_invocation: true

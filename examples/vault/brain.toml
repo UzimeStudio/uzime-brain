@@ -1,0 +1,22 @@
+# Fictional portable vault configuration (schema v2).
+# Keep machine-local repository paths out of this file; put them in machines.toml.
+schema_version = 2
+
+[vault]
+name = "Fictional Studio Brain"
+id = "fictional-studio"
+
+[preferences]
+reading_language = "en"
+reply_language = "en"
+time_zone = "UTC"
+
+[repos.demo]
+description = "Fictional sample service used in product examples"
+default_branch = "main"
+remote = "https://example.invalid/fictional-studio/demo.git"
+
+[repos.ledger]
+description = "Fictional billing ledger repository (may remain unmapped on laptops)"
+default_branch = "main"
+remote = "https://example.invalid/fictional-studio/ledger.git"

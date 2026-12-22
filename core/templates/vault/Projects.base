@@ -1,0 +1,82 @@
+filters:
+  and:
+    - 'file.ext == "md"'
+    - 'this.file.folder == "" || file.inFolder(this.file.folder)'
+    - '!file.inFolder("templates")'
+    - 'this.file.folder == "" || !file.inFolder(this.file.folder + "/templates")'
+    - '!file.inFolder("example")'
+    - 'this.file.folder == "" || !file.inFolder(this.file.folder + "/example")'
+
+formulas:
+  repo_display: 'if(repo, repo, if(sources, sources.map(value.repo).join(", "), ""))'
+  verified_on_display: 'if(verified_on, verified_on, if(sources, sources.map(value.verified_on).join(", "), ""))'
+  source_commit_display: 'if(source_commit, source_commit, if(sources, sources.map(value.commit).join(", "), ""))'
+
+properties:
+  title:
+    displayName: Title
+  type:
+    displayName: Type
+  repo:
+    displayName: Repo
+  formula.repo_display:
+    displayName: Repo
+  verified_on:
+    displayName: Verified On
+  formula.verified_on_display:
+    displayName: Verified On
+  review_at:
+    displayName: Review At
+  validity:
+    displayName: Validity
+  source_commit:
+    displayName: Baseline Commit
+  formula.source_commit_display:
+    displayName: Baseline Commit
+  task_source:
+    displayName: Task Source
+
+views:
+  - type: table
+    name: Projects
+    filters:
+      and:
+        - 'type == "project"'
+    order:
+      - file.name
+      - title
+      - formula.repo_display
+      - verified_on
+      - task_source
+      - file.mtime
+
+  - type: table
+    name: Compiled Notes
+    filters:
+      and:
+        - 'type == "compiled"'
+        - 'validity != "rejected"'
+    order:
+      - file.name
+      - title
+      - formula.repo_display
+      - formula.verified_on_display
+      - review_at
+      - validity
+      - formula.source_commit_display
+
+  - type: table
+    name: Written, Wisdom & Savepoints
+    filters:
+      or:
+        - 'type == "written"'
+        - 'type == "wisdom"'
+        - 'type == "savepoint"'
+    order:
+      - file.name
+      - title
+      - type
+      - formula.repo_display
+      - validity
+      - review_at
+      - file.mtime

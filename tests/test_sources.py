@@ -2,6 +2,8 @@ import datetime
 import importlib.util
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -10,6 +12,8 @@ from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
 sys.path.insert(0, str(ROOT / 'core/scripts'))
 SPEC = importlib.util.spec_from_file_location('sources', ROOT / 'core/scripts/sources.py')
 SOURCES = importlib.util.module_from_spec(SPEC)
@@ -17,25 +21,45 @@ SPEC.loader.exec_module(SOURCES)
 
 
 class SourceChangeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tpl_temp = tempfile.TemporaryDirectory()
+        cls._tpl_repo = Path(cls._tpl_temp.name).resolve() / 'source repository'
+        cls._tpl_repo.mkdir()
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'init', '--quiet', '--template='], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'user.name', 'Fixture'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'user.email', 'test@example.invalid'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'config', 'commit.gpgsign', 'false'], check=True, capture_output=True)
+        (cls._tpl_repo / 'src').mkdir()
+        (cls._tpl_repo / 'src/entry.txt').write_text('original\n', encoding='utf-8')
+        (cls._tpl_repo / 'other.txt').write_text('other\n', encoding='utf-8')
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'add', '.'], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(cls._tpl_repo), 'commit', '--quiet', '-m', 'baseline'], check=True, capture_output=True)
+        cls._tpl_baseline = subprocess.run(
+            ['git', '-C', str(cls._tpl_repo), 'rev-parse', 'HEAD'],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        for obj in (cls._tpl_repo / '.git/objects').rglob('*'):
+            if obj.is_file():
+                os.chmod(obj, stat.S_IWRITE | stat.S_IREAD)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tpl_temp.cleanup()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.repo = self.base / 'source repository'
-        self.repo.mkdir()
-        self.git('init')
-        self.git('config', 'user.name', 'Fixture')
-        self.git('config', 'user.email', 'test@example.invalid')
-        (self.repo / 'src').mkdir()
+        shutil.copytree(self._tpl_repo, self.repo)
         self.file = self.repo / 'src/entry.txt'
-        self.file.write_text('original\n', encoding='utf-8')
-        (self.repo / 'other.txt').write_text('other\n', encoding='utf-8')
-        self.commit('baseline')
-        self.baseline = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.baseline = self._tpl_baseline
         self.note = self.base / 'note.md'
         self.metadata = {'title': 'Fixture', 'type': 'compiled', 'repo': 'demo', 'source_paths': ['src'],
                          'source_commit': self.baseline, 'verified_on': '2026-11-04'}
         self.config = {'repos': {'demo': self.repo}}
+        self._tl_cache = {}
         self.config_path = self.base / 'vault.toml'
         self.config_path.write_text('''schema_version = 1
 [workspace]
@@ -58,7 +82,7 @@ path = "source repository"
     def check(self, **metadata):
         import yaml
         self.note.write_text('---\n' + yaml.safe_dump(self.metadata | metadata) + '---\nDo not rewrite.\n', encoding='utf-8')
-        result, skipped = SOURCES.check_note(self.config, self.note)
+        result, skipped = SOURCES.check_note(self.config, self.note, toplevel_cache=self._tl_cache)
         self.assertIsNone(skipped)
         return result
 
@@ -178,7 +202,7 @@ path = "source repository"
         (self.repo / 'empty').mkdir()
         self.assertEqual(self.check(source_paths=['empty'])['state'], 'cannot_verify')
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_symlink_scope_cannot_hide_external_changes(self):
         outside = self.base / 'external.txt'
         outside.write_text('external')

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Resume work"
+  short_description: "Verify live Git drift against a savepoint before resuming"
+policy:
+  allow_implicit_invocation: true

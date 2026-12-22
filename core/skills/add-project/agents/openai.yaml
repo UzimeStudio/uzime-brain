@@ -1,2 +1,5 @@
+interface:
+  display_name: "Add project"
+  short_description: "Draft-first import of an existing Git repository into Brain"
 policy:
   allow_implicit_invocation: true

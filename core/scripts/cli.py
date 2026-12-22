@@ -1,0 +1,700 @@
+"""Unified `brain` CLI entrypoint for uzime-brain."""
+
+import argparse, importlib, json, sys
+from pathlib import Path
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import __version__, configure_utf8_stdio, is_link, run_git  # noqa: E402
+import config as config_mod  # noqa: E402
+from mcp import SERVER_INFO, check_sources, list_projects, read_note, savepoint_status, serve as serve_mcp  # noqa: E402
+from search import (  # noqa: E402
+    _build_doc, _doc_to_hit, _make_snippet, _matches_filters,
+    enrich_top_k_freshness, iter_safe_vault_notes, search_vault,
+)
+
+_PASSTHROUGH_SCRIPTS = {
+    "config": ("config", (), "Validate vault.toml or brain.toml and machines.toml mappings"),
+    "pick": ("pick", (), "Discover, map, or resolve local Git repositories"),
+    "migrate": ("migrate", (), "Convert notes from an existing Obsidian vault into Brain format"),
+    "rules": ("rules", (), "List shared code rules or write an install spec"),
+    "workspace": ("workspace", (), "Validate a project workspace or build a Git review package"),
+    "review-package": ("workspace", ("review-package",), "Build a budgeted Git diff package for brain-reviewer"),
+    "refresh": ("refresh", (), "Advance source_commit and verified_on after inspection"),
+    "lint": ("lint", (), "Validate vault notes and repository mappings"),
+    "links": ("links", (), "Check internal Markdown links inside a vault"),
+    "index": ("index", (), "Regenerate Projects.md snapshot"),
+    "review": ("review", (), "Generate Pending review.md or JSON review queue"),
+    "savepoint": ("savepoint", (), "Inspect status, draft paths, or initialize local savepoints (status, draft-path, init-local)"),
+    "demo": ("demo", (), "Create a disposable sandbox vault or run live staleness demo"),
+    "setup": ("setup", (), "Detect machine settings, initialize, scaffold, or bootstrap"),
+    "install": ("install", (), "Preview, apply, check, or roll back install specs"),
+}
+_GLOBAL_VALUE_FLAGS = frozenset({"--vault", "--config", "--machines"})
+_TYPE_PRIORITY = {"project": 0, "compiled": 1, "wisdom": 2, "written": 3}
+
+
+def _add_vault_globals(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
+    default = argparse.SUPPRESS if suppress_default else None
+    parser.add_argument("--vault", default=default, help="Vault root directory (or UZIME_BRAIN_VAULT)")
+    parser.add_argument("--config", default=default, help="Explicit brain.toml or vault.toml path")
+    parser.add_argument("--machines", default=default, help="Optional machines.toml path (or UZIME_BRAIN_MACHINES)")
+
+
+def _add_query_filters(parser: argparse.ArgumentParser, *, default_limit: int) -> None:
+    parser.add_argument("--repo", help="Filter by repository id")
+    parser.add_argument("--type", dest="note_type", help="Filter by note type")
+    parser.add_argument("--limit", type=int, default=default_limit, help=f"Max results (1..50, default {default_limit})")
+    parser.add_argument("--no-freshness", action="store_true", help="Skip live Git freshness checks")
+    parser.add_argument("--include-rejected", action="store_true", help="Include rejected notes")
+    parser.add_argument("--backend", choices=("fts5", "qmd"), default="fts5", help="Search backend")
+
+
+def _resolve_context(args: argparse.Namespace, *, cwd: Path | None = None) -> dict:
+    exp_vault, exp_cfg = getattr(args, "vault", None), getattr(args, "config", None)
+    return config_mod.resolve_runtime_context(
+        vault=exp_vault, config=exp_cfg,
+        machines=getattr(args, "machines", None), cwd=cwd if cwd is not None else Path.cwd())
+
+
+def _ctx_paths(args: argparse.Namespace, ctx: dict, *, explicit: bool = False) -> tuple[Path, Path | None, Path | None]:
+    exp_v, exp_c, exp_m = getattr(args, "vault", None), getattr(args, "config", None), getattr(args, "machines", None)
+    if ctx["config_error"] is not None and (
+        explicit
+        or config_mod.has_explicit_override(vault=exp_v, config=exp_c, machines=exp_m)
+        or ctx["config_error"] == config_mod.SYMLINK_CONFIG_ERROR
+    ):
+        raise ValueError(ctx["config_error"])
+    vault = ctx["vault_root"]
+    if vault is None:
+        raise ValueError(
+            ctx["config_error"]
+            or "no Brain vault configured; pass --vault <dir> or configure default_vault in ~/.config/uzime-brain/machines.toml"
+        )
+    if is_link(vault):
+        raise ValueError(config_mod.SYMLINK_CONFIG_ERROR)
+    cfg = ctx["config_path"] if ctx["config_path"] is not None else (Path(exp_c).expanduser() if exp_c is not None else None)
+    machines = ctx["machines_path"] if ctx["machines_path"] is not None else (Path(exp_m).expanduser() if exp_m is not None else None)
+    return vault, cfg, machines
+
+
+def _emit_json(payload: dict) -> None:
+    configure_utf8_stdio()
+    print(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True))
+
+
+_OPTIONAL_DEP_MODULES = frozenset({"yaml", "markdown_it"})
+
+
+def _is_missing_optional_dep(exc: ModuleNotFoundError) -> bool:
+    name = exc.name or ""
+    return name in _OPTIONAL_DEP_MODULES or name.startswith(("yaml.", "markdown_it."))
+
+
+def _dispatch_script(module_name: str, rest: list[str], *, prefix_args: tuple[str, ...] = ()) -> int:
+    full_args = [*prefix_args, *rest]
+    old_argv = sys.argv
+    try:
+        module = importlib.import_module(module_name)
+        sys.argv = [f"{module_name}.py", *full_args]
+        code = module.main()
+        return 0 if code is None else int(code)
+    except ModuleNotFoundError as exc:
+        if not _is_missing_optional_dep(exc):
+            raise
+        missing_pkg = "PyYAML" if (exc.name or "").split(".", 1)[0] == "yaml" else "markdown-it-py"
+        msg = (
+            f"missing optional dependency '{exc.name}' ({missing_pkg}) required by '{module_name}.py'; "
+            "install dependencies with: python -m pip install -r requirements.txt"
+        )
+        if _has_flag(full_args, "--json") or _has_flag(full_args, "--json-queue"):
+            _emit_json({"error": msg, "missing_module": exc.name, "state": "unavailable_without_requirements"})
+        else:
+            print(f"Error: {msg}", file=sys.stderr)
+        return 2
+    except SystemExit as exit_exc:
+        if exit_exc.code is None or isinstance(exit_exc.code, int):
+            return 0 if exit_exc.code is None else exit_exc.code
+        print(exit_exc.code, file=sys.stderr)
+        return 1
+    finally:
+        sys.argv = old_argv
+
+
+def _cwd_git_toplevel(active_cwd: Path) -> str | None:
+    try:
+        res = run_git(active_cwd, "rev-parse", "--show-toplevel", timeout=5)
+    except OSError:
+        return None
+    return str(Path(top).resolve()) if res.returncode == 0 and (top := res.stdout.strip()) else None
+
+
+def _default_brief_notes(root: Path, *, repo: str | None, note_type: str | None, limit: int,
+                         include_rejected: bool, check_freshness: bool,
+                         config_path: Path | None, machines_path: Path | None) -> tuple[list[tuple[dict, dict]], int]:
+    all_docs, filtered = [], []
+    for path in iter_safe_vault_notes(root):
+        if (doc := _build_doc(root, path)) is None:
+            continue
+        all_docs.append(doc)
+        if not (note_type is None and doc["type"] == "savepoint"):
+            if _matches_filters(doc, repo=repo, note_type=note_type, include_rejected=include_rejected):
+                filtered.append(doc)
+    filtered.sort(key=lambda d: (_TYPE_PRIORITY.get(d["type"] or "", 4), d["rel_path"]))
+    pairs = [(d, _doc_to_hit(d, score=0.0, snippet=_make_snippet(d, []))) for d in filtered[:max(1, min(50, int(limit)))]]
+    enrich_top_k_freshness(pairs, root, check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
+    return pairs, len(all_docs)
+
+
+def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path | None = None,
+                machines_path: Path | str | None = None, repo: str | None = None, project: str | None = None,
+                matched_repo_id: str | None = None, matched_repo_path: Path | None = None, cwd: Path | None = None,
+                note_type: str | None = None, limit: int = 5, check_freshness: bool = True,
+                include_rejected: bool = False, backend: str = "fts5") -> dict:
+    if is_link(vault_root):
+        raise ValueError(config_mod.SYMLINK_CONFIG_ERROR)
+    root = vault_root.resolve()
+    if not root.is_dir():
+        raise ValueError(f"vault directory is missing or inaccessible: {root}")
+
+    effective_repo = repo or matched_repo_id
+    matches, stale_warnings, seen_stale = [], [], set()
+
+    def _record_hit(item: dict) -> None:
+        freshness = item.get("freshness", {})
+        state = freshness.get("state")
+        matches.append({
+            "path": item["path"], "title": item["title"], "type": item["type"], "repo": item["repo"],
+            "repos": item["repos"], "score": item["score"], "snippet": item["snippet"], "freshness": state,
+        })
+        if state in ("review_needed", "cannot_verify") and item["path"] not in seen_stale:
+            seen_stale.add(item["path"])
+            stale_warnings.append({"path": item["path"], "state": state, "reasons": freshness.get("reasons", []),
+                                   "affected_paths": freshness.get("affected_paths", [])})
+
+    if query and query.strip():
+        report = search_vault(root, query, config_path=config_path, machines_path=machines_path, repo=repo,
+                              note_type=note_type, limit=limit, check_freshness=check_freshness,
+                              include_rejected=include_rejected, backend=backend)
+        match_mode, total_indexed = report["match_mode"], report["total_indexed"]
+        for item in report["results"]:
+            _record_hit(item)
+    else:
+        pairs, total_indexed = _default_brief_notes(
+            root, repo=effective_repo, note_type=note_type, limit=limit, include_rejected=include_rejected,
+            check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
+        match_mode = "recent" if pairs else "none"
+        for _, item in pairs:
+            _record_hit(item)
+
+    if check_freshness and effective_repo is not None:
+        try:
+            checked = check_sources(root, config_path=config_path, machines_path=machines_path, repo=effective_repo)
+            for res in checked.get("results", []):
+                if res["state"] in ("review_needed", "cannot_verify"):
+                    np = Path(res["note"]).resolve()
+                    rel = np.relative_to(root).as_posix() if np.is_relative_to(root) else res["note"]
+                    if rel not in seen_stale:
+                        seen_stale.add(rel)
+                        stale_warnings.append({"path": rel, "state": res["state"], "reasons": res.get("reasons", []),
+                                               "affected_paths": res.get("affected_paths", [])})
+        except ValueError as error:
+            if not query:
+                stale_warnings.append({"path": None, "state": "cannot_verify", "reasons": [str(error)], "affected_paths": []})
+
+    active_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
+    sp_target = (
+        project
+        if project is not None
+        else (repo or (str(matched_repo_path) if matched_repo_path is not None else None) or _cwd_git_toplevel(active_cwd))
+    )
+    sp_payload = None
+    if project is not None or sp_target:
+        try:
+            sp_payload, _ = savepoint_status(root, sp_target, config_path=config_path, machines_path=machines_path, brief=True)
+        except Exception as error:  # noqa: BLE001 — brief degrades gracefully unless explicit --project failed
+            if project is not None:
+                raise
+            sp_payload = {"available": False, "status": "error", "project": sp_target, "error": str(error)}
+
+    return {
+        "vault": str(root), "query": query.strip() if query and query.strip() else None, "repo": effective_repo,
+        "match_mode": match_mode, "total_indexed": total_indexed, "matches": matches,
+        "stale_warnings": stale_warnings, "savepoint": sp_payload,
+    }
+
+
+def _format_affected_paths(raw_paths) -> list[str]:
+    if not raw_paths:
+        return []
+    out: list[str] = []
+    for item in raw_paths:
+        if isinstance(item, dict):
+            if path := item.get("path"):
+                repo = item.get("repo")
+                out.append(f"{repo}:{path}" if repo else str(path))
+        elif isinstance(item, str) and item.strip():
+            out.append(item.strip())
+    return out
+
+
+def _format_brief_text(brief: dict) -> str:
+    lines = [f"# Brain brief ({brief['vault']})"]
+    if brief["query"]:
+        lines.append(f"Query: `{brief['query']}` ({brief['match_mode']}, {len(brief['matches'])} shown)")
+    if brief["matches"]:
+        lines.extend(["", "## Matching notes"])
+        for item in brief["matches"]:
+            lines.append(f"- `{item['path']}` — {item['title']} [{item['type'] or 'note'}, {item['freshness'] or 'unknown'}]")
+            if item["snippet"]:
+                lines.append(f"  {item['snippet']}")
+    if brief["stale_warnings"]:
+        lines.extend(["", "## Stale or unverifiable warnings"])
+        for warn in brief["stale_warnings"]:
+            reason = "; ".join(warn.get("reasons", []))
+            affected = _format_affected_paths(warn.get("affected_paths"))
+            line = f"- `{warn['path'] or '(vault)'}`: {warn['state']}"
+            if reason:
+                line += f" — {reason}"
+            if affected:
+                line += f" [{', '.join(affected)}]"
+            lines.append(line)
+    if (sp := brief["savepoint"]) is not None:
+        lines.extend(["", "## Latest savepoint"])
+        if sp.get("available") is False:
+            lines.append(f"- Unavailable: {sp.get('error', sp.get('status', 'not available'))}")
+        else:
+            latest = sp.get("latest_savepoint")
+            if isinstance(latest, dict):
+                raw_path = str(latest["path"]).strip() if latest.get("path") is not None else ""
+                filename = (
+                    (str(latest["filename"]).strip() if latest.get("filename") else "")
+                    or (raw_path.replace("\\", "/").rsplit("/", 1)[-1] if raw_path else "")
+                    or "(unknown)"
+                )
+                display_path = ""
+                if raw_path:
+                    vault_str = brief.get("vault")
+                    raw_p = Path(raw_path)
+                    if vault_str and raw_p.is_absolute():
+                        try:
+                            display_path = raw_p.resolve().relative_to(Path(str(vault_str)).resolve()).as_posix()
+                        except (OSError, ValueError):
+                            display_path = raw_path
+                    else:
+                        display_path = raw_path
+                mode = (str(latest["mode"]).strip() if latest.get("mode") else "") or "unknown"
+                meta = f"`{display_path}`, mode: `{mode}`" if (display_path and display_path != filename) else f"mode: `{mode}`"
+                lines.append(f"- Savepoint: `{filename}` ({meta})")
+                if isinstance(latest.get("next_goal"), str) and (goal := latest["next_goal"].strip()):
+                    lines.append(f"- Next goal: {goal}")
+            else:
+                lines.append("- (no savepoint recorded yet)")
+            git_info = sp.get("git") if isinstance(sp.get("git"), dict) else sp
+            branch = git_info.get("branch") or sp.get("branch") or "?"
+            head = git_info.get("head_short") or git_info.get("head") or sp.get("head_short") or sp.get("head") or "?"
+            staged = int(git_info.get("dirty_staged") or 0)
+            unstaged = int(git_info.get("dirty_unstaged") or 0)
+            untracked = int(git_info.get("untracked") or 0)
+            dirty = f" (dirty: staged={staged}, unstaged={unstaged}, untracked={untracked})" if (staged or unstaged or untracked) else ""
+            lines.append(f"- Branch `{branch}` at `{head}`{dirty}")
+            lines.extend(f"  - mismatch: {msg}" for msg in sp.get("mismatches") or ())
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="brain", description="Unified CLI for uzime-brain (search, brief, MCP server, and vault scripts)")
+    parser.add_argument("--version", action="version", version=f"{SERVER_INFO['name']} {__version__}")
+    _add_vault_globals(parser)
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    p_search = sub.add_parser("search", help="Search vault Markdown notes (Turkish FTS5 + live Git freshness)")
+    _add_vault_globals(p_search, suppress_default=True)
+    p_search.add_argument("query", nargs="+", help="Search query terms")
+    _add_query_filters(p_search, default_limit=8)
+
+    p_brief = sub.add_parser("brief", help="Compact search + stale warnings + savepoint summary for zero-MCP clients")
+    _add_vault_globals(p_brief, suppress_default=True)
+    p_brief.add_argument("query", nargs="*", help="Optional search query terms")
+    p_brief.add_argument("--project", help="Project path or mapped repo id for savepoint lookup")
+    _add_query_filters(p_brief, default_limit=5)
+    p_brief.add_argument("--text", action="store_true", help="Print compact Markdown instead of JSON")
+
+    p_projects = sub.add_parser("projects", help="List mapped/declared repositories and note counts")
+    _add_vault_globals(p_projects, suppress_default=True)
+    p_projects.add_argument("--check-freshness", action="store_true", help="Include stale/unverifiable note counts")
+
+    p_read = sub.add_parser("read", help="Read a vault-contained note safely with pagination")
+    _add_vault_globals(p_read, suppress_default=True)
+    p_read.add_argument("path", help="Vault-relative note path")
+    p_read.add_argument("--offset", type=int, default=0, help="Starting character offset (default 0)")
+    p_read.add_argument("--max-chars", type=int, default=12000, help="Max characters to read (1..40000)")
+    p_read.add_argument("--raw", action="store_true", help="Print note content text without JSON wrapper")
+
+    p_check = sub.add_parser("check", help="Run live read-only Git source-change checks")
+    _add_vault_globals(p_check, suppress_default=True)
+    p_check.add_argument("notes", nargs="*", help="Vault-relative note paths (or explicit config/vault path)")
+    p_check.add_argument("--projects", type=Path, help="Project-note folder (when forwarding an explicit config/vault)")
+    p_check.add_argument("--repo", help="Filter by repository id")
+
+    p_status = sub.add_parser("status", help="Show vault configuration, project/wisdom counts, and optional savepoint state")
+    _add_vault_globals(p_status, suppress_default=True)
+    p_status.add_argument("--check-freshness", action="store_true", help="Check Git freshness across project notes")
+    p_status.add_argument("--project", help="Optional project path or repo id for savepoint status")
+
+    p_mcp = sub.add_parser("mcp", help="Start the read-only stdio JSON-RPC 2.0 MCP server")
+    _add_vault_globals(p_mcp, suppress_default=True)
+
+    for cmd_name, (_, _, help_text) in _PASSTHROUGH_SCRIPTS.items():
+        sub.add_parser(cmd_name, help=help_text, add_help=False).add_argument("args", nargs=argparse.REMAINDER)
+    return parser
+
+
+def _extract_passthrough(raw_argv: list[str]) -> tuple[list[str], str, list[str]] | None:
+    idx = 0
+    while idx < len(raw_argv):
+        tok = raw_argv[idx]
+        if tok in ("-h", "--help", "--version"):
+            return None
+        if tok in _GLOBAL_VALUE_FLAGS:
+            if idx + 1 >= len(raw_argv):
+                return None
+            idx += 2
+            continue
+        if any(tok.startswith(f + "=") for f in _GLOBAL_VALUE_FLAGS):
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            return None
+        return (raw_argv[:idx], tok, raw_argv[idx + 1:]) if tok in _PASSTHROUGH_SCRIPTS else None
+    return None
+
+
+def _has_flag(argv: list[str], flag: str) -> bool:
+    return any(tok == flag or tok.startswith(flag + "=") for tok in argv)
+
+
+def _positionals(argv: list[str], value_flags: tuple[str, ...] = (), *, multi_flags: tuple[str, ...] = ()) -> list[str]:
+    out, idx, in_multi = [], 0, False
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "--":
+            out.extend(argv[idx + 1:])
+            break
+        if tok in value_flags:
+            in_multi, idx = False, idx + 2
+        elif any(tok.startswith(f + "=") for f in (*value_flags, *multi_flags)):
+            in_multi, idx = False, idx + 1
+        elif tok in multi_flags:
+            in_multi, idx = True, idx + 1
+        elif tok.startswith("-"):
+            in_multi, idx = False, idx + 1
+        else:
+            if not in_multi:
+                out.append(tok)
+            idx += 1
+    return out
+
+
+def _reject_globals(command: str, flags: list[str]) -> None:
+    if flags:
+        raise ValueError(f"global flag(s) {', '.join(flags)} cannot be forwarded to 'brain {command}'; pass explicit subcommand arguments instead")
+
+
+_FLAG_LABELS = {"--vault": "vault path", "--config": "config path", "--machines": "machines_path"}
+
+
+def _validate_global_flag_val(flag: str, val: str | Path | None) -> str | None:
+    if val is None:
+        return None
+    text = str(val)
+    if not text.strip():
+        raise ValueError(f"{_FLAG_LABELS[flag]} must be a non-empty path")
+    return text
+
+
+def _find_flag_value(argv: list[str], flag: str) -> str | None:
+    idx = 0
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "--":
+            break
+        if tok == flag:
+            if idx + 1 >= len(argv):
+                raise ValueError(f"argument {flag}: expected one argument")
+            return argv[idx + 1]
+        if tok.startswith(flag + "="):
+            return tok[len(flag) + 1:]
+        idx += 1
+    return None
+
+
+def _hoist_trailing_globals(
+    rest: list[str], exp_v: str | None, exp_c: str | None, exp_m: str | None
+) -> tuple[list[str], str | None, str | None, str | None]:
+    cleaned: list[str] = []
+    vals = {"--vault": exp_v, "--config": exp_c, "--machines": exp_m}
+    idx = 0
+    while idx < len(rest):
+        tok = rest[idx]
+        if tok == "--":
+            cleaned.extend(rest[idx:])
+            break
+        matched_flag = None
+        matched_val = None
+        if tok in _GLOBAL_VALUE_FLAGS:
+            if idx + 1 >= len(rest):
+                raise ValueError(f"argument {tok}: expected one argument")
+            matched_flag, matched_val = tok, rest[idx + 1]
+            idx += 2
+        else:
+            for f in _GLOBAL_VALUE_FLAGS:
+                if tok.startswith(f + "="):
+                    matched_flag, matched_val = f, tok[len(f) + 1:]
+                    idx += 1
+                    break
+        if matched_flag is not None:
+            checked = _validate_global_flag_val(matched_flag, matched_val)
+            if vals[matched_flag] is not None and vals[matched_flag] != checked:
+                raise ValueError(f"conflicting {matched_flag} values supplied before and after subcommand")
+            vals[matched_flag] = checked
+            continue
+        cleaned.append(tok)
+        idx += 1
+    return cleaned, vals["--vault"], vals["--config"], vals["--machines"]
+
+
+def _apply_passthrough_globals(command: str, rest: list[str], global_args: argparse.Namespace) -> list[str]:
+    if any(tok in ("-h", "--help") for tok in rest):
+        return list(rest)
+    exp_v = _validate_global_flag_val("--vault", getattr(global_args, "vault", None))
+    exp_c = _validate_global_flag_val("--config", getattr(global_args, "config", None))
+    exp_m = _validate_global_flag_val("--machines", getattr(global_args, "machines", None))
+    if command not in ("savepoint", "setup"):
+        rest, exp_v, exp_c, exp_m = _hoist_trailing_globals(rest, exp_v, exp_c, exp_m)
+    exp_all = [f for f, v in (("--vault", exp_v), ("--config", exp_c), ("--machines", exp_m)) if v is not None]
+    exp_targets = [f for f in exp_all if f in ("--vault", "--config")]
+
+    def _ctx_target() -> tuple[str, Path]:
+        ns = argparse.Namespace(vault=exp_v, config=exp_c, machines=exp_m)
+        ctx = _resolve_context(ns)
+        vroot, cfg_p, _ = _ctx_paths(ns, ctx)
+        return str(cfg_p if cfg_p is not None else (exp_c or vroot)), vroot
+
+    def _with_machines(fwd: list[str]) -> list[str]:
+        if exp_m is not None and not _has_flag(fwd, "--machines"):
+            fwd.extend(["--machines", str(Path(exp_m).expanduser())])
+        return fwd
+
+    if command in ("demo", "install", "rules", "workspace", "review-package"):
+        _reject_globals(command, exp_all)
+        return list(rest)
+    if command == "links":
+        _reject_globals(command, [f for f in exp_all if f != "--vault"])
+        if exp_v is not None:
+            _reject_globals(command, ["--vault"] if rest else [])
+            return [str(Path(exp_v).expanduser())]
+        if not rest:
+            ns = argparse.Namespace(vault=exp_v, config=exp_c, machines=exp_m)
+            vroot, _, _ = _ctx_paths(ns, _resolve_context(ns))
+            return [str(vroot)]
+        return list(rest)
+    if command == "savepoint":
+        if next((t for t in rest if not t.startswith("-")), None) in ("status", "draft-path"):
+            fwd = list(rest)
+            for flag, val in (("--vault", exp_v), ("--config", exp_c), ("--machines", exp_m)):
+                if val is not None and not _has_flag(fwd, flag):
+                    fwd.extend([flag, str(Path(val).expanduser())])
+            return fwd
+        _reject_globals(command, exp_all)
+        return list(rest)
+    if command == "setup":
+        first_pos, fwd, bad = next((t for t in rest if not t.startswith("-")), None), list(rest), []
+        for check_flag in ("--vault", "--machines"):
+            sub_val = _find_flag_value(fwd, check_flag)
+            if sub_val is not None:
+                _validate_global_flag_val(check_flag, sub_val)
+        if exp_c is not None:
+            bad.append("--config")
+        if exp_v is not None:
+            if first_pos in ("init", "scaffold", "bootstrap"):
+                if not _has_flag(fwd, "--vault"):
+                    fwd.extend(["--vault", str(Path(exp_v).expanduser())])
+            else:
+                bad.append("--vault")
+        if exp_m is not None:
+            if first_pos in ("init", "bootstrap"):
+                if not _has_flag(fwd, "--machines"):
+                    fwd.extend(["--machines", str(Path(exp_m).expanduser())])
+            else:
+                bad.append("--machines")
+        _reject_globals(command, bad)
+        if first_pos in ("scaffold", "bootstrap") and not _has_flag(fwd, "--vault"):
+            sub_m = _find_flag_value(fwd, "--machines") if first_pos == "bootstrap" else None
+            eff_m = sub_m if sub_m is not None else (exp_m if first_pos == "bootstrap" else None)
+            ns = argparse.Namespace(vault=None, config=None, machines=eff_m)
+            ctx = _resolve_context(ns)
+            vroot, _, resolved_m = _ctx_paths(ns, ctx)
+            fwd.extend(["--vault", str(vroot)])
+            if first_pos == "bootstrap" and not _has_flag(fwd, "--machines") and resolved_m is not None:
+                fwd.extend(["--machines", str(resolved_m)])
+        return fwd
+    if command == "config":
+        pos, fwd = _positionals(rest, ("--machines",)), list(rest)
+        if not pos:
+            fwd = [_ctx_target()[0], *fwd]
+        else:
+            _reject_globals(command, exp_targets)
+        return _with_machines(fwd)
+    if command in ("lint", "index", "review"):
+        pos, fwd = _positionals(rest, ("--machines", "--wisdom") if command == "lint" else ("--machines",)), list(rest)
+        if not pos:
+            cfg_str, vroot = _ctx_target()
+            extra = [str(vroot / "Projects.md")] if command == "index" else ([str(vroot / "Pending review.md")] if command == "review" and not _has_flag(fwd, "--json-queue") else [])
+            fwd = [cfg_str, str(vroot / "projects"), *extra, *fwd]
+        else:
+            _reject_globals(command, exp_targets)
+        return _with_machines(fwd)
+    if command == "refresh":
+        pos, fwd = _positionals(rest, ("--machines", "--repo", "--date"), multi_flags=("--inspected",)), list(rest)
+        if len(pos) <= 1 and (exp_targets or len(pos) == 1):
+            cfg_str, vroot = _ctx_target()
+            if len(pos) == 1 and not Path(pos[0]).expanduser().exists() and (vroot / pos[0]).exists():
+                fwd[fwd.index(pos[0])] = str(vroot / pos[0])
+            fwd = [cfg_str, *fwd]
+        elif len(pos) >= 2:
+            _reject_globals(command, exp_targets)
+        return _with_machines(fwd)
+    if command == "pick":
+        pos, fwd = _positionals(rest, ("--machines", "--depth", "--id", "--path", "--cwd")), list(rest)
+        if pos and pos[0] in ("list", "map", "resolve"):
+            fwd.insert(fwd.index(pos[0]) + 1, _ctx_target()[0]) if len(pos) == 1 else _reject_globals(command, exp_targets)
+            return _with_machines(fwd)
+        _reject_globals(command, exp_all)
+        return fwd
+    if command == "migrate":
+        pos, fwd = _positionals(rest, ("--machines", "--repo", "--projects", "--card")), list(rest)
+        if len(pos) == 1:
+            cfg_str, vroot = _ctx_target()
+            fwd = [cfg_str, *fwd, *([] if _has_flag(fwd, "--projects") else ["--projects", str(vroot / "projects")])]
+        else:
+            _reject_globals(command, exp_targets)
+        return _with_machines(fwd)
+    _reject_globals(command, exp_all)
+    return list(rest)
+
+
+def _is_config_or_vault_arg(raw: str) -> bool:
+    return raw.lower().endswith(".toml") or (not raw.lower().endswith(".md") and Path(raw).expanduser().is_dir())
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_utf8_stdio()
+    parser = build_parser()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if (passthrough := _extract_passthrough(raw_argv)) is not None:
+        global_tokens, command, rest = passthrough
+        global_parser = argparse.ArgumentParser(prog="brain", add_help=False)
+        _add_vault_globals(global_parser)
+        global_args = global_parser.parse_args(global_tokens)
+        module_name, prefix_args, _ = _PASSTHROUGH_SCRIPTS[command]
+        try:
+            forwarded = _apply_passthrough_globals(command, rest, global_args)
+        except ValueError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 2
+        return _dispatch_script(module_name, forwarded, prefix_args=prefix_args)
+
+    args = parser.parse_args(raw_argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+
+    try:
+        if args.command == "search":
+            vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
+            _emit_json(search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
+                                    repo=args.repo, note_type=args.note_type, limit=args.limit,
+                                    check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend))
+            return 0
+
+        if args.command == "brief":
+            active_cwd = Path.cwd()
+            ctx = _resolve_context(args, cwd=active_cwd)
+            vault, cfg, machines = _ctx_paths(args, ctx)
+            brief = build_brief(vault, query=" ".join(args.query) if args.query else None, config_path=cfg,
+                                machines_path=machines, repo=args.repo, project=args.project,
+                                matched_repo_id=ctx["matched_repo_id"], matched_repo_path=ctx["matched_repo_path"],
+                                cwd=active_cwd, note_type=args.note_type, limit=args.limit,
+                                check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend)
+            print(_format_brief_text(brief)) if args.text else _emit_json(brief)
+            return 0
+
+        if args.command == "projects":
+            vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
+            _emit_json(list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness))
+            return 0
+
+        if args.command == "read":
+            vault, _, _ = _ctx_paths(args, _resolve_context(args))
+            result = read_note(vault, args.path, offset=args.offset, max_chars=args.max_chars)
+            sys.stdout.write(result["content"]) if args.raw else _emit_json(result)
+            return 0
+
+        if args.command == "check":
+            exp_m = getattr(args, "machines", None)
+            if args.projects is not None or (args.notes and _is_config_or_vault_arg(args.notes[0]) and len(args.notes) > 1):
+                if args.notes:
+                    fwd = list(args.notes)
+                else:
+                    ctx = _resolve_context(args)
+                    vroot, cfg_p, _ = _ctx_paths(args, ctx)
+                    fwd = [str(cfg_p or vroot)]
+                if exp_m is not None:
+                    _validate_global_flag_val("--machines", exp_m)
+                    fwd.extend(["--machines", str(Path(exp_m).expanduser())])
+                if args.projects:
+                    fwd.extend(["--projects", str(args.projects)])
+                if args.repo:
+                    fwd.extend(["--repo", args.repo])
+                return _dispatch_script("sources", fwd)
+
+            if len(args.notes) == 1 and _is_config_or_vault_arg(args.notes[0]):
+                ctx = config_mod.resolve_runtime_context(vault=getattr(args, "vault", None), config=args.notes[0],
+                                                         machines=exp_m, cwd=Path.cwd())
+                vault, cfg, machines, note_list = *_ctx_paths(args, ctx, explicit=True), None
+            else:
+                vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
+                note_list = args.notes or None
+
+            report = check_sources(vault, config_path=cfg, machines_path=machines, notes=note_list, repo=args.repo)
+            _emit_json(report)
+            return 2 if report.get("state") == "unavailable_without_pyyaml" else int(
+                any(r["state"] != "no_tracked_source_change_detected" for r in report["results"]))
+
+        if args.command == "status":
+            ctx = _resolve_context(args)
+            vault, cfg, machines = _ctx_paths(args, ctx)
+            payload = list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness)
+            sp_err = False
+            if sp_target := (args.project or (str(ctx["matched_repo_path"]) if ctx["matched_repo_path"] is not None else None)):
+                payload["savepoint"], sp_err = savepoint_status(vault, sp_target, config_path=cfg, machines_path=machines, brief=True)
+            _emit_json(payload)
+            return 1 if sp_err else 0
+
+        if args.command == "mcp":
+            vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
+            return serve_mcp(vault, config_path=cfg, machines_path=machines)
+
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 2
+
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

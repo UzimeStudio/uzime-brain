@@ -22,7 +22,14 @@ class FirstRunWelcomeTests(unittest.TestCase):
     def test_welcome_is_conditional_on_the_file_setup_creates(self):
         self.assertIn('If `vault/vault.toml` does not exist', self.welcome)
         self.assertIn('Once `vault/vault.toml` exists, do not greet this way', self.welcome)
+        self.assertIn('~/.config/uzime-brain/machines.toml', self.welcome)
+        self.assertIn('$UZIME_BRAIN_MACHINES', self.welcome)
+        self.assertIn('$UZIME_BRAIN_VAULT', self.welcome)
         self.assertIn("'vault.toml'", read('core/scripts/setup.py').replace('"', "'"))
+
+    def test_entry_routes_translate_and_independent_v2_vaults(self):
+        self.assertIn('core/skills/translate/SKILL.md', self.entry)
+        self.assertIn('~/.config/uzime-brain/machines.toml', self.entry.splitlines()[0])
 
     def test_welcome_offers_setup_in_one_question_and_never_starts_it_unasked(self):
         for phrase in ('Check only that, with no other tool call', 'Start Setup now?', 'A yes is the explicit request Setup needs',
@@ -45,6 +52,7 @@ class FirstRunWelcomeTests(unittest.TestCase):
         step = readme[readme.index('**2. Tell Brain'):readme.index('**3. Import')]
         self.assertIn('ask the agent to greet you and offer Setup', step)
         self.assertIn('CLAUDE.md', step)
+        self.assertIn('~/.config/uzime-brain/machines.toml', step)
 
 
 class WorkingFolderTests(unittest.TestCase):

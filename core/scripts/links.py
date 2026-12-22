@@ -8,33 +8,42 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
+_SCRIPTS = str(Path(__file__).resolve().parent)
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+from _common import SKIP_DIRS, _scan_error, configure_utf8_stdio, is_link, split_frontmatter_raw
 
 WIKI = re.compile(r'!?\[\[([^\]\n]+)\]\]')
 
 
-def scan_error(error):
-    raise error
+def _build_parser():
+    parser = MarkdownIt('commonmark')
+    validate = parser.validateLink
+    parser.validateLink = lambda target: target.lower().startswith('file:') or validate(target)
+    return parser
+
+
+_PARSER = _build_parser()
 
 
 def files_in(root):
     files = []
-    for directory, dirs, names in os.walk(root, onerror=scan_error):
-        dirs[:] = sorted(name for name in dirs if not name.startswith('.') and name not in ('node_modules', '__pycache__')
-                         and not (Path(directory) / name).is_symlink())
-        files.extend(Path(directory) / name for name in sorted(names) if not name.startswith('.'))
+    for directory, dirs, names in os.walk(root, onerror=_scan_error):
+        current = Path(directory)
+        dirs[:] = sorted(
+            name for name in dirs
+            if not name.startswith('.') and name not in SKIP_DIRS and not is_link(current / name)
+        )
+        files.extend(current / name for name in sorted(names) if not name.startswith('.'))
     return files
 
 
 def destinations(text):
-    lines = text.splitlines(keepends=True)
-    if lines and lines[0].strip() == '---':
-        end = next((i for i in range(1, len(lines)) if lines[i].strip() == '---'), None)
-        if end is not None:
-            lines[:end + 1] = ['\n'] * (end + 1)
-    parser = MarkdownIt('commonmark')
-    validate = parser.validateLink
-    parser.validateLink = lambda target: target.lower().startswith('file:') or validate(target)
-    for block in parser.parse(''.join(lines)):
+    raw_yaml, body, end = split_frontmatter_raw(text, strict=False)
+    if raw_yaml is not None:
+        text = '\n' * end + body
+    for block in _PARSER.parse(text):
         if block.type != 'inline':
             continue
         line = block.map[0] + 1
@@ -107,7 +116,7 @@ def check_links(root):
     for note in notes:
         record = {'note': note.relative_to(root).as_posix()}
         try:
-            if note.is_symlink():
+            if is_link(note):
                 raise ValueError('symlinked notes are not inspected')
             text = note.read_text(encoding='utf-8-sig')
             for target, wiki, line in destinations(text):
@@ -119,16 +128,17 @@ def check_links(root):
     return {'checked_notes': len(notes), 'findings': findings}
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Read-only local Markdown and Obsidian target checks')
     parser.add_argument('root', type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         report = check_links(args.root)
     except (OSError, ValueError) as error:
         print(f'Cannot inspect links: {error}', file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
     return int(bool(report['findings']))
 
 

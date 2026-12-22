@@ -30,6 +30,7 @@ class TranslateSkillTests(unittest.TestCase):
         key = re.search(r'`(\w+_language)` in `vault/vault.toml`', resolve).group(1)
         template = tomllib.loads((ROOT / 'core/templates/vault.toml').read_text(encoding='utf-8'))
         self.assertIn(key, template['preferences'])
+        self.assertIn('`brain.toml`', resolve)
         self.assertIn('ask once', resolve)
 
     def test_identifiers_and_technical_text_stay_unchanged(self):
@@ -63,6 +64,8 @@ class TranslateSkillTests(unittest.TestCase):
     def test_the_readme_routes_translation_requests_to_the_skill(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
         self.assertIn('[Translate](core/skills/translate/SKILL.md)', readme)
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('core/skills/translate/SKILL.md', agents)
 
     def test_links_resolve(self):
         for target in re.findall(r'\]\((\.\./[^)#]+)\)', SKILL):

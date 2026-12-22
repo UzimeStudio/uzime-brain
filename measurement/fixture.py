@@ -18,13 +18,16 @@ import yaml
 HERE = Path(__file__).resolve().parent
 PRODUCT = HERE.parent
 SCRIPTS = PRODUCT / 'core/scripts'
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+from _common import configure_utf8_stdio  # noqa: E402
 COMPILED = ('Shelf - Overview.md', 'Shelf - Checkout flow.md', 'Shelf - Returns and fees.md')
 NOTE_IDS = {'overview': COMPILED[0], 'checkout': COMPILED[1], 'returns': COMPILED[2]}
 SCENARIO = ['checked out 978-1 due day 15', 'returned 978-1 fee 125 cents', 'refused: member m3 is not active']
 
 
 def run(command, cwd=None, env=None):
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
     if result.returncode:
         raise RuntimeError(f'Command failed: {" ".join(map(str, command))}\n{result.stderr.strip()}\n{result.stdout.strip()}')
     return result.stdout
@@ -239,11 +242,12 @@ def build_case(destination, case_id):
     return sandbox
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Create the isolated Shelf fixture, optionally with one case applied')
     parser.add_argument('destination', type=Path)
     parser.add_argument('--case', help='apply this case id from cases.json after the baseline commit')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         sandbox = build_case(args.destination, args.case) if args.case else build(args.destination)
     except ValueError as error:
@@ -254,7 +258,7 @@ def main():
         return 1
     print(json.dumps({'root': str(sandbox['root']), 'repository': str(sandbox['repo'].path), 'config': str(sandbox['config']),
                       'source_commit': sandbox['baseline'], 'case': args.case,
-                      'notes': {key: str(path) for key, path in sandbox['notes'].items()}}, indent=2, sort_keys=True))
+                      'notes': {key: str(path) for key, path in sandbox['notes'].items()}}, indent=2, ensure_ascii=False, sort_keys=True))
     return 0
 
 

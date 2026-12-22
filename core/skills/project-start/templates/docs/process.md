@@ -9,7 +9,7 @@ follow its stage by hand from this file.
 | | lite | strict |
 |---|---|---|
 | For | One person, low risk | Teams, critical systems |
-| Start new behavior with | `/new-feature` (runs the stages and stops at each gate) | `/feature-analyze`, then one stage command per role, each in its own session |
+| Start new behavior with | `/build-feature` (sizes the change and runs the stages, stopping at each gate) | `/build-feature` with each role in its own session, plus isolated `/brain-review` |
 | Clarifying questions before the spec | Folded into the spec draft, except in a sensitive area | Asked and answered first |
 | Human gates | Spec approval (a quick yes or no), plan approval, triage, ship | The same four, each with full records |
 | Review | Independent: a separate session or the read-only reviewer | Independent, and every role in its own session |
@@ -44,17 +44,16 @@ the files it wrote, by name, on that branch when its gate closes, so the next se
 
 | Stage | Command | Entry check | Gate | Writes |
 |---|---|---|---|---|
-| ANALYZE | `/feature-analyze "<request>"` | No open spec for the same work; otherwise resume it | Spec approval | Spec with `Status: Approved` |
-| PLAN | `/feature-plan <number>` | Spec is `Approved` (or `In progress` when revising) | Plan approval | Plan with `Status: Approved` and `Approved by / on: <name>, <date>` |
-| BUILD | `/feature-build <number>` | The plan's approval line names a person and a date | none; a deviation from the plan stops the build | Spec `In progress`, commits, `Build evidence` in the plan |
-| REVIEW | `/feature-review <number>` | Commits exist for an `In progress` spec | none; findings go to triage | A findings report; changes nothing |
-| TRIAGE | the person | A findings report exists | Each finding: real, noise, defer or investigate | `Triage` table in the plan |
-| FIX | `/feature-build <number>` | Triage marked at least one finding real | none | One commit per finding, tagged `[plan <number>/fix-<round>]`; Build evidence |
-| VERIFY | `/feature-verify <number>`, never in the session that built or fixed the change | The last required review round is triaged and no real finding is open | none | The Proven by column of the plan's Criterion ↔ proof map |
+| ANALYZE | `/build-feature "<request>"` (ANALYZE) | No open spec for the same work; otherwise resume it | Spec approval | Spec with `Status: Approved` |
+| PLAN | `/build-feature <number>` (PLAN) | Spec is `Approved` (or `In progress` when revising) | Plan approval | Plan with `Status: Approved` and `Approved by / on: <name>, <date>` |
+| BUILD | `/build-feature <number>` (BUILD) | The plan's approval line names a person and a date | none; a deviation from the plan stops the build | Spec `In progress`, commits, `Build evidence` in the plan |
+| REVIEW | `/brain-review` | Commits exist for an `In progress` spec | none; findings go to triage | A findings report; changes nothing |
+| TRIAGE | the person | A findings report exists | Each finding: real (or fix), noise (or ignore), defer or investigate | `Triage` table in the plan |
+| FIX | `/build-feature <number>` (FIX) | Triage marked at least one finding real (or fix) | none | One commit per finding, tagged `[plan <number>/fix-<round>]`; Build evidence |
+| VERIFY | `/brain-review`, never in the session that built or fixed the change | The last required review round is triaged and no real finding is open | none | Proof report; `/build-feature` copies it into the Proven by column of the plan's Criterion ↔ proof map after triage |
 | SHIP | the person | Every criterion proven or moved out | Ship decision: the person ticks the proven criteria | Spec moved to `specs/done/` with `Status: Shipped` |
 
-`/new-feature "<request>"` chains these stages in lite mode and stops at the four gates. In strict mode
-it refuses and points to `/feature-analyze`. If no mode is set, it stops and points to Project Start.
+`/build-feature "<request>"` classifies the change (Trivial, Small, or Large / SA-n) and chains these stages in lite mode, stopping at the human gates. In strict mode each role runs in its own session and stops after its stage gate. If no mode is set, it runs adaptively or points to Project Start.
 
 ## Gates
 
@@ -76,18 +75,18 @@ These names and values stay in English in every language, because agents and che
 | Mini-spec | `Source:`, `Supersedes:` | The request it comes from (required); the shipped `NNNN/AC-x` it replaces (optional) |
 | Plan | `Status:` | `Awaiting approval` → `Approved` (person) → `Superseded` (when a new plan replaces it). A revised plan goes back to `Awaiting approval`; a change during the build is an amendment instead |
 | Plan | `Approved by / on:` | `—` until the person approves, then `<name>, <YYYY-MM-DD>`; reset to `—` whenever the plan is revised |
-| Plan, Triage table | `Severity`, `Verdict`, `Fixed in` | Severity from the review (Critical, High, Medium, Low, Info); verdict from the person (real, noise, defer, investigate); the fixing commit for a real finding |
+| Plan, Triage table | `Severity`, `Verdict`, `Fixed in` | Severity from the review (Critical, High, Medium, Low, Info); verdict from the person (`real` / `fix`, `noise` / `ignore`, `defer`, `investigate`, where `fix` is an alias for `real` and `ignore` for `noise`); the fixing commit for a `real` or `fix` finding |
 | Decision record | `Status:` | `Proposed` → `Accepted`, later `Superseded by NNNN` |
 
 ## Review, triage and fix rounds
 
-- Review is independent: in Claude Code the `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
+- Review is independent: in Claude Code, Codex and Cursor the read-only `brain-reviewer` agent, which has no editing tools; elsewhere a new session that reads the spec, the plan and the diff, not the builder's conversation.
 - The review report goes into the plan's Triage table under a new `Review round <n>` heading, one row per finding with its severity. The person's verdict is written in the same row before any fix; a session that finds a round without verdicts asks for them first.
 - Findings are ordered by severity and quoted as they are; "clean" is a valid verdict.
-- The person triages: real (fixed in a fix round), noise (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first, then the person records a final verdict before ship).
+- The person triages: real or fix (fixed in a fix round), noise or ignore (rejected with a written reason), defer (recorded in `specs/backlog.md`), investigate (QA reproduces it first, then the person records a final verdict before ship).
 - After a fix round that dealt with a finding rated Medium or above, review again; a round with only Low or Info findings, or that changes documentation only, goes on to VERIFY.
 - After three fix rounds, stop changing code and decide with the person whether the code, the plan or the spec is wrong.
-- In lite mode, outside sensitive areas, the independent review may also verify on a clean verdict: it adds the criterion ↔ proof table to its report instead of writing it. After the person confirms the verdict at triage, the session running `/new-feature` copies the table into the plan; copying is not verifying. It never saves a gate.
+- In lite mode, outside sensitive areas, the independent review may also verify on a clean verdict: it adds the criterion ↔ proof table to its report instead of writing it. After the person confirms the verdict at triage, the session running `/build-feature` copies the table into the plan; copying is not verifying. It never saves a gate.
 - Verification is independent too: the session that built or fixed the change never verifies it. In a sensitive area VERIFY runs in its own session, because breaking a criterion on purpose needs a writable temporary copy.
 
 ## Ship
@@ -97,7 +96,7 @@ These names and values stay in English in every language, because agents and che
 
 ## Change requests
 
-`/change-request "<request>"` sorts a request in this order:
+`/build-feature "<request>"` sorts a change request in this order:
 
 1. Does it describe behavior that differs from what was agreed? It is a defect: `/fix-bug`.
 2. Does an acceptance criterion change or appear? It is a change: a mini-spec (`specs/TEMPLATE-mini.md`) through the same stages.
@@ -109,7 +108,7 @@ These names and values stay in English in every language, because agents and che
 `/fix-bug "<report>"`: no fix before a test that fails for the reported reason. Then the smallest fix,
 the test turning green, an independent review, and the test staying for good. A defect needs no spec
 or plan: the report and its reproduction test are its record. Its review runs with
-`/feature-review fix/<report id>` against the report, the test and the diff; its findings and the
+`/brain-review` against the report, the test and the diff; its findings and the
 person's verdicts go into the pull request description, and the merge is its ship. A fix that changes
 agreed behavior is a change request instead.
 
@@ -139,7 +138,7 @@ states the spec lists, outside the repository, and shows them at the ship gate.
 | The spec changes during work | Update the spec, write a delta plan, get it approved, then continue. |
 | Something is ambiguous, or docs and code disagree | Stop. Show both sides, the options with their costs and a recommendation. Write the decision where it belongs before any code. |
 | The machine cannot run a step | Show the output, the options and a recommendation; the person decides; record it. |
-| The session lost track | Write `specs/plans/<number>-handoff.md` with what is done (with proof), in progress, next and open. A new session continues from it and deletes it. |
+| The session lost track | Write a savepoint handoff note in `.brain-local/savepoints/` (or the project's vault `savepoints/` folder, never inside `specs/plans/`) with what is done (with proof), in progress, next and open. A new session verifies live state and continues from it. |
 | Something must be undone | Revert; never rewrite shared history. |
 
 ## Numbering

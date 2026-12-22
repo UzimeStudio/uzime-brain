@@ -2,11 +2,28 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / 'core/scripts'
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import _common  # noqa: E402
+import mcp as mcp_mod  # noqa: E402
+
 HEADING = re.compile(r'^## \[(?:Unreleased|\d+\.\d+\.\d+)\](?: - \d{4}-\d{2}-\d{2})?$')
+BINARY_SUFFIXES = frozenset({'.png', '.jpg', '.jpeg', '.gif', '.ico', '.pdf'})
+REMOVED_V01_SKILLS = (
+    'new-feature',
+    'feature-analyze',
+    'feature-plan',
+    'feature-build',
+    'feature-review',
+    'feature-verify',
+    'change-request',
+)
 
 
 class ReleaseDocsTests(unittest.TestCase):
@@ -32,13 +49,83 @@ class ReleaseDocsTests(unittest.TestCase):
     def test_notice_keeps_the_adapted_licence(self):
         notice = (ROOT / 'NOTICE').read_text(encoding='utf-8')
         for phrase in ('Copyright (c) 2026 Engin Demiroğ', 'Permission is hereby granted', 'core/skills/project-start',
-                       'github.com/engindemirog/ai-native-engineering-workspace'):
+                       'github.com/engindemirog/ai-native-engineering-workspace',
+                       'build-feature', 'brain-review', 'fix-bug'):
             self.assertIn(phrase, notice)
+        for old_skill in REMOVED_V01_SKILLS:
+            self.assertNotIn(old_skill, notice)
         self.assertIn('href="NOTICE"', (ROOT / 'README.md').read_text(encoding='utf-8'))
+
+    def test_tracked_text_files_use_strict_lf_without_bom_and_gitattributes_enforces_lf(self):
+        gitattributes = ROOT / '.gitattributes'
+        self.assertTrue(gitattributes.is_file(), '.gitattributes must exist')
+        ga_text = gitattributes.read_text(encoding='utf-8')
+        self.assertIn('* text=auto eol=lf', ga_text)
+
+        tracked = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertTrue(tracked)
+        for name in tracked:
+            path = ROOT / name
+            if not path.is_file() or path.suffix.lower() in BINARY_SUFFIXES:
+                continue
+            raw = path.read_bytes()
+            self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), f'{name} starts with UTF-8 BOM')
+            self.assertFalse(raw.startswith((b'\xff\xfe', b'\xfe\xff')), f'{name} starts with UTF-16 BOM')
+            self.assertNotIn(b'\r', raw, f'{name} contains CR (\\r) line endings')
+
+    def test_cross_file_version_parity(self):
+        pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        project = pyproject['project']
+        version = project['version']
+        self.assertEqual(version, '0.2.0')
+        self.assertEqual(project.get('license'), 'MIT')
+        self.assertEqual(project.get('urls', {}).get('Homepage'), 'https://github.com/UzimeStudio/uzime-brain')
+
+        self.assertEqual(mcp_mod.SERVER_INFO['version'], version)
+        if hasattr(_common, '__version__'):
+            self.assertEqual(_common.__version__, version)
+
+        plugin = json.loads((ROOT / '.claude-plugin/plugin.json').read_text(encoding='utf-8'))
+        self.assertEqual(plugin['version'], version)
+
+        marketplace = json.loads((ROOT / '.claude-plugin/marketplace.json').read_text(encoding='utf-8'))
+        self.assertEqual(marketplace['metadata']['version'], version)
+        self.assertEqual(marketplace['plugins'][0]['version'], version)
+
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        self.assertIn(f'alt="Release: {version}"', readme)
+        self.assertIn(f'release-{version}-', readme)
+        self.assertIn(f'Brain {version} ', readme)
+        self.assertIn(f'| {version} (', readme)
+
+    def test_direct_dependencies_match_between_pyproject_and_requirements(self):
+        pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+        deps = pyproject['project']['dependencies']
+        req_lines = [
+            line.strip() for line in (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        ]
+        pinned = {}
+        for line in req_lines:
+            m = re.fullmatch(r'([A-Za-z0-9_.-]+)==(\d+(?:\.\d+)*)', line)
+            self.assertIsNotNone(m, f'unpinned line in requirements.txt: {line!r}')
+            norm = re.sub(r'[-_.]+', '-', m.group(1)).lower()
+            pinned[norm] = tuple(int(p) for p in m.group(2).split('.'))
+
+        for spec in deps:
+            m = re.fullmatch(r'([A-Za-z0-9_.-]+)>=(\d+(?:\.\d+)*),<(\d+(?:\.\d+)*)', spec.replace(' ', ''))
+            self.assertIsNotNone(m, f'unexpected dependency specifier in pyproject.toml: {spec!r}')
+            norm = re.sub(r'[-_.]+', '-', m.group(1)).lower()
+            self.assertIn(norm, pinned, f'{m.group(1)} missing from requirements.txt')
+            low = tuple(int(p) for p in m.group(2).split('.'))
+            high = tuple(int(p) for p in m.group(3).split('.'))
+            ver = pinned[norm]
+            self.assertGreaterEqual(ver, low, f'{norm}=={ver} < {low}')
+            self.assertLess(ver[:len(high)], high, f'{norm}=={ver} >= {high}')
 
     def test_every_documented_tool_exists_and_is_in_the_readme_table(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-        scripts = sorted(path.name for path in (ROOT / 'core/scripts').glob('*.py'))
+        scripts = sorted(path.name for path in (ROOT / 'core/scripts').glob('*.py') if not path.name.startswith('_'))
         for name in scripts:
             self.assertIn(f'core/scripts/{name}', readme, name)
         for path in re.findall(r'`(core/scripts/[a-z_]+\.py)`', readme):
@@ -46,7 +133,7 @@ class ReleaseDocsTests(unittest.TestCase):
 
     def test_readme_commands_name_real_files(self):
         readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-        for path in re.findall(r'(?:cp|python) (core/(?:templates|scripts)/[\w.-]+)', readme):
+        for path in re.findall(r'(?:cp|python(?: -B)?) (core/(?:templates|scripts)/[\w.-]+)', readme):
             self.assertTrue((ROOT / path).is_file(), path)
         self.assertIn('requirements.txt', readme)
         self.assertTrue((ROOT / 'requirements.txt').is_file())

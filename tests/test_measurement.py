@@ -149,6 +149,50 @@ class DetectionTests(unittest.TestCase):
         unknown = subprocess.run([sys.executable, '-B', str(MEASUREMENT / 'detect.py'), '--case', 'D99'], capture_output=True, text=True)
         self.assertEqual(unknown.returncode, 2)
 
+    def test_non_ascii_temp_with_pythonutf8_disabled_and_cp1252(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            turkish_tmp = base / 'Çağrı-Şirket-İğne'
+            turkish_tmp.mkdir()
+            fake_home = base / 'isolated-home'
+            fake_home.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith('UZIME_BRAIN_')}
+            env.update(
+                {
+                    'HOME': str(fake_home),
+                    'USERPROFILE': str(fake_home),
+                    'TEMP': str(turkish_tmp),
+                    'TMP': str(turkish_tmp),
+                    'TMPDIR': str(turkish_tmp),
+                    'PYTHONUTF8': '0',
+                    'PYTHONIOENCODING': 'cp1252',
+                }
+            )
+            detect_res = subprocess.run(
+                [sys.executable, '-B', str(MEASUREMENT / 'detect.py'), '--case', 'D01'],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+            )
+            self.assertEqual(detect_res.returncode, 0, detect_res.stderr)
+            report = json.loads(detect_res.stdout)
+            self.assertEqual({row['case'] for row in report['rows']}, {'D01'})
+            self.assertEqual(report['summary']['disagree'], 0)
+
+            fx_dest = turkish_tmp / 'fx-Çağrı'
+            fx_res = subprocess.run(
+                [sys.executable, '-B', str(MEASUREMENT / 'fixture.py'), str(fx_dest), '--case', 'D01'],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+            )
+            self.assertEqual(fx_res.returncode, 0, fx_res.stderr)
+            self.assertIn('Çağrı-Şirket-İğne', json.loads(fx_res.stdout)['root'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -99,5 +99,5 @@ templates the answers go into are in [templates](../templates/AGENTS.md).
 ## 14. Working mode
 
 - **Asks:** lite or strict.
-- **Recommend:** lite for one person and low risk; strict for a team, a critical system or an audit requirement. Say what each changes, using docs/process.md (Modes): in lite, `/new-feature` runs the stages and stops at the four gates; in strict, every stage is its own command and session.
+- **Recommend:** lite for one person and low risk; strict for a team, a critical system or an audit requirement. Say what each changes, using docs/process.md (Modes): in lite, `/build-feature` chains the stages and stops at the human gates; in strict, each role runs in its own session with `/build-feature` and isolated `/brain-review`.
 - **Writes to:** the `Mode:` line in `AGENTS.md`.

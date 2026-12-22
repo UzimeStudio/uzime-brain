@@ -1,5 +1,0 @@
-interface:
-  display_name: "Change request"
-  short_description: "Sort a change into defect, change or small change"
-policy:
-  allow_implicit_invocation: true

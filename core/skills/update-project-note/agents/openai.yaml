@@ -1,2 +1,5 @@
+interface:
+  display_name: "Update project note"
+  short_description: "Update source-backed notes and refresh verification baselines"
 policy:
   allow_implicit_invocation: true

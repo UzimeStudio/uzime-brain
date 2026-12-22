@@ -75,6 +75,7 @@ class PackageTests(unittest.TestCase):
         for helper in sorted((FOLDER / 'references').glob('*.md')):
             self.assertIn(f'references/{helper.name}', skill, helper.name)
         self.assertIn('templates/AGENTS.md', skill)
+        self.assertIn('templates/quick/AGENTS.md', skill)
 
 
 class InterviewTests(unittest.TestCase):
@@ -186,8 +187,7 @@ class TemplateTests(unittest.TestCase):
 
     def test_process_names_every_command_mode_and_gate(self):
         process = read(TEMPLATES / 'docs/process.md')
-        for command in ('/new-feature', '/feature-analyze', '/feature-plan', '/feature-build', '/feature-review', '/feature-verify',
-                        '/change-request', '/fix-bug'):
+        for command in ('/build-feature', '/brain-review', '/fix-bug'):
             self.assertIn(f'`{command}', process, command)
         for phrase in ('| lite | strict |', 'One decision per message', 'Sensitive areas', 'When things go wrong', 'brain-reviewer'):
             self.assertIn(phrase, process)
@@ -223,6 +223,19 @@ class TemplateTests(unittest.TestCase):
         for phrase in ('BR-1', 'INV-1', 'SA-1', '- none'):
             self.assertIn(phrase, domain)
 
+    def test_quick_start_templates_are_concise_and_self_contained(self):
+        quick = TEMPLATES / 'quick'
+        agents = read(quick / 'AGENTS.md')
+        self.assertLessEqual(len(agents.splitlines()), 42)
+        self.assertEqual(set(LINK.findall(agents)), {'docs/architecture.md', 'specs/backlog.md'})
+        self.assertEqual(read(quick / 'CLAUDE.md').strip(), '@AGENTS.md')
+        arch = read(quick / 'docs/architecture.md')
+        for item in ('## Stack and overview', '## Business rules and invariants', '## Sensitive areas',
+                     'SA-1', '- none', '## Known traps', '## Verification', 'VERIFY_COMMAND'):
+            self.assertIn(item, arch)
+        self.assertTrue((quick / 'specs/backlog.md').is_file())
+        self.assertTrue((quick / 'specs/TEMPLATE.md').is_file())
+
 
 class ReportTests(unittest.TestCase):
     def test_report_has_every_part_and_the_mode_specific_next_line(self):
@@ -241,7 +254,7 @@ class ReportTests(unittest.TestCase):
         report = read(FOLDER / 'references/report.md')
         process_commands = set(re.findall(r'`/([a-z-]+)', read(TEMPLATES / 'docs/process.md')))
         named = set(re.findall(r'Next: /([a-z-]+)', report))
-        self.assertEqual(named, {'new-feature', 'feature-analyze'})
+        self.assertEqual(named, {'build-feature'})
         self.assertLessEqual(named, process_commands)
 
     def test_process_defines_every_field_value_the_templates_use(self):

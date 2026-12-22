@@ -3,13 +3,13 @@
 Use the existing Brain tools; do not add another freshness definition. Resolve command paths from the explicit Brain checkout, never from a guessed current directory. In commands below replace `BRAIN`, `CONFIG`, `PROJECT_ROOT` and `VAULT` with the actual approved paths; `PROJECT_ROOT` here is the imported note directory, not the source repository.
 
 ```text
-python BRAIN/core/scripts/config.py CONFIG
-python BRAIN/core/scripts/lint.py CONFIG PROJECT_ROOT
+python BRAIN/core/scripts/config.py CONFIG [--machines MACHINES]
+python BRAIN/core/scripts/lint.py CONFIG PROJECT_ROOT [--machines MACHINES]
 python BRAIN/core/scripts/links.py VAULT
-python BRAIN/core/scripts/sources.py CONFIG APPROVED_SOURCE_BACKED_NOTE
+python BRAIN/core/scripts/sources.py CONFIG APPROVED_SOURCE_BACKED_NOTE [--machines MACHINES]
 ```
 
-Run the source command only for imported source-backed cards/compiled notes. It can take several selected note paths; do not scan unrelated notes. Link lint uses the selected root as its boundary: project lint can flag valid links to another vault area. Confirm these with the vault-root checker and report the scope difference rather than rewriting a valid link merely to silence the narrower check.
+Pass `--machines MACHINES` only when `CONFIG` is a v2 `brain.toml` with a non-default `machines.toml` path (never with v1 `vault.toml`). Run the source command only for imported source-backed cards/compiled notes. It can take several selected note paths; do not scan unrelated notes. Link lint uses the selected root as its boundary: `lint.py` permits symmetric `projects <-> wisdom` links when sibling `wisdom/` exists, while links to other vault areas (such as `areas/` or `Vault Map.md`) can still be flagged by narrower project-root lint. Confirm those with the vault-root checker (`links.py VAULT`) and report the scope difference rather than rewriting a valid link merely to silence the narrower check.
 
 ## Evidence and permissions
 

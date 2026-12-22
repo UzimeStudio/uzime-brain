@@ -11,7 +11,7 @@ authority: a translation is a reading aid at a point in time, never a second cop
 ## Resolve the request
 
 - **Source:** the file, note or section the developer names. If more than one file could match, or the scope is a folder or several files, list what you would translate and ask once. Read only that source.
-- **Target language:** from the request; otherwise `reading_language` in `vault/vault.toml` when Brain is set up; otherwise ask once. If the source is already in the target language, say so and stop.
+- **Target language:** from the request; otherwise `reading_language` in `vault/vault.toml` (or the active v2 `brain.toml`) when Brain is set up; otherwise ask once. If the source is already in the target language, say so and stop.
 
 ## Translate
 

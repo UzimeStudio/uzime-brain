@@ -7,9 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / 'core/scripts/install.py'
-SYMLINKS = unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+SYMLINKS = skip_without_symlinks
 NAMES = ('working-principles', 'no-code-comments', 'conventional-commits')
 
 
@@ -115,7 +118,6 @@ class SameFileTests(unittest.TestCase):
 
     def test_two_json_settings_into_a_new_file_both_land(self):
         settings = self.home / '.claude/settings.json'
-        first = {'id': 'attribution-commit', 'kind': 'json', 'target': settings}
         spec_path = self.base / 'json.toml'
         spec_path.write_text('schema_version = 1\n\n[[item]]\nid = "one"\nkind = "json"\ntarget = %s\n[item.set]\n"attribution.commit" = ""\n\n'
                              '[[item]]\nid = "two"\nkind = "json"\ntarget = %s\n[item.set]\n"attribution.pr" = ""\n'
@@ -126,7 +128,6 @@ class SameFileTests(unittest.TestCase):
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8')), {'attribution': {'commit': '', 'pr': ''}})
         self.assertEqual(self.run_install('rollback', '--state', self.state).returncode, 0)
         self.assertFalse(settings.exists())
-        del first
 
     def test_a_json_item_after_a_block_in_the_same_new_file_is_refused_not_corrupted(self):
         spec = self.spec({'id': 'rules', 'kind': 'block', 'target': self.target, 'source': self.sources['no-code-comments']})

@@ -16,7 +16,7 @@ python core/scripts/install.py plan /path/to/new-install.toml
 | `no-code-comments` | No | Write no code comments. A project choice: correct, informative comments are not harmful, this is for people who prefer none |
 | `conventional-commits` | No | Conventional Commits 1.0.0 messages. Useful when release tooling reads the format |
 
-The fragments are plain Markdown in `core/rules/`, each short on purpose: long instruction files add cost and did not significantly change task success in the one rigorous study found. The benefit of `working-principles` is unmeasured; the only measurement is small and not independent. Attribution of AI work in commits is **not** a rule here; it is a separate setting you choose (see [install](install.md)).
+The fragments are plain Markdown in `core/rules/`, each short on purpose: long instruction files add cost and did not significantly change task success in the one rigorous study found. The benefit of `working-principles` is unmeasured; the only measurement is small and not independent. That short coding-agent rule (`core/rules/principles.md`) is distinct from Brain's own repository operating principles in [working-principles.md](working-principles.md). Attribution of AI work in commits is **not** a rule here; it is a separate setting you choose (see [install](install.md)).
 
 ## How a choice becomes a change
 

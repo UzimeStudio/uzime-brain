@@ -318,7 +318,13 @@ The checks in testing.md are planned. Revisit after the first phase.
         self.assert_finding('unknown severity or verdict')
 
     def test_shipping_needs_every_verdict_and_every_fix(self):
-        for row in ('| Rounding is wrong | High |  |  | |', '| Rounding is wrong | High | real |  | |'):
+        for row in (
+            '| Rounding is wrong | High |  |  | |',
+            '| Rounding is wrong | High | real |  | |',
+            '| Rounding is wrong | High | real | — | |',
+            '| Rounding is wrong | High | fix |  | |',
+            '| Rounding is wrong | High | fix | — | |',
+        ):
             with self.subTest(row=row):
                 self.setUp()
                 self.plan(rows=row)
@@ -383,7 +389,7 @@ The checks in testing.md are planned. Revisit after the first phase.
         self.assertIn('Cannot check the workspace', result.stderr)
 
     def test_the_skills_run_the_check_before_the_report_and_the_ship_gate(self):
-        for name in ('project-start', 'feature-verify', 'new-feature'):
+        for name in ('project-start', 'build-feature'):
             text = (ROOT / f'core/skills/{name}/SKILL.md').read_text(encoding='utf-8')
             self.assertIn("workspace check", text, name)
             self.assertIn('`python <Brain>/core/scripts/workspace.py <project>`', text, name)

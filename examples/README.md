@@ -1,33 +1,62 @@
-# Runnable fictional example
+# Runnable fictional examples
 
-From a Brain checkout, install the pinned requirements, then choose a **new directory outside the product checkout**:
+Fictional repository, portable v2 vault, and configuration fixtures for testing Brain's Git staleness checks locally with zero model or network calls.
 
-```text
-python -m pip install -r requirements.txt
-python core/scripts/demo.py /absolute/path/to/new-brain-demo
+## 10-second live staleness demo
+
+Run an end-to-end check in an automatic temporary sandbox (initializes an isolated `repos/demo` Git repo, stamps the baseline commit into the compiled overview note, commits a one-line greeting edit in `app.py`, and verifies `sources.py` flips from `no_tracked_source_change_detected` to `review_needed`):
+
+```bash
+python -B core/scripts/demo.py --live-staleness --human
+# or, after installing with `python -m pip install -r requirements.txt -e .`:
+brain demo --live-staleness --human
 ```
 
-Use a path appropriate to your OS; the same command works on Linux, macOS and Windows. The destination must not already exist, including an empty directory or dangling symlink. The command never resets/reuses an existing sandbox. Use a different new directory for another run. This is an explicit example setup, not a real project importer or product installer.
+## Build a full disposable sandbox
 
-The command copies only fictional fixtures, initializes `repos/demo` as its own Git repository, commits the sample files using fixture-only identity, runs the greeting/blank-input checks, and records that actual commit and the UTC check date in the sandbox's compiled note. It does not use Brain's commit or populate the checked-in null baseline. Git signing/hooks are disabled for the fixture commit; line-ending normalization is pinned in the sandbox repo only. No global Git settings are written.
+Install the pinned dependencies and generate an inspectable sandbox at a **new path outside this checkout** (the destination must not already exist; `demo.py` never reuses or resets an existing folder and touches no global Git settings):
 
-It then runs the existing configuration, repo-map/link, vault-link and source checks. Successful JSON includes the actual `config`, `repository`, `note`, `source_commit` and check results. All paths and timestamps belong to this local sandbox. No network/model calls, credentials or personal repositories are used. A failure preserves partial output for inspection rather than deleting it.
+```bash
+python -m pip install -r requirements.txt -e .
+python -B core/scripts/demo.py /absolute/path/to/new-brain-demo
+```
+
+Generated layout:
 
 ```text
 new-brain-demo/
-  vault.toml
-  repos/demo/             independent Git repository with README.md and app.py
-  vault/projects/demo/    card, compiled overview and fictional written idea
+  vault.toml              single-machine v1 configuration fixture
+  machines.toml           local v2 machine mappings (default_vault = "vault")
+  repos/demo/             independent Git repository (README.md and app.py)
+  vault/brain.toml        portable v2 vault configuration
+  vault/projects/demo/    project card, compiled overview, and written note
+  vault/wisdom/decisions/ cross-project decision note (type: wisdom)
 ```
 
-Run the application using the repository path from the JSON:
+Run the sample CLI (`Hello, Ada!`; blank input exits with status `2`), then edit `repos/demo/app.py` to watch `brain check` or `sources.py` report `review_needed` (read-only — notes are never rewritten automatically):
 
-```text
+```bash
 python /absolute/path/to/new-brain-demo/repos/demo/app.py " Ada "
+
+# After editing repos/demo/app.py:
+brain --machines /absolute/path/to/new-brain-demo/machines.toml check
+python -B core/scripts/sources.py /absolute/path/to/new-brain-demo/vault.toml \
+  "/absolute/path/to/new-brain-demo/vault/projects/demo/compiled/Demo - Overview.md"
 ```
 
-Expected output: `Hello, Ada!`. Blank names exit with status `2`.
+## Checked-in configuration fixtures
 
-For a review signal, edit the sandbox's `repos/demo/app.py`, then run Brain's `sources.py` with the JSON `config` and `note` paths. It should return `review_needed`/exit `1`; do not regenerate the sandbox or advance the baseline to hide that change. The product checker remains read-only. Written notes are not automatically rewritten.
+- **Schema v2 (`examples/vault/brain.toml` and `examples/machines.toml`):** portable vault configuration paired with machine-local `default_vault = "vault"` and repository path mappings (`demo` mapped locally; `ledger` intentionally unmapped — reported as `unmapped_repositories` by `config.py` and `unmapped_repos` by `cli.py status` / `brain status`):
 
-The checked-in config, source directory and notes remain static unverified fixtures. Directly treating `examples/repos/demo` inside the product checkout as an independent repository remains invalid. Use the generated sandbox for a real Git baseline. Scripted fixture checks demonstrate the plumbing, not semantic correctness for real projects, successful agent import, or token savings.
+```bash
+python -B core/scripts/config.py examples/vault --machines examples/machines.toml
+python -B core/scripts/cli.py --machines examples/machines.toml status
+```
+
+- **Schema v1 (`examples/vault.toml`):** single-file configuration combining preferences and relative local repository paths:
+
+```bash
+python -B core/scripts/config.py examples/vault.toml
+```
+
+Checked-in `examples/repos/demo` is a static source folder inside the Brain checkout with no `.git` history or recorded commit baseline. Generate a `demo.py` sandbox outside the checkout whenever you want to run live Git commit-baseline checks.

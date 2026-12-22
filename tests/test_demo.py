@@ -8,6 +8,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _platform import skip_without_symlinks  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'core/scripts/demo.py'
 
@@ -82,7 +85,7 @@ class RunnableDemoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(config.read_text(encoding='utf-8'), '[commit]\n gpgsign = true\n[core]\n autocrlf = true\n')
 
-    @unittest.skipIf(os.name == 'nt', 'Windows symlink privileges vary')
+    @skip_without_symlinks
     def test_dangling_symlink_destination_is_not_followed(self):
         elsewhere = self.base / 'absent'
         self.target.symlink_to(elsewhere, target_is_directory=True)
@@ -90,6 +93,53 @@ class RunnableDemoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(self.target.is_symlink())
         self.assertFalse(elsewhere.exists())
+
+    def test_sandbox_includes_v2_machines_toml_for_isolated_cli_status(self):
+        isolated_home = self.base / 'isolated-home'
+        isolated_home.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith('UZIME_BRAIN_')}
+        env.update(
+            HOME=str(isolated_home),
+            USERPROFILE=str(isolated_home),
+            APPDATA=str(isolated_home / 'AppData'),
+            XDG_CONFIG_HOME=str(isolated_home / '.config'),
+        )
+        result = self.create(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        machines_file = self.target / 'machines.toml'
+        self.assertTrue(machines_file.is_file(), 'demo.py must create <sandbox>/machines.toml for v2 CLI parity')
+
+        cli_script = ROOT / 'core/scripts/cli.py'
+        for run_cwd in (self.base, self.target):
+            with self.subTest(cwd=run_cwd.name):
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        '-B',
+                        str(cli_script),
+                        '--machines',
+                        str(machines_file),
+                        'status',
+                        '--check-freshness',
+                    ],
+                    cwd=run_cwd,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    encoding='utf-8',
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                payload = json.loads(proc.stdout)
+                self.assertTrue(payload['configured'])
+                self.assertEqual(Path(payload['vault']).resolve(), (self.target / 'vault').resolve())
+                self.assertEqual(payload['mapped_repos'], ['demo'])
+                self.assertEqual(payload['unmapped_repos'], ['ledger'])
+                by_id = {row['id']: row for row in payload['projects']}
+                self.assertTrue(by_id['demo']['mapped'])
+                self.assertEqual(Path(by_id['demo']['path']).resolve(), (self.target / 'repos/demo').resolve())
+                self.assertEqual(by_id['demo']['cannot_verify'], 0)
+                self.assertEqual(by_id['demo']['review_needed'], 0)
+                self.assertEqual(by_id['demo']['fresh'], 1)
 
 
 if __name__ == '__main__':

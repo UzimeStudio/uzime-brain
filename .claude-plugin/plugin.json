@@ -1,0 +1,23 @@
+{
+  "name": "uzime-brain",
+  "version": "0.2.0",
+  "description": "Explicit, source-backed project memory, savepoint continuity, adaptive delivery skills, and OS-sandboxed read-only code review. To register the read-only MCP server with resolved absolute paths (avoiding Windows plugin-root variable expansion issues), run: python -B core/scripts/setup.py bootstrap --with-mcp.",
+  "author": {
+    "name": "UzimeStudio",
+    "url": "https://github.com/UzimeStudio/uzime-brain"
+  },
+  "homepage": "https://github.com/UzimeStudio/uzime-brain",
+  "repository": "https://github.com/UzimeStudio/uzime-brain",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "knowledge-base",
+    "obsidian",
+    "code-review",
+    "savepoint",
+    "mcp",
+    "git"
+  ],
+  "skills": "./core/skills",
+  "agents": "./core/agents"
+}

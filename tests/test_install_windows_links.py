@@ -1,8 +1,10 @@
 import argparse
+import errno
 import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -168,6 +170,145 @@ class WindowsLinkTests(unittest.TestCase):
             self.install.replace_link_with(self.skills / 'setup', ROOT / 'core/skills/setup', True)
         self.assertIn('Developer Mode', str(caught.exception))
         self.assertEqual(windows.junctions, set())
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows-only real NTFS junction test')
+class RealWindowsJunctionTests(unittest.TestCase):
+    """Exercise genuine Windows NTFS junctions without mocking _winapi.CreateJunction."""
+
+    def setUp(self):
+        self.install = load_install()
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name).resolve()
+        self.skills = self.base / 'home/.claude/skills'
+        self.skills.mkdir(parents=True)
+        self.state = self.base / 'state'
+        self._junction_targets = []
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self._remove_remaining_junctions)
+
+    def _remove_remaining_junctions(self):
+        candidates = list(self._junction_targets)
+        if self.skills.is_dir():
+            candidates.extend(self.skills.iterdir())
+        seen = set()
+        for path in candidates:
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            if path.is_junction():
+                os.rmdir(path)
+
+    def write_spec(self, items):
+        path = self.base / 'links.toml'
+        path.write_text('schema_version = 1\n\n' + ''.join(
+            '[[item]]\nid = "item-%d"\nkind = "link"\ntarget = %s\nsource = %s\n%s\n'
+            % (number, json.dumps(str(target)), json.dumps(str(source)), 'create_folder = true\n' if folder else '')
+            for number, (target, source, folder) in enumerate(items)), encoding='utf-8')
+        return path
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'core/scripts/install.py'), *map(str, args)],
+            cwd=self.base,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+
+    def run_in_process(self, spec, name, **extra):
+        args = argparse.Namespace(spec=spec, state=self.state, run=None, **extra)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = getattr(self.install, f'cmd_{name}')(args)
+        return code, json.loads(output.getvalue())
+
+    def test_real_cli_skill_folder_plan_apply_status_replan_and_rollback(self):
+        source = ROOT / 'core/skills/setup'
+        original_skill = (source / 'SKILL.md').read_bytes()
+        target = self.skills / 'setup'
+        self._junction_targets.append(target)
+        spec = self.write_spec([(target, source, False)])
+
+        planned = self.run_cli('plan', spec)
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        plan = json.loads(planned.stdout)
+        self.assertEqual([step['action'] for step in plan['steps']], ['create_link'])
+
+        applied = self.run_cli('apply', spec, '--state', self.state, '--plan-hash', plan['plan_hash'])
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue(target.is_junction() or target.is_symlink())
+        self.assertTrue((target / 'SKILL.md').read_text(encoding='utf-8').startswith('---'))
+
+        ledger = json.loads((self.state / 'ledger.json').read_text(encoding='utf-8'))
+        expected_type = 'junction' if target.is_junction() else 'symlink'
+        self.assertEqual(ledger['runs'][-1]['items'][0]['link_type'], expected_type)
+
+        status = json.loads(self.run_cli('status', '--state', self.state).stdout)
+        self.assertTrue(status['runs'][-1]['items'][0]['present_and_unmodified'])
+
+        replanned = json.loads(self.run_cli('plan', spec).stdout)
+        self.assertEqual([step['action'] for step in replanned['steps']], ['unchanged'])
+
+        rolled = self.run_cli('rollback', '--state', self.state)
+        self.assertEqual(rolled.returncode, 0, rolled.stdout + rolled.stderr)
+        self.assertFalse(os.path.lexists(target))
+        self.assertEqual((source / 'SKILL.md').read_bytes(), original_skill)
+
+    def test_forced_winerror_1314_creates_real_ntfs_junction_and_rolls_back(self):
+        source = ROOT / 'core/skills/setup'
+        original_skill = (source / 'SKILL.md').read_bytes()
+        target = self.skills / 'setup'
+        self._junction_targets.append(target)
+        spec = self.write_spec([(target, source, False)])
+
+        def refuse_eperm(path, *args, **kwargs):
+            error = OSError(errno.EPERM, 'A required privilege is not held by the client')
+            error.winerror = 1314
+            raise error
+
+        with patch.object(Path, 'symlink_to', refuse_eperm):
+            _, plan = self.run_in_process(spec, 'plan')
+            self.assertEqual([step['action'] for step in plan['steps']], ['create_link'])
+            code, _ = self.run_in_process(spec, 'apply', plan_hash=plan['plan_hash'])
+            self.assertEqual(code, 0)
+            self.assertTrue(target.is_junction())
+            self.assertFalse(target.is_symlink())
+            self.assertTrue((target / 'SKILL.md').read_text(encoding='utf-8').startswith('---'))
+
+            ledger = json.loads((self.state / 'ledger.json').read_text(encoding='utf-8'))
+            self.assertEqual(ledger['runs'][-1]['items'][0]['link_type'], 'junction')
+
+            _, replan = self.run_in_process(spec, 'plan')
+            self.assertEqual([step['action'] for step in replan['steps']], ['unchanged'])
+
+            _, status = self.run_in_process(spec, 'status')
+            self.assertTrue(status['runs'][-1]['items'][0]['present_and_unmodified'])
+
+            code, _ = self.run_in_process(spec, 'rollback')
+            self.assertEqual(code, 0)
+            self.assertFalse(os.path.lexists(target))
+            self.assertEqual((source / 'SKILL.md').read_bytes(), original_skill)
+
+    def test_forced_winerror_1314_refuses_file_link_and_cleans_created_folder(self):
+        agents = self.base / 'home/.claude/agents'
+        target = agents / 'brain-reviewer.md'
+        spec = self.write_spec([(target, ROOT / 'core/agents/brain-reviewer.md', True)])
+
+        def refuse_eperm(path, *args, **kwargs):
+            error = OSError(errno.EPERM, 'A required privilege is not held by the client')
+            error.winerror = 1314
+            raise error
+
+        with patch.object(Path, 'symlink_to', refuse_eperm):
+            _, plan = self.run_in_process(spec, 'plan')
+            with self.assertRaises(self.install.Refusal) as caught:
+                self.run_in_process(spec, 'apply', plan_hash=plan['plan_hash'])
+        message = str(caught.exception)
+        for phrase in ('install failed and was rolled back', 'Developer Mode', 'administrator'):
+            self.assertIn(phrase, message)
+        self.assertFalse(agents.exists())
 
 
 if __name__ == '__main__':

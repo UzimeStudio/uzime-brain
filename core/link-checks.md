@@ -1,14 +1,15 @@
 # Link checks and CI
 
-P2-4 adds deterministic, read-only link checks. No model calls or remote URL requests are made.
+Deterministic, read-only link checks validate local Markdown and Obsidian navigation. No model calls or remote URL requests are made.
 
 ```bash
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -e .
 python core/scripts/links.py .
 python core/scripts/lint.py /path/to/vault/vault.toml /path/to/vault/projects
+python core/scripts/lint.py /path/to/vault/brain.toml /path/to/vault/projects [--machines ~/.config/uzime-brain/machines.toml]
 ```
 
-The first check examines Markdown under the explicit root, including product documentation, templates and fictional examples. The project lint also includes link findings within its explicit project-note root, alongside repository mapping findings. A resolved mapping is not a claim that the note has no broken links. Links outside that selected root are rejected; select the vault root with the standalone checker when notes link across vault areas.
+The first check examines Markdown under the explicit root, including product documentation, templates and fictional examples. The project lint also includes link findings within its explicit project-note root (plus sibling `wisdom/` or `--wisdom PATH`, permitting symmetric `projects <-> wisdom` links), alongside repository mapping and v2 lifecycle metadata findings. A resolved mapping is not a claim that the note has no broken links. Links outside the inspected project/wisdom roots are rejected; select the vault root with the standalone `links.py` checker when notes link across other vault areas (such as `Vault Map.md`, `areas/`, or `inbox/`).
 
 ## Supported targets
 
@@ -24,4 +25,4 @@ JSON findings identify the note, target and block-start line when available, plu
 
 ## CI evidence
 
-The Linux job (every pull request and push to `main`) and the Windows and macOS jobs (after Linux passes, on a push to `main`, a version tag, a weekly schedule or a manual run) install the pinned parser dependencies and runs `links.py .` as a normal failing CI step. A newly broken supported local link makes that command return `1` and the job fail; it is not swallowed as an expected failure. Unit tests separately demonstrate failing and repaired fixtures, Markdown/reference/image and Obsidian navigation, ambiguity, scope escape, ignored code and read-only behavior. Real private vault data is not used in CI.
+The Linux job (every pull request, push to `main` and `v*` release tag) and the Windows and macOS jobs (after Linux passes, on a non-doc push to `main`, a `v*` release tag, a weekly schedule or a manual run) install the pinned parser dependencies and run `links.py .` as a normal failing CI step. A newly broken supported local link makes that command return `1` and the job fail; it is not swallowed as an expected failure. Unit tests separately demonstrate failing and repaired fixtures, Markdown/reference/image and Obsidian navigation, ambiguity, scope escape, ignored code and read-only behavior. Real private vault data is not used in CI.

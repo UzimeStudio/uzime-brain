@@ -9,15 +9,30 @@ from pathlib import Path
 
 import yaml
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from _common import (  # noqa: E402
+    ID_RE as SAFE_ID,
+    configure_utf8_stdio,
+    has_symlink_ancestor,
+    is_iso_date,
+    is_link,
+    iter_markdown_notes,
+    parse_frontmatter,
+    run_git,
+    split_frontmatter_raw,
+)
 from config import load_config
-from lint import read_frontmatter
+from sources import has_user_link
 
 SOURCE_PATHS = ("source_paths", "kaynak_yollar", "sources", "source_files")
 COMMIT = ("source_commit", "kaynak_commit", "commit")
 VERIFIED = ("verified_on", "dogrulandi", "verified", "last_verified")
 WIKILINK = re.compile(r"(!?)\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]")
 MARKDOWN_LINK = re.compile(r"(!?)\[([^\]\n]*)\]\((?!https?:|mailto:|#)([^)\s]+)\)")
-SAFE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+FENCE_OPEN = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 
 
 def first(data, keys):
@@ -28,36 +43,39 @@ def first(data, keys):
 
 
 def split_note(path):
-    lines = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").split("\n")
-    if lines[0].strip() == "---":
-        for index in range(1, len(lines)):
-            if lines[index].strip() == "---":
-                return read_frontmatter(path), "\n".join(lines[index + 1:])
-    return {}, "\n".join(lines)
+    text = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    raw_yaml, body, _ = split_frontmatter_raw(text, strict=False)
+    if raw_yaml is not None:
+        return parse_frontmatter(raw_yaml, raw_string_keys=COMMIT), body
+    return {}, text
 
 
-def full_commit(repository, value):
+def full_commit(repository, value, *, cache=None):
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
         return None
-    result = subprocess.run(["git", "-C", str(repository), "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}"],
-                            capture_output=True, text=True, timeout=10)
-    return result.stdout.strip() if result.returncode == 0 else None
+    if cache is not None and value in cache:
+        return cache[value]
+    result = run_git(repository, "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}", timeout=10, check=False)
+    resolved = result.stdout.strip() if result.returncode == 0 else None
+    if cache is not None:
+        cache[value] = resolved
+    return resolved
 
 
 def iso_date(value):
-    if isinstance(value, datetime.date) and not isinstance(value, datetime.datetime):
-        return value.isoformat()
-    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        try:
-            return datetime.date.fromisoformat(value).isoformat()
-        except ValueError:
-            return None
+    if is_iso_date(value):
+        return value.isoformat() if isinstance(value, datetime.date) else value
     return None
 
 
 def choose_card(notes, folder, card):
     if card:
-        chosen = (folder / card).resolve()
+        candidate = folder / card
+        if is_link(candidate) or has_symlink_ancestor(candidate, folder):
+            raise ValueError("--card must name a Markdown note inside the source folder")
+        chosen = candidate.resolve()
         if chosen not in notes:
             raise ValueError("--card must name a Markdown note inside the source folder")
         return chosen
@@ -65,6 +83,92 @@ def choose_card(notes, folder, card):
     if len(named) == 1:
         return named[0]
     raise ValueError("cannot tell which note is the project card; name it with --card")
+
+
+def _split_fenced_blocks(body):
+    lines = body.splitlines(keepends=True)
+    buffer = []
+    fence_char = None
+    fence_len = 0
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if fence_char is None:
+            match = FENCE_OPEN.match(stripped)
+            if match:
+                marker, rest = match.group(1), match.group(2)
+                if marker[0] != "`" or "`" not in rest:
+                    if buffer:
+                        yield False, "".join(buffer)
+                        buffer = []
+                    fence_char, fence_len = marker[0], len(marker)
+                    buffer.append(line)
+                    continue
+            buffer.append(line)
+        else:
+            buffer.append(line)
+            if re.fullmatch(rf"[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*", stripped):
+                yield True, "".join(buffer)
+                buffer = []
+                fence_char = None
+                fence_len = 0
+    if buffer:
+        yield fence_char is not None, "".join(buffer)
+
+
+def _find_closing_backticks(text, start, count):
+    index = start
+    length = len(text)
+    while index < length:
+        pos = text.find("`", index)
+        if pos == -1:
+            return -1
+        end = pos
+        while end < length and text[end] == "`":
+            end += 1
+        if end - pos == count:
+            return pos
+        index = end
+    return -1
+
+
+def _rewrite_non_fenced(chunk, wiki, markdown):
+    out = []
+    index = 0
+    length = len(chunk)
+    while index < length:
+        char = chunk[index]
+        if char == "`":
+            end = index
+            while end < length and chunk[end] == "`":
+                end += 1
+            count = end - index
+            close = _find_closing_backticks(chunk, end, count)
+            if close != -1:
+                out.append(chunk[index:close + count])
+                index = close + count
+            else:
+                out.append(chunk[index:end])
+                index = end
+            continue
+        if char in ("!", "["):
+            match = WIKILINK.match(chunk, index)
+            if match:
+                out.append(wiki(match))
+                index = match.end()
+                continue
+            match = MARKDOWN_LINK.match(chunk, index)
+            if match:
+                out.append(markdown(match))
+                index = match.end()
+                continue
+        next_pos = length
+        for needle in ("`", "!", "["):
+            found = chunk.find(needle, index + 1)
+            if found != -1 and found < next_pos:
+                next_pos = found
+        out.append(chunk[index:next_pos])
+        index = next_pos
+    return "".join(out)
 
 
 def rewrite_links(body, renamed, imported, outside):
@@ -86,21 +190,36 @@ def rewrite_links(body, renamed, imported, outside):
         outside.append(match.group(0))
         return label or target
 
-    return MARKDOWN_LINK.sub(markdown, WIKILINK.sub(wiki, body))
+    return "".join(
+        chunk if fenced else _rewrite_non_fenced(chunk, wiki, markdown)
+        for fenced, chunk in _split_fenced_blocks(body)
+    )
 
 
 def plan(config, source, repo_id, projects, card):
     if repo_id not in config["repos"]:
-        raise ValueError(f"repository id {repo_id!r} is not mapped in vault.toml; map it first")
+        raise ValueError(f"repository id {repo_id!r} is not mapped in configuration; map it first")
     if not SAFE_ID.fullmatch(repo_id):
         raise ValueError("repository id must be lowercase letters, digits and hyphens")
-    folder = Path(source).resolve()
+    raw_source = Path(source).expanduser()
+    if is_link(raw_source) or has_user_link(raw_source):
+        raise ValueError("source folder must not be a symbolic link")
+    folder = raw_source.resolve()
     if not folder.is_dir():
         raise ValueError("source folder is missing")
-    destination = Path(projects).absolute() / repo_id
-    if destination.exists() or destination.is_symlink():
+    raw_projects = Path(projects).expanduser()
+    if is_link(raw_projects) or has_user_link(raw_projects):
+        raise ValueError("projects folder must not be a symbolic link")
+    destination = raw_projects.absolute() / repo_id
+    if destination.exists() or is_link(destination):
         raise ValueError(f"{destination} already exists; nothing is merged into an existing project")
-    notes = sorted(path.resolve() for path in folder.rglob("*.md") if not path.is_symlink() and not any(part.startswith(".") for part in path.relative_to(folder).parts))
+    notes = sorted(
+        path.resolve()
+        for path in iter_markdown_notes(folder)
+        if not is_link(path)
+        and not has_symlink_ancestor(path, folder)
+        and path.resolve().is_relative_to(folder)
+    )
     if not notes:
         raise ValueError("the source folder has no Markdown notes")
     stems = [note.stem for note in notes]
@@ -111,6 +230,7 @@ def plan(config, source, repo_id, projects, card):
     renamed = {card_note.stem: repo_id}
     imported = set(stems)
     repository = config["repos"][repo_id]
+    commit_cache = {}
     items = []
     for note in notes:
         data, body = split_note(note)
@@ -122,7 +242,7 @@ def plan(config, source, repo_id, projects, card):
         if kind != "written":
             listed = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
             listed = [str(item) for item in listed if str(item).strip()]
-            commit = full_commit(repository, first(data, COMMIT))
+            commit = full_commit(repository, first(data, COMMIT), cache=commit_cache)
             verified = iso_date(first(data, VERIFIED))
             if listed and commit and verified:
                 frontmatter.update(source_paths=listed, source_commit=commit, verified_on=verified)
@@ -161,17 +281,20 @@ def apply(destination, items):
         raise
 
 
-def main():
+def main(argv=None):
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(description="Convert one project's notes from an existing Obsidian vault into Brain's project-note format; preview unless --apply")
-    parser.add_argument("config", type=Path, help="vault/vault.toml; the repository must already be mapped")
+    parser.add_argument("config", type=Path, help="Path to vault.toml, brain.toml, or a vault directory; the repository must already be mapped")
     parser.add_argument("source", type=Path, help="the folder that holds this project's notes in the old vault; it is only read")
-    parser.add_argument("--repo", required=True, help="the repository id from vault.toml")
+    parser.add_argument("--machines", type=Path, default=None, help="Optional machines.toml mapping file for brain.toml")
+    parser.add_argument("--repo", required=True, help="the repository id from the configuration")
     parser.add_argument("--projects", type=Path, required=True, help="Brain's project-note folder, such as vault/projects")
     parser.add_argument("--card", help="the old note to use as the project card, relative to the source folder")
     parser.add_argument("--apply", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        destination, items = plan(load_config(args.config), args.source, args.repo, args.projects, args.card)
+        config = load_config(args.config, machines_path=args.machines)
+        destination, items = plan(config, args.source, args.repo, args.projects, args.card)
         if args.apply:
             apply(destination, items)
     except (OSError, ValueError, subprocess.TimeoutExpired, yaml.YAMLError) as error:
@@ -182,7 +305,7 @@ def main():
               | {"verified": sum(1 for item in items if item["verified"]),
                  "links_outside": sum(len(item["links_outside"]) for item in items)},
               "notes": [{key: value for key, value in item.items() if key != "text"} for item in items]}
-    print(json.dumps(report, indent=2, ensure_ascii=True))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 
