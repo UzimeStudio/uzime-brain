@@ -1,19 +1,30 @@
-"""Pure-stdlib binary-framed JSON-RPC 2.0 read-only MCP server for uzime-brain."""
+"""Pure-stdlib newline-delimited stdio JSON-RPC 2.0 read-only MCP server for uzime-brain."""
 
 import argparse, contextlib, datetime, json, os, sys
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import __version__, has_symlink_ancestor, is_iso_date, is_link, iter_markdown_notes, parse_frontmatter_checked, resolve_within_root  # noqa: E402
-import config as config_mod  # noqa: E402
-from savepoint import get_savepoint_status  # noqa: E402
-from search import _import_sources, load_vault_config, search_vault  # noqa: E402
+from core.scripts._common import (  # noqa: E402
+    __version__, _sync_sibling_alias, has_symlink_ancestor, is_iso_date, is_link,
+    iter_markdown_notes, parse_frontmatter_checked, resolve_within_root,
+)
+_sync_sibling_alias("config")
+_sync_sibling_alias("savepoint")
+_sync_sibling_alias("search")
+from core.scripts import config as config_mod  # noqa: E402
+from core.scripts.savepoint import get_savepoint_status  # noqa: E402
+from core.scripts.search import VaultSearchIndex, _import_sources, load_vault_config, search_vault  # noqa: E402
+_sync_sibling_alias("config", config_mod)
+_sync_sibling_alias("mcp", sys.modules.get(__name__))
 
 SERVER_INFO = {"name": "uzime-brain", "version": __version__}
-SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05")
+SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+MAX_LINE_BYTES = 4 * 1024 * 1024
 READ_ONLY_ANNOTATIONS = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
 
@@ -25,13 +36,17 @@ def _tool(name: str, description: str, properties: dict, required: tuple[str, ..
 
 
 TOOL_DEFINITIONS = [
-    _tool("brain_search", "Search vault Markdown notes using in-memory Turkish FTS5 with optional top-K live Git freshness.", {
+    _tool("brain_search", "Search vault Markdown notes using in-memory Turkish/code FTS5 with optional top-K live Git freshness.", {
         "query": {"type": "string", "description": "Search query text."},
         "repo": {"type": "string", "description": "Optional repository id filter."},
+        "project": {"type": "string", "description": "Optional project/repository id filter (alias alongside repo)."},
         "type": {"type": "string", "description": "Optional note type filter (compiled, project, written, wisdom, savepoint)."},
+        "tag": {"type": "string", "description": "Optional single tag filter."},
+        "tags": {"type": "array", "items": {"type": "string"}, "description": "Optional list of required tags."},
         "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 8},
         "check_freshness": {"type": "boolean", "default": True},
         "include_rejected": {"type": "boolean", "default": False},
+        "exclude_superseded": {"type": "boolean", "default": False},
     }, required=("query",)),
     _tool("brain_projects", "List mapped and declared repositories with note counts, wisdom counts, and optional stale counts.", {
         "check_freshness": {"type": "boolean", "default": False},
@@ -50,6 +65,7 @@ TOOL_DEFINITIONS = [
         "brief": {"type": "boolean", "default": True},
     }, required=("project",)),
 ]
+_KNOWN_TOOLS = frozenset(t["name"] for t in TOOL_DEFINITIONS)
 
 
 def _require_int(value, name: str) -> int:
@@ -70,6 +86,19 @@ def _require_optional_str(value, name: str) -> str | None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
     return value.strip()
+
+
+def _require_tags(tag_val, tags_val) -> list[str] | None:
+    combined: list[str] = []
+    if tag_val is not None:
+        if not isinstance(tag_val, str) or not tag_val.strip():
+            raise ValueError("tag must be a non-empty string")
+        combined.append(tag_val.strip())
+    if tags_val is not None:
+        if not isinstance(tags_val, list) or any(not isinstance(t, str) or not t.strip() for t in tags_val):
+            raise ValueError("tags must be a list of non-empty strings")
+        combined.extend(t.strip() for t in tags_val)
+    return combined or None
 
 
 def _resolve_vault_root(vault_root: Path | str) -> Path:
@@ -131,167 +160,20 @@ def _extract_note_meta(note_path: Path) -> tuple[dict | None, str | None, list[s
     return meta, None, list(dict.fromkeys(repos))
 
 
-def _iso_date_str(value) -> str | None:
-    cand = value.strip() if isinstance(value, str) else value
-    if is_iso_date(cand):
-        return cand.isoformat() if isinstance(cand, datetime.date) else cand
-    return None
-
-
-def _collect_wisdom_summary(
-    root: Path,
-    *,
-    loaded_cfg: dict | None = None,
-    sources_mod=None,
-    repo_cache: dict | None = None,
-    checked_memo: dict[Path, dict | None] | None = None,
-) -> tuple[dict, list[dict]]:
-    notes = _safe_dir_markdown(root / "wisdom", root)
-    today_iso = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    current = rejected = expired = 0
-    checked_wisdom: list[dict] = []
-    check_enabled = loaded_cfg is not None and sources_mod is not None
-    for note in notes:
-        meta, fm_err, _ = _extract_note_meta(note)
-        data = meta or {}
-        validity = str(raw_v).strip() if (raw_v := data.get("validity")) is not None else "current"
-        if validity == "rejected":
-            rejected += 1
-            continue
-        if validity == "current":
-            current += 1
-        if (rev := _iso_date_str(data.get("review_at"))) is not None and rev <= today_iso:
-            expired += 1
-        if check_enabled and (
-            fm_err is not None or data.get("sources") is not None or data.get("source_paths") is not None
-        ):
-            abs_n = note.absolute()
-            if checked_memo is not None:
-                if abs_n not in checked_memo:
-                    checked_memo[abs_n] = sources_mod.check_note(loaded_cfg, abs_n, repo_cache=repo_cache)[0]
-                res = checked_memo[abs_n]
-            else:
-                res = sources_mod.check_note(loaded_cfg, abs_n, repo_cache=repo_cache)[0]
-            if res is not None:
-                checked_wisdom.append(res)
-    summary = {"total": len(notes), "current": current, "rejected": rejected, "expired_review_at": expired}
-    return summary, checked_wisdom
-
-
-def _is_rejected_written_note(note_path: Path) -> bool:
-    meta, fm_err, _ = _extract_note_meta(note_path)
-    if fm_err is not None or not isinstance(meta, dict):
-        return False
-    raw_v = meta.get("validity")
-    return isinstance(raw_v, str) and raw_v.strip() == "rejected"
-
-
 def list_projects(vault_root: Path | str, *, config_path: Path | str | None = None,
-                  machines_path: Path | str | None = None, check_freshness: bool = False) -> dict:
+                  machines_path: Path | str | None = None, check_freshness: bool = False,
+                  index: VaultSearchIndex | None = None) -> dict:
     root = _resolve_vault_root(vault_root)
     cfg_path, loaded_cfg, cfg_error = load_vault_config(root, config_path=config_path, machines_path=machines_path)
-    mapped_repos: dict[str, Path] = dict(loaded_cfg["repos"]) if loaded_cfg else {}
-    declared_repos: dict = (dict(loaded_cfg["declared_repos"]) if loaded_cfg and "declared_repos" in loaded_cfg
-                            else {name: {"path": str(path)} for name, path in mapped_repos.items()})
-    unmapped_repos = sorted(loaded_cfg["unmapped_repos"] if loaded_cfg and "unmapped_repos" in loaded_cfg
-                            else [name for name in declared_repos if name not in mapped_repos])
-
-    projects_dir = root / "projects"
-    discovered: set[str] = set()
-    if projects_dir.is_dir() and not is_link(projects_dir) and not has_symlink_ancestor(projects_dir, root):
-        for child in sorted(projects_dir.iterdir()):
-            if not child.name.startswith(".") and not is_link(child) and child.is_dir():
-                card = child / f"{child.name}.md"
-                if card.is_file() and not is_link(card) and not has_symlink_ancestor(card, root):
-                    discovered.add(child.name)
-
-    repo_ids = sorted(set(mapped_repos) | set(declared_repos) | discovered)
-    repo_id_set = set(repo_ids)
-    compiled_by_repo: dict[str, set[Path]] = {rid: set() for rid in repo_ids}
-    written_by_repo: dict[str, set[Path]] = {rid: set() for rid in repo_ids}
-    savepoints_by_repo: dict[str, list[Path]] = {}
-    cards_by_repo: dict[str, Path | None] = {}
-
-    for rid in repo_ids:
-        folder = projects_dir / rid
-        ok = folder.is_dir() and not is_link(folder) and not has_symlink_ancestor(folder, root)
-        card = folder / f"{rid}.md" if ok else None
-        cards_by_repo[rid] = card if (card and card.is_file() and not is_link(card) and not has_symlink_ancestor(card, root)) else None
-        compiled_by_repo[rid].update(_safe_dir_markdown(folder / "compiled", root) if ok else ())
-        written_by_repo[rid].update(_safe_dir_markdown(folder / "notes", root) if ok else ())
-        savepoints_by_repo[rid] = _safe_dir_markdown(folder / "savepoints", root) if ok else []
-
-    for note in _safe_dir_markdown(projects_dir, root):
-        parts = note.relative_to(projects_dir).parts
-        if "savepoints" in parts or (len(parts) == 2 and parts[0] in repo_id_set and parts[1] == f"{parts[0]}.md"):
-            continue
-        meta, _, note_repos = _extract_note_meta(note)
-        kind = meta.get("type") if isinstance(meta, dict) else None
-        if kind not in ("savepoint", "project"):
-            buckets = written_by_repo if kind == "written" else compiled_by_repo
-            for rid in note_repos:
-                if rid in repo_id_set:
-                    if len(parts) >= 3 and parts[0] == rid and parts[1] in ("compiled", "notes"):
-                        continue
-                    buckets[rid].add(note)
-
-    sources_mod = _import_sources() if check_freshness else None
-    freshness_status = ("skipped" if not check_freshness else
-                        "unavailable_without_pyyaml" if sources_mod is None else
-                        ("cannot_verify" if cfg_error else "unconfigured") if loaded_cfg is None else "checked")
-
-    repo_cache: dict = {}
-    checked_memo: dict[Path, dict | None] = {}
-    rows, pending = [], []
-    for rid in repo_ids:
-        card, compiled, written_all = cards_by_repo[rid], sorted(compiled_by_repo[rid]), sorted(written_by_repo[rid])
-        written_rejected = sum(1 for p in written_all if _is_rejected_written_note(p))
-        written_active = len(written_all) - written_rejected
-        row: dict = {
-            "id": rid, "mapped": rid in mapped_repos, "declared": rid in declared_repos,
-            "path": str(mapped_repos[rid]) if rid in mapped_repos else None,
-            "card": card.relative_to(root).as_posix() if card else None,
-            "compiled": len(compiled), "written": written_active, "written_rejected": written_rejected,
-            "savepoints": len(savepoints_by_repo[rid]),
-        }
-        if freshness_status == "checked" and sources_mod is not None and loaded_cfg is not None:
-            checked_notes = []
-            for note in ([card] if card else []) + compiled:
-                abs_n = note.absolute()
-                if abs_n not in checked_memo:
-                    checked_memo[abs_n] = sources_mod.check_note(loaded_cfg, abs_n, repo_cache=repo_cache)[0]
-                if (res := checked_memo[abs_n]) is not None:
-                    checked_notes.append(res)
-            pending.append((row, checked_notes))
-        rows.append(row)
-
-    wisdom_summary, wisdom_checked = _collect_wisdom_summary(
-        root,
-        loaded_cfg=loaded_cfg if freshness_status == "checked" else None,
-        sources_mod=sources_mod if freshness_status == "checked" else None,
-        repo_cache=repo_cache,
-        checked_memo=checked_memo,
-    )
-
-    if (pending or wisdom_checked) and sources_mod is not None:
-        sources_mod.finalize_repo_cache(repo_cache, [r for r in checked_memo.values() if r is not None])
-        for row, items in pending:
-            row["fresh"] = sum(1 for r in items if r["state"] == "no_tracked_source_change_detected")
-            row["review_needed"] = sum(1 for r in items if r["state"] == "review_needed")
-            row["cannot_verify"] = sum(1 for r in items if r["state"] == "cannot_verify")
-    if freshness_status == "checked":
-        wisdom_summary["review_needed"] = sum(1 for r in wisdom_checked if r["state"] == "review_needed")
-        wisdom_summary["cannot_verify"] = sum(1 for r in wisdom_checked if r["state"] == "cannot_verify")
-
-    payload: dict = {
-        "vault": str(root), "config": str(cfg_path) if cfg_path else None, "configured": loaded_cfg is not None,
-        "freshness_status": freshness_status, "mapped_repos": sorted(mapped_repos),
-        "declared_repos": sorted(declared_repos), "unmapped_repos": unmapped_repos,
-        "projects": rows, "wisdom": wisdom_summary,
-    }
-    if cfg_error:
-        payload["config_error"] = cfg_error
-    return payload
+    owns_index = index is None
+    active_index = VaultSearchIndex(root) if owns_index else index
+    try:
+        return active_index.summarize_projects(
+            loaded_cfg=loaded_cfg, cfg_path=cfg_path, cfg_error=cfg_error, check_freshness=check_freshness
+        )
+    finally:
+        if owns_index:
+            active_index.close()
 
 
 def _note_matches_repo(note_path: Path, repo_id: str, projects_dir: Path) -> bool:
@@ -369,20 +251,26 @@ def savepoint_status(vault_root: Path | str, project: str, *, config_path: Path 
     return get_savepoint_status(target, config_path=cfg_path, vault_path=root, machines_path=machines, brief=bool(brief)), False
 
 
-def _call_tool(name: str, args: dict, *, vault_root: Path, config_path: Path | None, machines_path: Path | None) -> tuple[dict, bool]:
+def _call_tool(name: str, args: dict, *, vault_root: Path, config_path: Path | None,
+               machines_path: Path | None, index: VaultSearchIndex | None = None) -> tuple[dict, bool]:
     if name == "brain_search":
         if not isinstance(query := args.get("query"), str):
             raise ValueError("query must be a string")
         return search_vault(
             vault_root, query, config_path=config_path, machines_path=machines_path,
             repo=_require_optional_str(args.get("repo"), "repo"),
+            project=_require_optional_str(args.get("project"), "project"),
             note_type=_require_optional_str(args.get("type"), "type"),
+            tags=_require_tags(args.get("tag"), args.get("tags")),
             limit=_require_int(args.get("limit", 8), "limit"),
             check_freshness=_require_bool(args.get("check_freshness", True), "check_freshness"),
-            include_rejected=_require_bool(args.get("include_rejected", False), "include_rejected")), False
+            include_rejected=_require_bool(args.get("include_rejected", False), "include_rejected"),
+            exclude_superseded=_require_bool(args.get("exclude_superseded", False), "exclude_superseded"),
+            index=index), False
     if name == "brain_projects":
         return list_projects(vault_root, config_path=config_path, machines_path=machines_path,
-                             check_freshness=_require_bool(args.get("check_freshness", False), "check_freshness")), False
+                             check_freshness=_require_bool(args.get("check_freshness", False), "check_freshness"),
+                             index=index), False
     if name == "brain_read_note":
         return read_note(vault_root, args.get("path"), offset=_require_int(args.get("offset", 0), "offset"),
                          max_chars=_require_int(args.get("max_chars", 12000), "max_chars")), False
@@ -404,16 +292,18 @@ def _error_response(req_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def _handle_message(message: dict, *, vault_root: Path, config_path: Path | None, machines_path: Path | None) -> dict | None:
+def _handle_message(message: dict, *, vault_root: Path, config_path: Path | None,
+                    machines_path: Path | None, index: VaultSearchIndex | None = None) -> dict | None:
     if "id" not in message:
         return None
     req_id = message["id"]
+    if isinstance(req_id, bool) or not isinstance(req_id, (str, int)):
+        return _error_response(None, -32600, "Invalid Request: id must be a string or integer")
     if message.get("jsonrpc") != "2.0":
         return _error_response(req_id, -32600, "Invalid Request: jsonrpc must be '2.0'")
     if not isinstance(method := message.get("method"), str):
         return _error_response(req_id, -32600, "Invalid Request: method must be a string")
-    params = message.get("params")
-    params = {} if params is None else params
+    params = {} if message.get("params") is None else message.get("params")
     if not isinstance(params, dict):
         return _error_response(req_id, -32602, "Invalid params: expected object")
 
@@ -425,15 +315,20 @@ def _handle_message(message: dict, *, vault_root: Path, config_path: Path | None
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOL_DEFINITIONS}}
     if method == "tools/call":
-        tool_name, arguments = params.get("name"), ( {} if params.get("arguments") is None else params.get("arguments"))
+        if any(k not in ("name", "arguments", "_meta") for k in params):
+            return _error_response(req_id, -32602, "Invalid params: unexpected tools/call fields")
+        tool_name, raw_args = params.get("name"), params.get("arguments")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            return _error_response(req_id, -32602, "Invalid params: tool name must be a non-empty string")
+        if raw_args is not None and not isinstance(raw_args, dict):
+            return _error_response(req_id, -32602, "Invalid params: tool arguments must be an object")
+        if tool_name not in _KNOWN_TOOLS:
+            return _error_response(req_id, -32602, f"Invalid params: unknown tool: {tool_name}")
+        arguments = {} if raw_args is None else raw_args
         try:
-            if not isinstance(tool_name, str) or not tool_name:
-                raise ValueError("tool name must be a non-empty string")
-            if not isinstance(arguments, dict):
-                raise ValueError("tool arguments must be an object")
             with contextlib.redirect_stdout(sys.stderr):
                 payload, is_error = _call_tool(tool_name, arguments, vault_root=vault_root,
-                                               config_path=config_path, machines_path=machines_path)
+                                               config_path=config_path, machines_path=machines_path, index=index)
         except Exception as error:  # noqa: BLE001 — keep JSON-RPC loop alive on tool failure
             payload, is_error = {"error": str(error)}, True
         return {"jsonrpc": "2.0", "id": req_id, "result": {
@@ -448,19 +343,29 @@ def serve(vault_root: Path | str, *, config_path: Path | str | None = None,
     machines = Path(machines_path).expanduser() if machines_path is not None else None
     reader = sys.stdin.buffer if in_stream is None else in_stream
     writer = sys.stdout.buffer if out_stream is None else out_stream
-    while raw_line := reader.readline():
-        if not (stripped := raw_line.strip()):
-            continue
-        try:
-            message = json.loads(stripped.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            _write_frame(writer, _error_response(None, -32700, f"Parse error: {error}"))
-            continue
-        if not isinstance(message, dict):
-            _write_frame(writer, _error_response(None, -32600, "Invalid Request: expected JSON object"))
-            continue
-        if (response := _handle_message(message, vault_root=root, config_path=cfg, machines_path=machines)) is not None:
-            _write_frame(writer, response)
+    index = VaultSearchIndex(root)
+    try:
+        while raw_line := reader.readline(MAX_LINE_BYTES + 1):
+            if len(raw_line) > MAX_LINE_BYTES:
+                if not raw_line.endswith(b"\n"):
+                    while (chunk := reader.readline(65536)) and not chunk.endswith(b"\n"):
+                        pass
+                _write_frame(writer, _error_response(None, -32600, "Invalid Request: frame exceeds 4 MiB limit"))
+                continue
+            if not (stripped := raw_line.strip()):
+                continue
+            try:
+                message = json.loads(stripped.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                _write_frame(writer, _error_response(None, -32700, f"Parse error: {error}"))
+                continue
+            if not isinstance(message, dict):
+                _write_frame(writer, _error_response(None, -32600, "Invalid Request: expected JSON object"))
+                continue
+            if (response := _handle_message(message, vault_root=root, config_path=cfg, machines_path=machines, index=index)) is not None:
+                _write_frame(writer, response)
+    finally:
+        index.close()
     return 0
 
 

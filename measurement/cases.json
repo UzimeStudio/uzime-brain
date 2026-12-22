@@ -286,6 +286,101 @@
           "true_impact": "unknown"
         }
       }
+    },
+    {
+      "id": "D16",
+      "change": "v2_brain_and_machines",
+      "description": "v2 portable brain.toml + local machines.toml configuration with README edit in overview scope",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D17",
+      "change": "v2_cross_repo_sources",
+      "description": "v2 cross-repo sources: contract across shelf and billing where only billing changed",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        }
+      }
+    },
+    {
+      "id": "D18",
+      "change": "directory_scope_with_pycache",
+      "description": "Gitignored __pycache__ and .pytest_cache artifacts inside shelf/ directory scope stay verifiable and clean",
+      "labels": {
+        "overview": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D19",
+      "change": "v2_git_mv_rename",
+      "description": "v2 git mv rename of shelf/members.py to shelf/patron_registry.py flags overview and checkout with rename metadata",
+      "labels": {
+        "overview": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "checkout": {
+          "expected_state": "review_needed",
+          "true_impact": "yes"
+        },
+        "returns": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        }
+      }
+    },
+    {
+      "id": "D20",
+      "change": "v2_unmapped_secondary_machine",
+      "description": "v2 secondary machine where shelf is mapped and clean while declared sibling repo audit-log is unmapped",
+      "labels": {
+        "overview": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        },
+        "checkout": {
+          "expected_state": "no_tracked_source_change_detected",
+          "true_impact": "none"
+        },
+        "returns": {
+          "expected_state": "cannot_verify",
+          "true_impact": "unknown"
+        }
+      }
     }
   ]
 }

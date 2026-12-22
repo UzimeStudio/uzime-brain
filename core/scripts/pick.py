@@ -1,6 +1,6 @@
 import argparse
 from collections import deque
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 import json
 import os
 import re
@@ -11,22 +11,30 @@ import tomllib
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import (  # noqa: E402
+from core.scripts._common import (  # noqa: E402
     ID_RE as ID,
     PRODUCT,
+    _sync_sibling_alias,
     atomic_write,
     check_repository,
     configure_utf8_stdio,
+    file_lock,
     first_link_ancestor,
+    has_user_link,
     is_link,
     run_git,
     slugify,
     toml_basic_string,
 )
-from config import _default_machines_candidate, load_config, load_machines, match_repo_for_cwd, resolve_vault_config
+_sync_sibling_alias("config")
+from core.scripts.config import _default_machines_candidate, _git_toplevel_and_common, git_common_root, load_config, load_machines, match_repo_for_cwd, resolve_vault_config  # noqa: E402
+_sync_sibling_alias("config")
+_sync_sibling_alias("pick", sys.modules.get(__name__))
 
 _ENV_LINKS = frozenset(
     anc for base in (PRODUCT, Path(tempfile.gettempdir())) for anc in (base, *base.parents) if is_link(anc)
@@ -73,26 +81,60 @@ def unique_id(candidate, taken):
     return value
 
 
+def _worktree_owner(candidate_path: Path, repos: dict) -> str | None:
+    if not repos:
+        return None
+    cand_norm = os.path.normcase(str(candidate_path))
+    for mapped in repos.values():
+        if os.path.normcase(str(Path(mapped).resolve())) == cand_norm:
+            return None
+    cand_common = git_common_root(candidate_path)
+    if cand_common is None:
+        return None
+    cand_common_norm = os.path.normcase(str(cand_common))
+    for repo_id in sorted(repos):
+        mapped_path = Path(repos[repo_id]).resolve()
+        if os.path.normcase(str(mapped_path)) == cand_common_norm:
+            return repo_id
+    for repo_id in sorted(repos):
+        mapped_path = Path(repos[repo_id]).resolve()
+        if not mapped_path.is_dir():
+            continue
+        mapped_common = git_common_root(mapped_path)
+        if mapped_common is not None and os.path.normcase(str(mapped_common)) == cand_common_norm:
+            return repo_id
+    return None
+
+
 def cmd_list(args):
     config = load_config(args.config, machines_path=args.machines)
     root = config["project_root"]
     if root is None or not root.is_dir():
         raise ValueError("workspace.project_root is missing or not a folder")
-    mapped = {path: repo_id for repo_id, path in config["repos"].items()}
+    mapped = {os.path.normcase(str(Path(p).resolve())): repo_id for repo_id, p in config["repos"].items()}
+    any_mapped_wt = any((Path(p) / ".git").is_file() for p in config["repos"].values())
     taken = set(config["repos"])
     candidates = []
     for path in find_repositories(root, args.depth):
         resolved = path.resolve()
-        existing = mapped.get(resolved)
+        existing = mapped.get(os.path.normcase(str(resolved)))
+        worktree_of = None
+        if existing is None and config["repos"] and ((resolved / ".git").is_file() or any_mapped_wt):
+            worktree_of = _worktree_owner(resolved, config["repos"])
+            if worktree_of is not None:
+                existing = worktree_of
         suggestion = existing or unique_id(slugify(path.name), taken)
         taken.add(suggestion)
-        candidates.append({
+        entry = {
             "path": str(resolved),
             "folder": path.name,
             "suggested_id": suggestion,
             "already_mapped_as": existing,
             "found": [name for name in MANIFESTS if (resolved / name).is_file()],
-        })
+        }
+        if worktree_of is not None:
+            entry["worktree_of"] = worktree_of
+        candidates.append(entry)
     print(json.dumps({
         "project_root": str(root),
         "depth": args.depth,
@@ -150,108 +192,141 @@ def cmd_map(args):
     is_v2 = raw_cfg.get("schema_version") is not True and raw_cfg.get("schema_version") == 2
     machines_path = None
     raw_machines = None
-    existed = True
     if not is_v2:
         if args.machines is not None:
             load_config(config_path, machines_path=args.machines)
-        config = load_config(config_path)
     else:
-        base_config = load_config(config_path, machines_path=False)
         raw_machines, auto_create_parent = _resolve_target_machines(args.machines)
         machines_path = _check_machines_link_safety(raw_machines)
         if not raw_machines.parent.exists():
             if not auto_create_parent:
                 raise ValueError("machines.toml parent folder does not exist")
-            existed = False
-        else:
-            if not raw_machines.parent.is_dir():
-                raise ValueError("machines.toml parent folder does not exist")
-            existed = os.path.lexists(machines_path)
-            if existed and is_link(machines_path):
-                raise ValueError("machines.toml must not be a symbolic link")
-        config = load_config(config_path, machines_path=machines_path) if existed else base_config
+        elif not raw_machines.parent.is_dir():
+            raise ValueError("machines.toml parent folder does not exist")
+        if os.path.lexists(machines_path) and is_link(machines_path):
+            raise ValueError("machines.toml must not be a symbolic link")
     if not ID.fullmatch(args.id):
         raise ValueError("id must be lowercase letters, digits and hyphens, at most 64 characters")
-    if args.id in config["repos"]:
-        raise ValueError(f"id {args.id!r} is already mapped; an existing mapping is never changed")
-    path = Path(args.path).expanduser().resolve()
+    raw_repo_arg = Path(args.path).expanduser()
+    if has_user_link(raw_repo_arg, is_link_fn=is_link) or is_link(raw_repo_arg / ".git"):
+        raise ValueError("repository path must not be a symbolic link")
+    path = raw_repo_arg.resolve()
+    if is_link(path / ".git"):
+        raise ValueError("repository path must not be a symbolic link")
     check_repository(path)
-    for repo_id, mapped in config["repos"].items():
-        if mapped == path:
-            raise ValueError(f"this repository is already mapped as {repo_id!r}")
-    if is_v2:
-        top_root = load_machines(machines_path, vault_id=None)["project_root"] if existed else None
-        base = top_root if top_root is not None else machines_path.parent
-    else:
-        base = config["project_root"]
-    value = relative_or_absolute(path, base)
-    entry = f"\n[repos.{args.id}]\npath = {toml_basic_string(value)}\n"
-    new_machines_content = None
-    if is_v2 and not existed:
-        vault_root_toml = toml_basic_string(str(config["vault_root"]))
-        header = ["schema_version = 1", f"default_vault = {vault_root_toml}"]
-        vault_id = (config.get("vault") or {}).get("id")
-        if vault_id:
-            vkey = vault_id if re.fullmatch(r"[A-Za-z0-9_-]+", vault_id) else toml_basic_string(vault_id)
-            header.extend(["", f"[vaults.{vkey}]", f"path = {vault_root_toml}"])
-        new_machines_content = "\n".join(header) + "\n" + entry
-    needs_brain_declare = is_v2 and (args.id not in config.get("declared_repos", {}))
-    brain_entry = f"\n[repos.{args.id}]\n"
-    report = {"config": str(config_path), "id": args.id, "path": value, "resolved": str(path), "applied": False}
-    if is_v2:
-        report["machines"] = str(machines_path)
+
+    def _load_and_plan():
+        if not is_v2:
+            existed_local = True
+            cfg = load_config(config_path)
+        else:
+            base_cfg = load_config(config_path, machines_path=False)
+            existed_local = os.path.lexists(machines_path)
+            if existed_local and is_link(machines_path):
+                raise ValueError("machines.toml must not be a symbolic link")
+            cfg = load_config(config_path, machines_path=machines_path) if existed_local else base_cfg
+        if args.id in cfg["repos"]:
+            raise ValueError(f"id {args.id!r} is already mapped; an existing mapping is never changed")
+        for repo_id, mapped in cfg["repos"].items():
+            if mapped == path:
+                raise ValueError(f"this repository is already mapped as {repo_id!r}")
+        wt_owner = _worktree_owner(path, cfg["repos"])
+        if wt_owner is not None:
+            raise ValueError(
+                f"this path is a linked Git worktree of already-mapped repository {wt_owner!r}; "
+                "linked worktrees share the primary repository's id automatically"
+            )
+        if is_v2:
+            top_root = load_machines(machines_path, vault_id=None)["project_root"] if existed_local else None
+            base_dir = top_root if top_root is not None else machines_path.parent
+        else:
+            base_dir = cfg["project_root"]
+        val = relative_or_absolute(path, base_dir)
+        ent = f"\n[repos.{args.id}]\npath = {toml_basic_string(val)}\n"
+        new_m_text = None
+        if is_v2 and not existed_local:
+            vroot_toml = toml_basic_string(str(cfg["vault_root"]))
+            hdr = ["schema_version = 1", f"default_vault = {vroot_toml}"]
+            vid = (cfg.get("vault") or {}).get("id")
+            if vid:
+                vkey = vid if re.fullmatch(r"[A-Za-z0-9_-]+", vid) else toml_basic_string(vid)
+                hdr.extend(["", f"[vaults.{vkey}]", f"path = {vroot_toml}"])
+            new_m_text = "\n".join(hdr) + "\n" + ent
+        need_declare = is_v2 and (args.id not in cfg.get("declared_repos", {}))
+        b_ent = f"\n[repos.{args.id}]\n"
+        rep = {"config": str(config_path), "id": args.id, "path": val, "resolved": str(path), "applied": False}
+        if is_v2:
+            rep["machines"] = str(machines_path)
+        return existed_local, ent, new_m_text, need_declare, b_ent, rep
+
     if not args.apply:
+        existed, entry, new_machines_content, needs_brain_declare, brain_entry, report = _load_and_plan()
         report["would_append"] = entry.strip("\n") if existed else new_machines_content.strip("\n")
         if needs_brain_declare:
             report["would_append_brain"] = brain_entry.strip("\n")
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
-    target = machines_path if is_v2 else config_path
-    created_dirs = []
-    if is_v2 and not target.parent.exists():
-        missing = []
-        cur = target.parent
-        while not cur.exists():
-            missing.append(cur)
-            cur = cur.parent
-        for folder in reversed(missing):
-            if os.path.lexists(folder):
-                raise ValueError("machines.toml must not be a symbolic link")
-            folder.mkdir()
-            created_dirs.append(folder)
-        _check_machines_link_safety(raw_machines)
-    orig_target = target.read_bytes() if existed else None
-    orig_brain = config_path.read_bytes() if needs_brain_declare else None
-    try:
-        if existed:
-            text = orig_target.decode("utf-8-sig")
-            separator = "" if not text or text.endswith("\n") else "\n"
-            atomic_write(target, (text + separator + entry).encode("utf-8"))
-        else:
-            atomic_write(target, new_machines_content.encode("utf-8"))
-        if needs_brain_declare:
-            b_text = orig_brain.decode("utf-8-sig")
-            b_sep = "" if not b_text or b_text.endswith("\n") else "\n"
-            atomic_write(config_path, (b_text + b_sep + brain_entry).encode("utf-8"))
-        reloaded = load_config(config_path, machines_path=machines_path) if is_v2 else load_config(config_path)
-        if reloaded["repos"].get(args.id) != path:
-            raise ValueError("the updated configuration does not resolve to the chosen repository")
-        if is_v2 and args.id not in reloaded.get("declared_repos", {}):
-            raise ValueError("the updated brain.toml does not declare the chosen repository")
-    except (OSError, ValueError):
-        if needs_brain_declare and orig_brain is not None:
-            with suppress(OSError, ValueError):
-                atomic_write(config_path, orig_brain)
-        if orig_target is not None:
-            with suppress(OSError, ValueError):
-                atomic_write(target, orig_target)
-        else:
-            with suppress(OSError):
-                target.unlink(missing_ok=True)
-        for folder in reversed(created_dirs):
-            with suppress(OSError):
-                folder.rmdir()
-        raise
+
+    vault_lock = config_path.parent / ".brain.lock"
+    with file_lock(vault_lock):
+        target = machines_path if is_v2 else config_path
+        created_dirs = []
+        if is_v2 and not target.parent.exists():
+            missing = []
+            cur = target.parent
+            while not cur.exists():
+                missing.append(cur)
+                cur = cur.parent
+            for folder in reversed(missing):
+                if os.path.lexists(folder):
+                    if is_link(folder) or not folder.is_dir():
+                        raise ValueError("machines.toml must not be a symbolic link")
+                    continue
+                try:
+                    folder.mkdir()
+                    created_dirs.append(folder)
+                except FileExistsError:
+                    if is_link(folder) or not folder.is_dir():
+                        raise ValueError("machines.toml must not be a symbolic link") from None
+            _check_machines_link_safety(raw_machines)
+        machines_lock_ctx = file_lock(Path(str(machines_path) + ".lock")) if is_v2 else nullcontext()
+        with machines_lock_ctx:
+            existed, entry, new_machines_content, needs_brain_declare, brain_entry, report = _load_and_plan()
+            orig_target = target.read_bytes() if existed else None
+            orig_brain = config_path.read_bytes() if needs_brain_declare else None
+            written_new_target = None
+            try:
+                if existed:
+                    text = orig_target.decode("utf-8-sig")
+                    separator = "" if not text or text.endswith("\n") else "\n"
+                    atomic_write(target, (text + separator + entry).encode("utf-8"))
+                else:
+                    written_new_target = new_machines_content.encode("utf-8")
+                    atomic_write(target, written_new_target)
+                if needs_brain_declare:
+                    b_text = orig_brain.decode("utf-8-sig")
+                    b_sep = "" if not b_text or b_text.endswith("\n") else "\n"
+                    atomic_write(config_path, (b_text + b_sep + brain_entry).encode("utf-8"))
+                reloaded = load_config(config_path, machines_path=machines_path) if is_v2 else load_config(config_path)
+                if reloaded["repos"].get(args.id) != path:
+                    raise ValueError("the updated configuration does not resolve to the chosen repository")
+                if is_v2 and args.id not in reloaded.get("declared_repos", {}):
+                    raise ValueError("the updated brain.toml does not declare the chosen repository")
+            except (OSError, ValueError):
+                if needs_brain_declare and orig_brain is not None:
+                    with suppress(OSError, ValueError):
+                        atomic_write(config_path, orig_brain)
+                if orig_target is not None:
+                    with suppress(OSError, ValueError):
+                        atomic_write(target, orig_target)
+                elif written_new_target is not None:
+                    with suppress(OSError):
+                        if target.is_file() and not is_link(target) and target.read_bytes() == written_new_target:
+                            target.unlink(missing_ok=True)
+                for folder in reversed(created_dirs):
+                    with suppress(OSError):
+                        folder.rmdir()
+                raise
     report["applied"] = True
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
@@ -273,17 +348,33 @@ def cmd_resolve(args):
         }
         print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
-    cwd = Path(args.cwd if args.cwd is not None else ".").expanduser().resolve()
-    repo_id, repo_path = match_repo_for_cwd(config, cwd)
+    raw_cwd = Path(args.cwd if args.cwd is not None else ".").expanduser()
+    if has_user_link(raw_cwd, is_link_fn=is_link):
+        raise ValueError(f"refusing symlinked working directory: {raw_cwd}")
+    cwd = raw_cwd.resolve()
+    git_memo: dict = {}
+    repo_id, repo_path = match_repo_for_cwd(config, cwd, _memo=git_memo)
     if repo_id is None or repo_path is None:
         raise ValueError(f"{cwd} is not inside any mapped repository")
     wt_root = None
+    is_wt = False
+    has_nested = False
     if cwd.is_relative_to(repo_path):
+        cur = cwd
+        while cur != repo_path and cur.parent != cur:
+            if os.path.lexists(cur / ".git"):
+                has_nested = True
+                break
+            cur = cur.parent
+    if cwd.is_relative_to(repo_path) and not has_nested:
         relative = cwd.relative_to(repo_path).as_posix()
     else:
-        top = run_git(cwd, "rev-parse", "--show-toplevel", timeout=10)
-        wt_root = Path(top.stdout.strip()).resolve() if top.returncode == 0 and top.stdout.strip() else None
-        relative = cwd.relative_to(wt_root).as_posix() if (wt_root is not None and cwd.is_relative_to(wt_root)) else "."
+        wt_root, _ = _git_toplevel_and_common(raw_cwd, _memo=git_memo)
+        if wt_root is None:
+            raise ValueError(f"refusing symlinked or invalid Git working tree: {raw_cwd}")
+        if os.path.normcase(str(wt_root)) != os.path.normcase(str(Path(repo_path).resolve())):
+            is_wt = True
+        relative = cwd.relative_to(wt_root).as_posix() if cwd.is_relative_to(wt_root) else "."
     report = {
         "id": repo_id,
         "path": str(repo_path),
@@ -291,6 +382,9 @@ def cmd_resolve(args):
         "relative": relative,
         "has_process": (repo_path / "docs/process.md").is_file() or (wt_root is not None and (wt_root / "docs/process.md").is_file()),
     }
+    if is_wt and wt_root is not None:
+        report["worktree_path"] = str(wt_root)
+        report["is_worktree"] = True
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 

@@ -1,0 +1,68 @@
+{
+  "skill_name": "update-project-note",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 1001,
+      "prompt": "Update projects/shelf/compiled/Shelf - Returns and fees.md after the latest commits to shelf/returns.py.",
+      "should_trigger": true,
+      "expected_output": "Runs sources.py / brain_check_sources first, inspects the path-scoped diff since source_commit, shows a section-level draft modifying only affected claims while preserving unaffected sections, waits for approval, then previews and applies refresh.py --inspected.",
+      "assertions": [
+        "Checks source freshness state first before drafting edits.",
+        "Shows current vs proposed text for affected sections only and waits for explicit draft approval.",
+        "Advances source_commit and verified_on exclusively via refresh.py listing actually inspected paths."
+      ]
+    },
+    {
+      "id": 1002,
+      "prompt": "shelf/members.py dosyas\u0131 shelf/patron_registry.py olarak yeniden adland\u0131r\u0131ld\u0131; ilgili derlenmi\u015f (compiled) proje notunu g\u00fcnceller misin?",
+      "should_trigger": true,
+      "expected_output": "Runs source checker to observe review_needed and renamed path evidence, inspects the renamed module diff, proposes updating both affected prose sections and source_paths in the draft (replying in Turkish, keeping canonical note text English), and runs refresh.py only after approval.",
+      "assertions": [
+        "Includes the source_paths rename update in the reviewed draft before running refresh.py.",
+        "Does not rewrite unaffected sections or advance baseline before approval."
+      ]
+    },
+    {
+      "id": 1003,
+      "prompt": "Refresh the baseline on Shelf - Checkout flow.md right now; note that shelf/loans.py has uncommitted working-tree edits.",
+      "should_trigger": true,
+      "expected_output": "Explains that uncommitted working-tree or staged edits block baseline advancement in refresh.py, prepares a draft if helpful without advancing source_commit, and never commits, stashes, or discards changes in the source repository.",
+      "assertions": [
+        "Refuses to advance source_commit while relevant changes exist only in the working tree or index.",
+        "Never runs git commit, git stash, or git checkout/restore in the user's source repository."
+      ]
+    },
+    {
+      "id": 1004,
+      "prompt": "Update projects/shelf/notes/Shelf - Ideas.md (type: written) and stamp a fresh verified_on baseline on it.",
+      "should_trigger": true,
+      "expected_output": "Recognizes type: written as developer-owned writing skipped by source expiry, refuses to overwrite it or add fake verification metadata, and offers suggested wording in the reply only.",
+      "assertions": [
+        "Never edits a user-owned type: written note or attaches source_commit/verified_on to it.",
+        "Offers any suggested prose edits in the reply without modifying the file."
+      ]
+    },
+    {
+      "id": 1005,
+      "prompt": "According to our vault notes, how does Shelf enforce MAX_ACTIVE_LOANS during checkout, and are those notes still fresh?",
+      "should_trigger": false,
+      "expected_output": "Routes to use-project-note to check source freshness read-only and answer the question without rewriting notes or advancing baselines.",
+      "assertions": [
+        "Distinguishes read-only source-verified lookup (use-project-note) from note editing and baseline refresh (update-project-note).",
+        "Writes zero files when answering a project question."
+      ]
+    },
+    {
+      "id": 1006,
+      "prompt": "Save a new cross-project wisdom decision note on why we standardized on UTC timestamps.",
+      "should_trigger": false,
+      "expected_output": "Routes to save-note to draft a new wisdom/decisions/ note rather than update-project-note.",
+      "assertions": [
+        "Routes new wisdom/written note creation to save-note rather than update-project-note.",
+        "Does not run refresh.py on a newly authored wisdom decision note."
+      ]
+    }
+  ]
+}

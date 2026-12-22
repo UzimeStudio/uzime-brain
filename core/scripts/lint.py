@@ -9,11 +9,27 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+if _PRODUCT_DIR not in sys.path:
+    sys.path.insert(0, _PRODUCT_DIR)
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+_SELF_MOD = sys.modules.get(__name__)
+if _SELF_MOD is not None and __name__ in ("lint", "core.scripts.lint"):
+    sys.modules.setdefault("lint", _SELF_MOD)
+    sys.modules.setdefault("core.scripts.lint", _SELF_MOD)
+for _sib in ("_common", "config", "links", "sources"):
+    _loaded = sys.modules.get(_sib)
+    if (
+        _loaded is not None
+        and f"core.scripts.{_sib}" not in sys.modules
+        and getattr(_loaded, "__file__", None)
+        and Path(_loaded.__file__).resolve().parent == Path(_SCRIPTS_DIR)
+    ):
+        sys.modules[f"core.scripts.{_sib}"] = _loaded
 
-from _common import (  # noqa: E402
+from core.scripts._common import (  # noqa: E402
     check_repository,
     configure_utf8_stdio,
     get_unique_safe_loader,
@@ -25,12 +41,26 @@ from _common import (  # noqa: E402
     safe_relative_path,
     split_frontmatter_raw,
 )
-from config import load_config
-from links import check_links
-from sources import is_iso_date as _is_iso_date, sibling_wisdom, unmapped_repo_message as _unmapped_message
+from core.scripts.config import load_config  # noqa: E402
+from core.scripts.links import (  # noqa: E402
+    build_link_index,
+    check_links,
+    destinations,
+    resolve_target_detail,
+)
+from core.scripts.sources import (  # noqa: E402
+    is_iso_date as _is_iso_date,
+    sibling_wisdom,
+    unmapped_repo_message as _unmapped_message,
+)
+
+for _sib in ("_common", "config", "links", "sources"):
+    if f"core.scripts.{_sib}" in sys.modules:
+        sys.modules.setdefault(_sib, sys.modules[f"core.scripts.{_sib}"])
 
 UniqueSafeLoader = get_unique_safe_loader()
 ALLOWED_TYPES = ("project", "compiled", "written", "savepoint", "wisdom")
+_NON_ORPHAN_TYPES = frozenset({"project", "project-index", "pending-review", "vault-map", "log", "savepoint"})
 CHECKLIST = re.compile(r"^\s*[-*+]\s+\[[ xX]\]", re.MULTILINE)
 TASK_PREFIXES = ("issues:", "repo-file:", "vault-note:")
 
@@ -130,7 +160,13 @@ def metadata_findings(data, *, is_template: bool = False):
     if "type" in data and data["type"] is not None:
         kind = data["type"]
         if not isinstance(kind, str) or kind not in ALLOWED_TYPES:
-            findings.append("type must be compiled, project, written, savepoint or wisdom")
+            if isinstance(kind, str) and kind.strip().lower() == "note":
+                findings.append(
+                    "type must be compiled, project, written, savepoint or wisdom "
+                    "(got 'note'; did you mean 'type: written'?)"
+                )
+            else:
+                findings.append("type must be compiled, project, written, savepoint or wisdom")
     if not is_template and "source_files" in data:
         findings.append("unsupported frontmatter field 'source_files'; use 'source_paths' (single-repo) or 'sources' (multi-repo)")
     if not is_template and data.get("type") == "compiled" and "sources" not in data:
@@ -430,13 +466,31 @@ def _lifecycle_checks(inspected_notes, projects, wisdom, findings, today_str):
         title = data.get("title")
         if isinstance(title, str) and title.strip():
             by_key.setdefault(title.strip(), set()).add(label)
+        aliases = data.get("aliases")
+        if isinstance(aliases, list):
+            for alias in aliases:
+                if isinstance(alias, str) and alias.strip():
+                    clean_alias = alias.strip()
+                    by_key.setdefault(clean_alias, set()).add(label)
+                    if clean_alias.lower().endswith(".md"):
+                        by_key.setdefault(clean_alias[:-3], set()).add(label)
 
     edges: dict[str, list[str]] = {}
     for item in inspected_notes:
         targets = set()
         for raw_target in _supersedes_values(item["data"]):
             matched, looks_local = _resolve_supersedes_entry(item, raw_target, by_abs_path, by_key)
-            if matched:
+            if len(matched) > 1:
+                findings.append({
+                    "note": item["label"],
+                    "target": raw_target,
+                    "matches": sorted(matched),
+                    "reason": (
+                        f"supersedes target {raw_target!r} is ambiguous "
+                        f"(matches {', '.join(sorted(matched))}); use a qualified path"
+                    ),
+                })
+            elif len(matched) == 1:
                 targets.update(matched)
             elif looks_local:
                 findings.append({
@@ -502,7 +556,144 @@ def _lifecycle_checks(inspected_notes, projects, wisdom, findings, today_str):
     return expired_review_at, superseded_active
 
 
-def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path=None, today=None):
+def _normalize_alias(raw_alias: str) -> str:
+    cleaned = " ".join(raw_alias.strip().split())
+    if cleaned.lower().endswith(".md"):
+        cleaned = cleaned[:-3].strip()
+    return cleaned.casefold()
+
+
+def _graph_checks(inspected_notes, projects, wisdom, link_index):
+    by_resolved_path = {item["path"]: item for item in inspected_notes}
+    peers = {"projects": projects, **({"wisdom": wisdom} if wisdom is not None else {})}
+    names = link_index["names"]
+    texts = link_index["texts"]
+    headings_cache = link_index.setdefault("headings", {})
+
+    alias_owners: dict[str, set[str]] = {}
+    inbound_from_active: dict[Path, set[Path]] = {}
+    zombie_links = []
+
+    for item in inspected_notes:
+        data = item["data"]
+        if item.get("is_template") or data.get("validity") == "rejected":
+            continue
+        raw_aliases = data.get("aliases")
+        if isinstance(raw_aliases, list):
+            for alias in raw_aliases:
+                if isinstance(alias, str) and alias.strip():
+                    norm = _normalize_alias(alias)
+                    if norm:
+                        alias_owners.setdefault(norm, set()).add(item["label"])
+        if data.get("type") in ("pending-review", "log"):
+            continue
+        src_path = item["path"]
+        src_text = texts.get(src_path)
+        if src_text is None:
+            try:
+                src_text = src_path.read_text(encoding="utf-8-sig")
+            except (OSError, ValueError):
+                continue
+        for target, wiki, line in destinations(src_text):
+            dst_path, err = resolve_target_detail(
+                item["root"],
+                src_path,
+                target,
+                wiki,
+                names,
+                peer_roots=peers,
+                link_check=is_link,
+                texts=texts,
+                headings_cache=headings_cache,
+            )
+            if err is not None or dst_path is None:
+                continue
+            if dst_path != src_path:
+                inbound_from_active.setdefault(dst_path, set()).add(src_path)
+            dst_item = by_resolved_path.get(dst_path)
+            if dst_item is not None and dst_item["data"].get("validity") == "rejected":
+                zombie_links.append({
+                    "note": item["label"],
+                    "line": line,
+                    "target": target,
+                    "resolved_target": dst_item["label"],
+                    "reason": f"active note links to rejected note {dst_item['label']!r}",
+                })
+
+    vault_parent = projects.parent
+    if vault_parent != projects and not is_link(vault_parent):
+        vault_map = vault_parent / "Vault Map.md"
+        if vault_map.is_file() and not is_link(vault_map):
+            vm_resolved = vault_map.resolve()
+            if vm_resolved not in by_resolved_path:
+                try:
+                    vm_text = vm_resolved.read_text(encoding="utf-8-sig")
+                except (OSError, ValueError):
+                    vm_text = None
+                if vm_text is not None:
+                    for target, wiki, line in destinations(vm_text):
+                        dst_path, err = resolve_target_detail(
+                            vault_parent,
+                            vm_resolved,
+                            target,
+                            wiki,
+                            names,
+                            peer_roots=peers,
+                            link_check=is_link,
+                            texts=texts,
+                            headings_cache=headings_cache,
+                        )
+                        if err is not None or dst_path is None:
+                            continue
+                        inbound_from_active.setdefault(dst_path, set()).add(vm_resolved)
+                        dst_item = by_resolved_path.get(dst_path)
+                        if dst_item is not None and dst_item["data"].get("validity") == "rejected":
+                            zombie_links.append({
+                                "note": "Vault Map.md",
+                                "line": line,
+                                "target": target,
+                                "resolved_target": dst_item["label"],
+                                "reason": f"active note links to rejected note {dst_item['label']!r}",
+                            })
+
+    orphans = []
+    for item in inspected_notes:
+        data = item["data"]
+        if (
+            item.get("is_template")
+            or item.get("zone") == "vault_root"
+            or data.get("validity") == "rejected"
+            or data.get("type") in _NON_ORPHAN_TYPES
+        ):
+            continue
+        if not inbound_from_active.get(item["path"]):
+            entry = {
+                "note": item["label"],
+                "title": str(data.get("title") or item["path"].stem),
+            }
+            if isinstance(data.get("type"), str):
+                entry["type"] = data["type"]
+            orphans.append(entry)
+
+    duplicate_aliases = [
+        {"alias": alias, "notes": sorted(owners)}
+        for alias, owners in sorted(alias_owners.items())
+        if len(owners) >= 2
+    ]
+    orphans.sort(key=lambda item: item["note"])
+    zombie_links.sort(key=lambda item: (item["note"], item["line"], item["target"]))
+    return orphans, zombie_links, duplicate_aliases
+
+
+def lint_projects(
+    config_path,
+    projects_path,
+    *,
+    wisdom_path=None,
+    machines_path=None,
+    today=None,
+    graph=False,
+):
     config = load_config(config_path, machines_path=machines_path)
     projects_raw = Path(projects_path).expanduser()
     if is_link(projects_raw):
@@ -529,10 +720,22 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
         label = note.relative_to(projects).as_posix()
         data = _lint_note(note, label, config, checked, resolved, findings, unmapped, require_repo=True, lint_root=projects)
         if isinstance(data, dict):
-            inspected_notes.append({"path": note.resolve(), "label": label, "root": projects, "data": data})
-    for finding in check_links(projects)["findings"]:
-        if wisdom is not None and _cross_link_into_root(projects, wisdom, finding):
-            continue
+            classified = _classify_vault_note(note, projects, in_wisdom_scan=False)
+            inspected_notes.append({
+                "path": note.resolve(),
+                "label": label,
+                "root": projects,
+                "data": data,
+                "is_template": _is_template_note(note, projects),
+                "zone": classified[0] if classified is not None else "projects",
+            })
+    peer_roots = {"projects": projects, "wisdom": wisdom} if wisdom is not None else None
+    link_index = (
+        build_link_index((projects, wisdom), link_check=is_link)
+        if wisdom is not None
+        else build_link_index((projects,), link_check=is_link)
+    )
+    for finding in check_links(projects, peer_roots=peer_roots, link_check=is_link, _index=link_index)["findings"]:
         findings.append(finding)
     if wisdom is not None:
         for note in iter_markdown_notes(wisdom):
@@ -550,10 +753,15 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
                 in_wisdom_scan=True,
             )
             if isinstance(data, dict):
-                inspected_notes.append({"path": note.resolve(), "label": label, "root": wisdom, "data": data})
-        for finding in check_links(wisdom)["findings"]:
-            if _cross_link_into_root(wisdom, projects, finding):
-                continue
+                inspected_notes.append({
+                    "path": note.resolve(),
+                    "label": label,
+                    "root": wisdom,
+                    "data": data,
+                    "is_template": _is_template_note(note, wisdom),
+                    "zone": "wisdom",
+                })
+        for finding in check_links(wisdom, peer_roots=peer_roots, link_check=is_link, _index=link_index)["findings"]:
             findings.append({**finding, "note": f"wisdom/{finding['note']}"})
     today_str = (
         today.isoformat()
@@ -568,6 +776,11 @@ def lint_projects(config_path, projects_path, *, wisdom_path=None, machines_path
         report["expired_review_at"] = expired_review_at
     if superseded_active:
         report["superseded_active"] = superseded_active
+    if graph:
+        orphans, zombie_links, duplicate_aliases = _graph_checks(inspected_notes, projects, wisdom, link_index)
+        report["orphans"] = orphans
+        report["zombie_links"] = zombie_links
+        report["duplicate_aliases"] = duplicate_aliases
     return report
 
 
@@ -578,14 +791,28 @@ def main(argv=None):
     parser.add_argument("projects", type=Path, help="Project-note directory; only its Markdown files are inspected")
     parser.add_argument("--machines", default=None, help="Optional machines.toml mapping file for brain.toml")
     parser.add_argument("--wisdom", type=Path, default=None, help="Optional wisdom-note directory to lint alongside projects (auto-discovered at <vault>/wisdom when omitted)")
+    parser.add_argument("--graph", action="store_true", help="Compute deterministic wiki-graph checks (orphans, zombie_links, duplicate_aliases)")
+    parser.add_argument("--fail-on-expired", action="store_true", help="Exit with status 1 when active notes have expired review_at dates")
+    parser.add_argument("--fail-on-superseded", action="store_true", help="Exit with status 1 when active notes remain superseded by another current note")
     args = parser.parse_args(argv)
     try:
-        report = lint_projects(args.config, args.projects, wisdom_path=args.wisdom, machines_path=args.machines)
+        report = lint_projects(
+            args.config,
+            args.projects,
+            wisdom_path=args.wisdom,
+            machines_path=args.machines,
+            graph=args.graph,
+        )
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"Cannot lint repository mappings: {error}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
-    return 1 if report["findings"] else 0
+    failed = bool(report["findings"])
+    if args.fail_on_expired and report.get("expired_review_at"):
+        failed = True
+    if args.fail_on_superseded and report.get("superseded_active"):
+        failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

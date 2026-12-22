@@ -11,7 +11,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
-from _common import PRODUCT, configure_utf8_stdio, is_link, run_git  # noqa: E402
+from _common import PRODUCT, configure_utf8_stdio, has_user_link, is_link, run_git  # noqa: E402
 
 DEFAULT_MACHINES_PATH = Path("~/.config/uzime-brain/machines.toml")
 SYMLINK_CONFIG_ERROR = "symlinked configuration files are not read"
@@ -282,43 +282,85 @@ def load_config(path_or_dir, *, machines_path=None):
     return _load_v2(config_path, data, resolved_machines)
 
 
-def git_common_root(path) -> Path | None:
+def _git_toplevel_and_common(path, *, _memo=None) -> tuple[Path | None, Path | None]:
     if path is None:
-        return None
+        return None, None
+    raw_target = Path(path).expanduser()
+    memo_key = os.path.normcase(os.path.abspath(raw_target))
+    if _memo is not None and memo_key in _memo:
+        return _memo[memo_key]
+    out: tuple[Path | None, Path | None] = (None, None)
     try:
-        target = Path(path).expanduser()
-        if not os.path.lexists(target):
-            return None
-        probe = target.resolve()
+        if not os.path.lexists(raw_target) or has_user_link(raw_target, is_link_fn=is_link):
+            if _memo is not None:
+                _memo[memo_key] = out
+            return out
+        probe = raw_target.resolve()
         if probe.is_file():
             probe = probe.parent
         if not probe.is_dir():
-            return None
-        result = run_git(probe, "rev-parse", "--path-format=absolute", "--git-common-dir", timeout=10)
-        raw = result.stdout.strip()
-        if result.returncode != 0 or not raw or raw.startswith("--path-format"):
+            if _memo is not None:
+                _memo[memo_key] = out
+            return out
+        wt_resolved: Path | None = None
+        result = run_git(probe, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", timeout=10)
+        lines = [ln.strip() for ln in result.stdout.splitlines() if ln.strip()]
+        if result.returncode == 0 and len(lines) == 2 and not any(ln.startswith("--path-format") for ln in lines):
+            wt_top = Path(lines[0])
+            if has_user_link(wt_top, is_link_fn=is_link) or is_link(wt_top / ".git"):
+                if _memo is not None:
+                    _memo[memo_key] = out
+                return out
+            wt_resolved = wt_top.resolve()
+            if is_link(wt_resolved / ".git"):
+                if _memo is not None:
+                    _memo[memo_key] = out
+                return out
+            common_dir = Path(lines[1]).resolve()
+        else:
+            top_res = run_git(probe, "rev-parse", "--show-toplevel", timeout=10)
+            if top_res.returncode == 0 and (top_raw := top_res.stdout.strip()):
+                wt_top = Path(top_raw)
+                if has_user_link(wt_top, is_link_fn=is_link) or is_link(wt_top / ".git"):
+                    if _memo is not None:
+                        _memo[memo_key] = out
+                    return out
+                wt_resolved = wt_top.resolve()
+                if is_link(wt_resolved / ".git"):
+                    if _memo is not None:
+                        _memo[memo_key] = out
+                    return out
             fallback = run_git(probe, "rev-parse", "--git-common-dir", timeout=10)
             raw = fallback.stdout.strip()
             if fallback.returncode != 0 or not raw:
-                return None
+                if _memo is not None:
+                    _memo[memo_key] = out
+                return out
             common_path = Path(raw)
             common_dir = (common_path if common_path.is_absolute() else probe / common_path).resolve()
-        else:
-            common_dir = Path(raw).resolve()
+        common_root = common_dir.parent.resolve() if common_dir.name.lower() == ".git" else common_dir
+        out = (wt_resolved, common_root)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    if common_dir.name.lower() == ".git":
-        return common_dir.parent.resolve()
-    return common_dir
+        out = (None, None)
+    if _memo is not None:
+        _memo[memo_key] = out
+    return out
 
 
-def match_repo_for_cwd(config, cwd) -> tuple[str | None, Path | None]:
+def git_common_root(path) -> Path | None:
+    return _git_toplevel_and_common(path)[1]
+
+
+def match_repo_for_cwd(config, cwd, *, _memo=None) -> tuple[str | None, Path | None]:
     if not isinstance(config, dict):
         return None, None
     repos = config.get("repos") or {}
     if not repos:
         return None, None
-    target = Path(cwd if cwd is not None else Path.cwd()).expanduser().resolve()
+    raw_cwd = Path(cwd if cwd is not None else Path.cwd()).expanduser()
+    if has_user_link(raw_cwd, is_link_fn=is_link):
+        return None, None
+    target = raw_cwd.resolve()
     prefix_matches = []
     for repo_id, raw_repo_path in repos.items():
         repo_path = Path(raw_repo_path).resolve()
@@ -326,8 +368,10 @@ def match_repo_for_cwd(config, cwd) -> tuple[str | None, Path | None]:
             prefix_matches.append((len(repo_path.parts), repo_id, repo_path))
     if prefix_matches:
         _, best_id, best_path = max(prefix_matches, key=lambda item: (item[0], item[1]))
+        if is_link(best_path / ".git"):
+            return None, None
         return best_id, best_path
-    cwd_common = git_common_root(target)
+    cwd_common = _git_toplevel_and_common(raw_cwd, _memo=_memo)[1]
     if cwd_common is None:
         return None, None
     cwd_common_norm = os.path.normcase(str(cwd_common))
@@ -339,7 +383,7 @@ def match_repo_for_cwd(config, cwd) -> tuple[str | None, Path | None]:
         repo_path = Path(repos[repo_id]).resolve()
         if not repo_path.is_dir():
             continue
-        mapped_common = git_common_root(repo_path)
+        mapped_common = _git_toplevel_and_common(repo_path, _memo=_memo)[1]
         if mapped_common is not None and os.path.normcase(str(mapped_common)) == cwd_common_norm:
             return repo_id, repo_path
     return None, None
@@ -364,12 +408,21 @@ def _walk_cwd_for_vault(active_cwd: Path, prod_root: Path | None = None):
     prod_abs = Path(os.path.abspath(prod_root)) if prod_root is not None else None
     prod_vault_norm = os.path.normcase(str(prod_abs / "vault")) if prod_abs is not None else None
     for folder in (active_cwd, *active_cwd.parents):
-        candidates = (
+        candidates = [
             (folder / "brain.toml", folder),
             (folder / "vault.toml", folder),
-            (folder / "vault" / "brain.toml", folder / "vault"),
-            (folder / "vault" / "vault.toml", folder / "vault"),
-        )
+        ]
+        if (
+            folder == active_cwd
+            or (folder / "core/scripts/config.py").is_file()
+            or (folder / "core/scripts").is_dir()
+        ):
+            candidates.extend(
+                (
+                    (folder / "vault" / "brain.toml", folder / "vault"),
+                    (folder / "vault" / "vault.toml", folder / "vault"),
+                )
+            )
         for cfg_cand, vdir in candidates:
             if prod_abs is not None:
                 vdir_abs = Path(os.path.abspath(vdir))
@@ -384,7 +437,7 @@ def _walk_cwd_for_vault(active_cwd: Path, prod_root: Path | None = None):
     return None, None, None
 
 
-def _select_vault_from_machines(m_path: Path, active_cwd: Path, *, strict_default_vault: bool = False):
+def _select_vault_from_machines(m_path: Path, active_cwd: Path, *, strict_default_vault: bool = False, _memo=None):
     _, raw_m = _read_machines_data(m_path)
     m_info = load_machines(m_path, vault_id=None)
     vaults_raw = raw_m.get("vaults") if isinstance(raw_m.get("vaults"), dict) else {}
@@ -414,7 +467,7 @@ def _select_vault_from_machines(m_path: Path, active_cwd: Path, *, strict_defaul
             v_cfg = load_config(v_cfg_path, machines_path=m_path if v_ver == 2 else False)
         except (OSError, ValueError, tomllib.TOMLDecodeError):
             continue
-        rid, rpath = match_repo_for_cwd(v_cfg, active_cwd)
+        rid, rpath = match_repo_for_cwd(v_cfg, active_cwd, _memo=_memo)
         if rid is not None and rpath is not None:
             v_entry = vaults_raw.get(vid) if (vid is not None and isinstance(vaults_raw.get(vid), dict)) else {}
             v_repos = v_entry.get("repos") if isinstance(v_entry.get("repos"), dict) else {}
@@ -443,7 +496,56 @@ def _select_vault_from_machines(m_path: Path, active_cwd: Path, *, strict_defaul
     return None, None, None, None, None
 
 
-def _ctx(vault_root, *, config_path=None, machines_path=None, config=None, config_error=None, repo_id=None, repo_path=None):
+def _has_nested_git_marker(child: Path, root: Path) -> bool:
+    cur = child
+    while cur != root and cur.parent != cur:
+        if os.path.lexists(cur / ".git"):
+            return True
+        cur = cur.parent
+    return False
+
+
+def _detect_active_worktree(
+    raw_cwd: Path, active_cwd: Path, matched_repo_path: Path | None, *, _memo=None
+) -> tuple[Path | None, bool]:
+    if matched_repo_path is None or has_user_link(raw_cwd, is_link_fn=is_link):
+        return None, False
+    repo_resolved = Path(matched_repo_path).resolve()
+    if active_cwd.is_relative_to(repo_resolved) and not _has_nested_git_marker(active_cwd, repo_resolved):
+        return None, False
+    wt_resolved, _ = _git_toplevel_and_common(raw_cwd, _memo=_memo)
+    if wt_resolved is None:
+        return None, False
+    if os.path.normcase(str(wt_resolved)) == os.path.normcase(str(repo_resolved)):
+        return None, False
+    return wt_resolved, True
+
+
+def effective_repo_config(config, ctx):
+    if not isinstance(config, dict) or not isinstance(ctx, dict):
+        return config
+    wt_path = ctx.get("active_worktree_path")
+    repo_id = ctx.get("matched_repo_id")
+    if wt_path is None or not repo_id:
+        return config
+    repos = config.get("repos")
+    if not isinstance(repos, dict):
+        return config
+    return {**config, "repos": {**repos, repo_id: Path(wt_path)}}
+
+
+def _ctx(
+    vault_root,
+    *,
+    config_path=None,
+    machines_path=None,
+    config=None,
+    config_error=None,
+    repo_id=None,
+    repo_path=None,
+    active_worktree_path=None,
+    is_worktree=False,
+):
     return {
         "config_path": config_path,
         "vault_root": vault_root,
@@ -452,6 +554,8 @@ def _ctx(vault_root, *, config_path=None, machines_path=None, config=None, confi
         "config_error": config_error,
         "matched_repo_id": repo_id,
         "matched_repo_path": repo_path,
+        "active_worktree_path": active_worktree_path,
+        "is_worktree": bool(is_worktree),
     }
 
 
@@ -466,8 +570,11 @@ def has_explicit_override(*, vault=None, config=None, machines=None) -> bool:
 
 
 def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None, product_root=PRODUCT) -> dict:
-    active_cwd = Path(cwd if cwd is not None else Path.cwd()).expanduser().resolve()
+    raw_cwd = Path(cwd if cwd is not None else Path.cwd()).expanduser()
+    cwd_has_link = has_user_link(raw_cwd, is_link_fn=is_link)
+    active_cwd = Path(os.path.abspath(raw_cwd)) if cwd_has_link else raw_cwd.resolve()
     prod_root = Path(product_root if product_root is not None else PRODUCT).expanduser().resolve()
+    git_memo: dict = {}
     is_checkout = (prod_root / ".git").exists()
     fallback_vault = (prod_root / "vault").resolve() if is_checkout else None
 
@@ -554,7 +661,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
         if override_machines_path is not None:
             if config_error is None and machines_arg is not False:
                 try:
-                    sel = _select_vault_from_machines(override_machines_path, active_cwd, strict_default_vault=True)
+                    sel = _select_vault_from_machines(override_machines_path, active_cwd, strict_default_vault=True, _memo=git_memo)
                     if sel[0] is not None:
                         vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
                 except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
@@ -575,7 +682,7 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
                 try:
                     cand_machines = _discover_machines_path()
                     if cand_machines is not None:
-                        sel = _select_vault_from_machines(cand_machines, active_cwd)
+                        sel = _select_vault_from_machines(cand_machines, active_cwd, _memo=git_memo)
                         if sel[0] is not None:
                             vault_root, config_path, preloaded_cfg, matched_repo_id, matched_repo_path = sel
                 except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
@@ -597,12 +704,17 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
                 loaded_cfg = load_config(config_path, machines_path=machines_arg)
                 vault_root = explicit_v_dir if explicit_v_dir is not None else loaded_cfg["vault_root"]
                 final_machines = loaded_cfg["machines_path"]
-                matched_repo_id, matched_repo_path = match_repo_for_cwd(loaded_cfg, active_cwd)
+                matched_repo_id, matched_repo_path = match_repo_for_cwd(loaded_cfg, active_cwd, _memo=git_memo)
         except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
             config_error, loaded_cfg = str(error), None
             if explicit_config is not None and explicit_v_dir is None:
                 vault_root = None
 
+    active_wt_path, is_wt = (
+        _detect_active_worktree(raw_cwd, active_cwd, matched_repo_path, _memo=git_memo)
+        if matched_repo_id is not None and matched_repo_path is not None and not cwd_has_link
+        else (None, False)
+    )
     return _ctx(
         vault_root,
         config_path=config_path,
@@ -611,6 +723,8 @@ def resolve_runtime_context(*, vault=None, config=None, machines=None, cwd=None,
         config_error=config_error,
         repo_id=matched_repo_id,
         repo_path=matched_repo_path,
+        active_worktree_path=active_wt_path,
+        is_worktree=is_wt,
     )
 
 

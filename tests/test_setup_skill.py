@@ -38,7 +38,7 @@ class SetupSkillContractTests(unittest.TestCase):
 
     def test_boundaries_are_stated(self):
         for phrase in ('Nothing is written before the developer approves the concrete draft', 'Never overwrite or replace',
-                       'only through [install.py]', 'plan-hash', 'invoked on request only', 'not permission to run model calls'):
+                       'only through `install.py`', 'plan-hash', 'invoked on request only', 'not permission to run model calls'):
             self.assertIn(phrase, SKILL)
 
     def test_setup_ends_by_offering_add_project_or_project_start(self):

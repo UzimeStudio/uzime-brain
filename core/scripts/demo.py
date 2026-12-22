@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,17 @@ def _format_human_live(result):
     return '\n'.join(lines)
 
 
+def _rmtree_force(path):
+    def _onexc(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            func(target)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=_onexc)
+
+
 def main(argv=None):
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(description='Create and check a new, isolated fictional Brain demo')
@@ -191,23 +203,35 @@ def main(argv=None):
                         help='edit and commit fictional app.py after creation to show sources.py flip to review_needed')
     parser.add_argument('--human', action='store_true',
                         help='print a short human-readable summary instead of JSON (with --live-staleness)')
+    parser.add_argument('--keep-sandbox', action='store_true',
+                        help='preserve the auto-allocated temporary directory when destination is omitted')
     args = parser.parse_args(argv)
     destination = args.destination
+    auto_temp_dir = None
     if destination is None:
         if not args.live_staleness:
             parser.error('the following arguments are required: destination')
-        destination = Path(tempfile.mkdtemp(prefix='uzime-brain-demo-')) / 'sandbox'
+        auto_temp_dir = Path(tempfile.mkdtemp(prefix='uzime-brain-demo-'))
+        destination = auto_temp_dir / 'sandbox'
+    should_cleanup = auto_temp_dir is not None and not args.keep_sandbox
     try:
-        if args.live_staleness:
-            result = run_live_staleness_demo(destination)
-        else:
-            result = create_demo(destination)
-    except ValueError as error:
-        print(f'Cannot create demo: {error}', file=sys.stderr)
-        return 2
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-        print(f'Demo failed; any partial sandbox is preserved: {error}', file=sys.stderr)
-        return 1
+        try:
+            if args.live_staleness:
+                result = run_live_staleness_demo(destination)
+            else:
+                result = create_demo(destination)
+        except ValueError as error:
+            print(f'Cannot create demo: {error}', file=sys.stderr)
+            return 2
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            if should_cleanup:
+                print(f'Demo failed (temporary sandbox cleaned up): {error}', file=sys.stderr)
+            else:
+                print(f'Demo failed; any partial sandbox is preserved: {error}', file=sys.stderr)
+            return 1
+    finally:
+        if should_cleanup and auto_temp_dir is not None and auto_temp_dir.exists():
+            _rmtree_force(auto_temp_dir)
     if args.live_staleness and args.human:
         print(_format_human_live(result))
     else:

@@ -114,9 +114,9 @@ class WorkspaceHygieneTest(unittest.TestCase):
     def test_workspace_module_is_thin_and_pure_stdlib(self):
         text = WORKSPACE.read_text(encoding="utf-8")
         lines = text.splitlines()
-        self.assertLessEqual(len(lines), 500, f"workspace.py grew too large: {len(lines)} lines")
+        self.assertLessEqual(len(lines), 350, f"workspace.py should stay modular (~270-320 lines): {len(lines)} lines")
         tree = ast.parse(text)
-        allowed = set(sys.stdlib_module_names) | {"_common"}
+        allowed = set(sys.stdlib_module_names) | {"_common", "_review_package"}
         imported = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -124,6 +124,20 @@ class WorkspaceHygieneTest(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         self.assertLessEqual(imported, allowed, f"non-stdlib imports found: {imported - allowed}")
+
+        helper = ROOT / "core/scripts/_review_package.py"
+        self.assertTrue(helper.is_file(), "_review_package.py helper module must exist")
+        helper_text = helper.read_text(encoding="utf-8")
+        self.assertLessEqual(len(helper_text.splitlines()), 500)
+        helper_tree = ast.parse(helper_text)
+        helper_allowed = set(sys.stdlib_module_names) | {"_common"}
+        helper_imported = set()
+        for node in ast.walk(helper_tree):
+            if isinstance(node, ast.Import):
+                helper_imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                helper_imported.add(node.module.split(".")[0])
+        self.assertLessEqual(helper_imported, helper_allowed, f"non-stdlib imports in _review_package: {helper_imported - helper_allowed}")
 
 
 class WorkspaceCheckModeTest(unittest.TestCase):
@@ -517,6 +531,176 @@ class WorkspaceCheckModeTest(unittest.TestCase):
         self.assertEqual(res_shipped.returncode, 0, res_shipped.stdout + res_shipped.stderr)
         self.assertEqual(json.loads(res_shipped.stdout), {"mode": "full", "findings": []})
 
+    def test_slug_paired_plan_paths_accepted_and_mismatched_plan_rejected(self):
+        make_full_workspace(self.root)
+        for num, slug in (("0004", "auth"), ("0005", "billing-retry")):
+            stem = f"{num}-{slug}"
+            (self.root / f"specs/active/{stem}.md").write_text(
+                f"# Spec {num} — {slug}\n\n"
+                "Status: In progress\n"
+                "Mode: lite\n"
+                f"Plan: specs/plans/{stem}-plan.md\n"
+                "Sensitive area: none\n"
+                "Self-check: done\n",
+                encoding="utf-8",
+            )
+            (self.root / f"specs/plans/{stem}-plan.md").write_text(
+                f"# Plan {num} — {slug}\n\n"
+                f"Spec: {num}\n"
+                "Status: Approved\n"
+                "Approved by / on: Ada, 2026-12-20\n",
+                encoding="utf-8",
+            )
+        ok_res = run_ws("check", self.root)
+        self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+        self.assertEqual(json.loads(ok_res.stdout), {"mode": "full", "findings": []})
+
+        # Unrelated plan filename must be rejected even if that plan file exists and is Approved
+        (self.root / "specs/plans/9999-plan.md").write_text(
+            "# Plan 9999\n\nStatus: Approved\nApproved by / on: Ada, 2026-12-20\n",
+            encoding="utf-8",
+        )
+        (self.root / "specs/active/0006-export.md").write_text(
+            "# Spec 0006 — Export\n\n"
+            "Status: In progress\n"
+            "Mode: lite\n"
+            "Plan: specs/plans/9999-plan.md\n"
+            "Sensitive area: none\n"
+            "Self-check: done\n",
+            encoding="utf-8",
+        )
+        bad_res = run_ws("check", self.root)
+        self.assertEqual(bad_res.returncode, 1, bad_res.stdout + bad_res.stderr)
+        bad_findings = json.loads(bad_res.stdout)["findings"]
+        self.assertTrue(
+            any(f["file"] == "specs/active/0006-export.md" and "0006-export-plan.md" in f["reason"] for f in bad_findings),
+            bad_findings,
+        )
+
+    def test_brownfield_three_digit_adr_filenames_and_superseding_accepted(self):
+        make_full_workspace(self.root)
+        (self.root / "docs/decisions/001-use-postgres.md").write_text(
+            "# 001. Use PostgreSQL\n\nStatus: Superseded by 002\nDate: 2025-04-10\n",
+            encoding="utf-8",
+        )
+        (self.root / "docs/decisions/002-partition-events.md").write_text(
+            "# 002. Partition events\n\nStatus: Accepted\nDate: 2026-01-15\n",
+            encoding="utf-8",
+        )
+        readme = self.root / "docs/decisions/README.md"
+        readme.write_text(
+            readme.read_text(encoding="utf-8")
+            + "| 001 | Use PostgreSQL | Superseded by 002 |\n"
+            + "| [002](002-partition-events.md) | Partition events | Accepted |\n",
+            encoding="utf-8",
+        )
+        res = run_ws("check", self.root)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(json.loads(res.stdout), {"mode": "full", "findings": []})
+
+        (self.root / "docs/decisions/002-partition-events.md").write_text(
+            "# 002. Partition events\n\nStatus: Superseded by 999\nDate: 2026-01-15\n",
+            encoding="utf-8",
+        )
+        bad = run_ws("check", self.root)
+        self.assertEqual(bad.returncode, 1)
+        self.assertTrue(
+            any("superseding record 999 does not exist" in f["reason"] for f in json.loads(bad.stdout)["findings"])
+        )
+
+    def test_allow_id_gaps_permits_monotonic_gaps_while_rejecting_duplicates_and_disorder(self):
+        make_full_workspace(self.root)
+        domain = self.root / "docs/domain.md"
+        domain.write_text(
+            "# Domain\n\n"
+            "## Terms\n\n| Term | Meaning | Not to be confused with |\n|---|---|---|\n\n"
+            "## Business rules\n\n"
+            "- BR-1 — Orders require an active account.\n"
+            "- BR-3 — Refunds preserve audit entries.\n\n"
+            "## Invariants\n\n"
+            "- INV-2 — Ledger sum equals zero.\n"
+            "- INV-5 — Sequence ids never reuse tombstones.\n\n"
+            "## Sensitive areas\n\n"
+            "- SA-1 — Auth — services/auth/ — credential bypass\n"
+            "- SA-4 — Billing — services/billing/ — double charge\n",
+            encoding="utf-8",
+        )
+        (self.root / "specs/backlog.md").write_text(
+            "# Backlog\n\n"
+            "- **B-1** — Initial auth — Status: done\n"
+            "- **B-4** — Parallel billing retry — Status: planned\n",
+            encoding="utf-8",
+        )
+        # Default mode still requires contiguous 1, 2, 3 domain IDs
+        strict_res = run_ws("check", self.root)
+        self.assertEqual(strict_res.returncode, 1)
+
+        # --allow-id-gaps accepts monotonic non-duplicate IDs with gaps
+        gap_res = run_ws("check", self.root, "--allow-id-gaps")
+        self.assertEqual(gap_res.returncode, 0, gap_res.stdout + gap_res.stderr)
+        self.assertEqual(json.loads(gap_res.stdout), {"mode": "full", "findings": []})
+
+        # Duplicates and descending IDs are rejected even with --allow-id-gaps
+        domain.write_text(
+            domain.read_text(encoding="utf-8") + "- BR-3 — Duplicate rule.\n- INV-3 — Out-of-order invariant.\n",
+            encoding="utf-8",
+        )
+        (self.root / "specs/backlog.md").write_text(
+            "# Backlog\n\n"
+            "- **B-4** — Fourth\n"
+            "- **B-2** — Descending\n"
+            "- **B-4** — Duplicate\n",
+            encoding="utf-8",
+        )
+        dup_res = run_ws("check", self.root, "--allow-id-gaps")
+        self.assertEqual(dup_res.returncode, 1)
+        reasons = "\n".join(f"{f['file']}: {f['reason']}" for f in json.loads(dup_res.stdout)["findings"])
+        self.assertIn("BR", reasons)
+        self.assertIn("INV", reasons)
+        self.assertIn("duplicate backlog id B-4", reasons)
+        self.assertIn("backlog ids", reasons)
+
+    def test_monorepo_nested_agents_md_scans_non_ignored_1_to_2_levels_and_skips_ignored_vendor_symlinks(self):
+        make_quick_workspace(self.root, include_optional=True)
+        init_repo(self.root, "main")
+        (self.root / ".gitignore").write_text("ignored_pkg/\n", encoding="utf-8")
+
+        # 1 and 2 levels deep non-ignored nested AGENTS.md with template placeholders
+        (self.root / "packages").mkdir()
+        (self.root / "packages/AGENTS.md").write_text("# {{PROJECT_NAME}} packages\n", encoding="utf-8")
+        (self.root / "services/api").mkdir(parents=True)
+        (self.root / "services/api/AGENTS.md").write_text("# API\n\nVerify: `<VERIFY_COMMAND>`\n", encoding="utf-8")
+
+        # 3 levels deep, vendor/venv, gitignored, and symlink/junction nested AGENTS.md must be skipped
+        for skipped_rel in (
+            "services/api/internal/AGENTS.md",
+            "node_modules/foo/AGENTS.md",
+            ".venv/AGENTS.md",
+            "ignored_pkg/AGENTS.md",
+        ):
+            p = self.root / skipped_rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# {{PROJECT_NAME}} <CHAT_LANGUAGE>\n", encoding="utf-8")
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(force_rmtree, outside)
+        (outside / "AGENTS.md").write_text("# {{PROJECT_NAME}}\n", encoding="utf-8")
+        link_dir = self.root / "linked_pkg"
+        if try_symlink(link_dir, outside, is_dir=True) or try_junction(link_dir, outside):
+            self.addCleanup(lambda: os.rmdir(link_dir) if link_dir.is_junction() else None)
+
+        res = run_ws("check", self.root)
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        findings = json.loads(res.stdout)["findings"]
+        flagged_files = {f["file"] for f in findings}
+        self.assertEqual(flagged_files, {"packages/AGENTS.md", "services/api/AGENTS.md"}, findings)
+
+        # Fixing the two non-ignored nested AGENTS.md files yields zero findings
+        (self.root / "packages/AGENTS.md").write_text("# Monorepo packages\n", encoding="utf-8")
+        (self.root / "services/api/AGENTS.md").write_text("# API\n\nVerify: `pytest`\n", encoding="utf-8")
+        clean = run_ws("check", self.root)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertEqual(json.loads(clean.stdout), {"mode": "quick", "findings": []})
+
 
 class ReviewPackageTest(unittest.TestCase):
     def setUp(self):
@@ -881,6 +1065,231 @@ class ReviewPackageTest(unittest.TestCase):
                 rc = workspace.main(["review-package", str(self.root)])
         self.assertEqual(rc, 2)
         self.assertIn("timed out", err_buf.getvalue())
+
+    def test_single_pass_35_file_branch_diff_git_call_budget_and_5_tier_priority(self):
+        init_repo(self.root, branch="main")
+        (self.root / "docs").mkdir(parents=True, exist_ok=True)
+        (self.root / "docs/domain.md").write_text(
+            "# Domain\n\n## Sensitive areas\n\n- SA-1 — Auth — services/auth/ — credential bypass\n",
+            encoding="utf-8",
+        )
+        (self.root / "specs/active").mkdir(parents=True, exist_ok=True)
+        (self.root / "specs/active/0004-auth.md").write_text(
+            "# Spec 0004 — Auth token hardening\n\n"
+            "Status: In progress\n"
+            "Mode: strict\n"
+            "Sensitive area: SA-1\n"
+            "Self-check: done\n\n"
+            "## Scope\n\n"
+            "Harden signature verification in `services/auth/security.py`.\n",
+            encoding="utf-8",
+        )
+        (self.root / "aaa_docs").mkdir(parents=True, exist_ok=True)
+        for idx in range(20):
+            (self.root / f"aaa_docs/doc_{idx:02d}.md").write_text(f"# Doc {idx:02d}\n\nInitial.\n", encoding="utf-8")
+        (self.root / "packages/ui").mkdir(parents=True, exist_ok=True)
+        for idx in range(10):
+            (self.root / f"packages/ui/comp_{idx:02d}.tsx").write_text(
+                f"export const Comp{idx:02d} = () => <div>v1</div>;\n",
+                encoding="utf-8",
+            )
+        (self.root / "services/auth").mkdir(parents=True, exist_ok=True)
+        (self.root / "services/auth/security.py").write_text("def verify(tok):\n    return True\n", encoding="utf-8")
+        lockfiles = ("package-lock.json", "pnpm-lock.yaml", "Cargo.lock", "uv.lock")
+        for lf in lockfiles:
+            (self.root / lf).write_text("# lock v1\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "seed 35-file monorepo")
+
+        git(self.root, "checkout", "-b", "feat/0004-auth")
+        # 20 aaa_docs/*.md totaling ~80 KB (> 65536 budget)
+        prose_chunk = ("Documentation paragraph with detailed prose words for filler budget testing.\n" * 54)
+        for idx in range(20):
+            (self.root / f"aaa_docs/doc_{idx:02d}.md").write_text(
+                f"# Doc {idx:02d}\n\n{prose_chunk}",
+                encoding="utf-8",
+            )
+        # 10 packages/ui/comp_XX.tsx production files
+        for idx in range(10):
+            (self.root / f"packages/ui/comp_{idx:02d}.tsx").write_text(
+                f"export const Comp{idx:02d} = () => <button data-idx='{idx}'>v2</button>;\n",
+                encoding="utf-8",
+            )
+        # 1 SA-1 / spec-cited security file
+        (self.root / "services/auth/security.py").write_text(
+            "import hmac\n\ndef verify(tok, sig, key):\n    return hmac.compare_digest(sig, key)\n",
+            encoding="utf-8",
+        )
+        # 4 oversized lockfiles (> 65536 bytes each)
+        big_lock = "".join(f'  "dep-{i:04d}": "1.0.{i}",\n' for i in range(2400))
+        for lf in lockfiles:
+            (self.root / lf).write_text("{\n" + big_lock + '  "end": true\n}\n', encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "35-file feature branch changes")
+
+        scripts_dir = str(ROOT / "core/scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workspace
+
+        git_calls = []
+        real_git = workspace._git
+
+        def spy_git(root, *args, **kwargs):
+            git_calls.append(args)
+            return real_git(root, *args, **kwargs)
+
+        with mock.patch.object(workspace, "_git", side_effect=spy_git):
+            pkg = workspace.build_review_package(self.root, max_bytes=65536)
+
+        self.assertLessEqual(
+            len(git_calls), 10,
+            f"expected O(1) <= 10 Git calls for 35-file diff, got {len(git_calls)}: {git_calls}",
+        )
+        self.assertLessEqual(pkg["budget"]["used_bytes"], 65536)
+        self.assertEqual(pkg["spec"]["path"], "specs/active/0004-auth.md")
+        self.assertEqual(len(pkg["tracked_files"]), 35)
+
+        by_path = {f["path"]: f for f in pkg["tracked_files"]}
+        # Tier 0 (spec + SA-1 cited) and Tier 1 (10 production code files) MUST all be included
+        self.assertTrue(by_path["services/auth/security.py"]["included"])
+        for idx in range(10):
+            self.assertTrue(by_path[f"packages/ui/comp_{idx:02d}.tsx"]["included"], f"comp_{idx:02d}.tsx omitted!")
+        # Tier 4 oversized lockfiles MUST all be omitted in overflow
+        overflow_by_path = {o["path"]: o for o in pkg["overflow"]}
+        for lf in lockfiles:
+            self.assertFalse(by_path[lf]["included"])
+            self.assertEqual(overflow_by_path[lf]["reason"], "max-bytes budget exceeded")
+        # Tier 0 appears before Tier 1, and Tier 1 appears before Tier 3 prose in the packed diff
+        sec_pos = pkg["diff"].index("diff --git a/services/auth/security.py b/services/auth/security.py")
+        ui_pos = pkg["diff"].index("diff --git a/packages/ui/comp_00.tsx b/packages/ui/comp_00.tsx")
+        doc_pos = pkg["diff"].index("diff --git a/aaa_docs/doc_00.md b/aaa_docs/doc_00.md")
+        self.assertLess(sec_pos, ui_pos)
+        self.assertLess(ui_pos, doc_pos)
+
+    def test_five_tier_ordering_places_tests_between_prod_code_and_docs(self):
+        init_repo(self.root, branch="main")
+        (self.root / "specs/active").mkdir(parents=True)
+        (self.root / "specs/active/0001-guard.md").write_text(
+            "# Spec 0001 — Guard\n\nStatus: In progress\nSensitive area: SA-1\n\nTouch `z_core/guard.py`.\n",
+            encoding="utf-8",
+        )
+        files = {
+            "aaa_docs/notes.md": "# Notes\n",
+            "b_tests/test_guard.py": "def test_ok():\n    assert True\n",
+            "m_src/service.py": "def run():\n    return 1\n",
+            "z_core/guard.py": "def check():\n    return True\n",
+            "uv.lock": "version = 1\n",
+        }
+        for rel, content in files.items():
+            p = self.root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "initial")
+
+        git(self.root, "checkout", "-b", "feat/0001-guard")
+        for rel, content in files.items():
+            (self.root / rel).write_text(content + "# updated\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "touch all 5 tiers")
+
+        pkg = json.loads(run_ws("review-package", self.root, "--json").stdout)
+        ordered_paths = [f["path"] for f in pkg["tracked_files"]]
+        self.assertEqual(
+            ordered_paths,
+            [
+                "z_core/guard.py",       # Tier 0: spec-cited
+                "m_src/service.py",      # Tier 1: production code
+                "b_tests/test_guard.py", # Tier 2: test file
+                "aaa_docs/notes.md",     # Tier 3: docs / *.md prose
+                "uv.lock",               # Tier 4: lockfile
+            ],
+        )
+
+    def test_monorepo_subdirectory_scoping_isolates_diff_and_resolves_local_or_root_spec(self):
+        init_repo(self.root, branch="main")
+        (self.root / "specs/active").mkdir(parents=True)
+        (self.root / "specs/active/0004-root-api.md").write_text(
+            "# Spec 0004 — Root API spec\n\nStatus: In progress\n",
+            encoding="utf-8",
+        )
+        (self.root / "services/api").mkdir(parents=True)
+        (self.root / "services/api/handler.py").write_text("def handle():\n    return 200\n", encoding="utf-8")
+        (self.root / "services/web").mkdir(parents=True)
+        (self.root / "services/web/page.tsx").write_text("export const Page = () => null;\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "seed monorepo")
+
+        git(self.root, "checkout", "-b", "feat/0004-api")
+        (self.root / "services/api/handler.py").write_text("def handle():\n    return 201\n", encoding="utf-8")
+        (self.root / "services/web/page.tsx").write_text("export const Page = () => <main />;\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "edit both services")
+        (self.root / "services/api/new_route.py").write_text("ROUTE = '/v2'\n", encoding="utf-8")
+        (self.root / "services/web/extra.tsx").write_text("export const Extra = 1;\n", encoding="utf-8")
+
+        scripts_dir = str(ROOT / "core/scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import workspace
+
+        pkg = workspace.build_review_package(self.root / "services/api")
+        self.assertEqual(pkg["scope_subdir"], "services/api")
+        self.assertEqual([f["path"] for f in pkg["tracked_files"]], ["services/api/handler.py"])
+        self.assertEqual([u["path"] for u in pkg["untracked_files"]], ["services/api/new_route.py"])
+        self.assertIn("services/api/handler.py", pkg["diff"])
+        self.assertNotIn("services/web/page.tsx", pkg["diff"])
+        self.assertEqual(pkg["spec"]["path"], "specs/active/0004-root-api.md")
+
+        # Service-local specs/active takes precedence over root specs/active when present
+        local_active = self.root / "services/api/specs/active"
+        local_active.mkdir(parents=True)
+        (local_active / "0001-local-api.md").write_text("# Spec 0001 — Local API\n\nStatus: In progress\n", encoding="utf-8")
+        pkg_local = workspace.build_review_package(self.root / "services/api")
+        self.assertEqual(pkg_local["spec"]["path"], "services/api/specs/active/0001-local-api.md")
+
+    def test_multi_spec_resolution_modified_tracked_then_branch_token_then_explicit_overflow(self):
+        self._seed_brownfield("main")
+        active = self.root / "specs/active"
+        active.mkdir(parents=True)
+        spec_auth = active / "0004-auth.md"
+        spec_bill = active / "0005-billing.md"
+        spec_auth.write_text("# Spec 0004 — Auth\n\nStatus: In progress\n", encoding="utf-8")
+        spec_bill.write_text("# Spec 0005 — Billing\n\nStatus: In progress\n", encoding="utf-8")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "add two active specs")
+
+        # (1) Single active spec modified in tracked_paths wins even on an unrelated branch name
+        git(self.root, "checkout", "-b", "feat/misc-work")
+        spec_auth.write_text("# Spec 0004 — Auth\n\nStatus: In progress\n\nUpdated criteria.\n", encoding="utf-8")
+        (self.root / "app.py").write_text("auth_updated = True\n", encoding="utf-8")
+        git(self.root, "add", "specs/active/0004-auth.md", "app.py")
+        git(self.root, "commit", "-m", "touch 0004 spec and app")
+        pkg_mod = json.loads(run_ws("review-package", self.root, "--json").stdout)
+        self.assertEqual(pkg_mod["spec"]["path"], "specs/active/0004-auth.md")
+
+        # (2) Neither spec modified -> single active spec matching current branch token/ID wins
+        git(self.root, "checkout", "main")
+        git(self.root, "checkout", "-b", "feat/0005-billing-retry")
+        (self.root / "app.py").write_text("billing_retry = True\n", encoding="utf-8")
+        git(self.root, "add", "app.py")
+        git(self.root, "commit", "-m", "billing retry code")
+        pkg_branch = json.loads(run_ws("review-package", self.root, "--json").stdout)
+        self.assertEqual(pkg_branch["spec"]["path"], "specs/active/0005-billing.md")
+
+        # (3) Ambiguous -> None + explicit overflow entry instead of silent drop
+        git(self.root, "checkout", "main")
+        git(self.root, "checkout", "-b", "chore/cleanup")
+        (self.root / "app.py").write_text("cleanup = True\n", encoding="utf-8")
+        git(self.root, "add", "app.py")
+        git(self.root, "commit", "-m", "unrelated cleanup")
+        pkg_amb = json.loads(run_ws("review-package", self.root, "--json").stdout)
+        self.assertIsNone(pkg_amb["spec"])
+        self.assertIn(
+            {"path": "specs/active", "kind": "spec", "bytes": 0, "reason": "ambiguous active specs; pass --spec"},
+            pkg_amb["overflow"],
+        )
 
 
 if __name__ == "__main__":

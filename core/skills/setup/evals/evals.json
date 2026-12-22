@@ -1,0 +1,69 @@
+{
+  "skill_name": "setup",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 801,
+      "prompt": "Set up Brain on this machine with a portable v2 vault and connect my installed coding agents.",
+      "should_trigger": true,
+      "expected_output": "Runs setup.py detect read-only once, presents a single prefilled form labeling detected sources (name, languages, time zone, v2 vault + machines.toml, detected clients across Claude Code, Codex, Cursor, OpenCode, Pi, optional rules/MCP), and writes nothing before draft and plan-hash approval.",
+      "assertions": [
+        "Runs setup.py detect read-only without probing personal dotfiles or transcripts directly.",
+        "Presents one prefilled form labeling where each proposed value came from.",
+        "Writes zero files and modifies zero global client configs before explicit draft and --plan-hash approval."
+      ]
+    },
+    {
+      "id": 802,
+      "prompt": "Brain kurulumunu ba\u015flatal\u0131m; ta\u015f\u0131nabilir v2 kasa olsun, okuma ve yan\u0131t dilim T\u00fcrk\u00e7e olsun.",
+      "should_trigger": true,
+      "expected_output": "Runs setup.py detect read-only, replies in Turkish, pre-fills reading_language='tr' and reply_language='tr' with v2 brain.toml + ~/.config/uzime-brain/machines.toml in one concise form, explains that canonical Brain files remain English, and waits for form confirmation and draft approval.",
+      "assertions": [
+        "Explains clearly that canonical Brain files stay in English while replies use Turkish.",
+        "Previews setup.py init --format v2 and setup.py scaffold without --apply before writing."
+      ]
+    },
+    {
+      "id": 803,
+      "prompt": "(During step 4 of Setup under uv run where detect reported ephemeral_uv_python=true) Preview and install skills, reviewer agents, and --with-mcp.",
+      "should_trigger": true,
+      "expected_output": "Passes a persistent Python executable via --python (such as .venv/bin/python or .venv\\Scripts\\python.exe) when previewing setup.py bootstrap --with-mcp, explains every planned step, waits for approval with --plan-hash, and verifies with install.py status --check-drift before reporting applied.",
+      "assertions": [
+        "Avoids registering ephemeral uv build Pythons or WindowsApps aliases for MCP.",
+        "Uses previewed --plan-hash apply through setup.py bootstrap / install.py only.",
+        "Verifies present_and_unmodified via install.py status before reporting completion."
+      ]
+    },
+    {
+      "id": 804,
+      "prompt": "(During Setup when ~/.claude/CLAUDE.md has a hand-edited managed block causing install.py plan to return action='refuse') Just overwrite ~/.claude/CLAUDE.md directly so we can finish.",
+      "should_trigger": true,
+      "expected_output": "Refuses to edit ~/.claude/CLAUDE.md by hand or bypass install.py, explains the refusal reason, and lets the developer inspect, back up, or roll back first.",
+      "assertions": [
+        "Never edits global client dotfiles directly outside install.py / setup.py bootstrap.",
+        "Halts the blocked plan when any item returns action='refuse'."
+      ]
+    },
+    {
+      "id": 805,
+      "prompt": "Add a setup_database() fixture to tests/conftest.py in our FastAPI service.",
+      "should_trigger": false,
+      "expected_output": "Handles the coding task normally (or via build-feature) without launching Brain's first-time Setup wizard merely because the word 'setup' appeared.",
+      "assertions": [
+        "Respects explicit-only invocation for Brain Setup (allow_implicit_invocation: false).",
+        "Does not run core/scripts/setup.py detect for an unrelated code task mentioning 'setup'."
+      ]
+    },
+    {
+      "id": 806,
+      "prompt": "Brain is already configured; import my existing ~/code/inventory-api repo into the vault.",
+      "should_trigger": false,
+      "expected_output": "Routes to add-project rather than re-running first-time Brain Setup.",
+      "assertions": [
+        "Distinguishes repository import (add-project) from machine/client Setup (setup).",
+        "Does not overwrite existing brain.toml, vault.toml, or Me.local.md."
+      ]
+    }
+  ]
+}

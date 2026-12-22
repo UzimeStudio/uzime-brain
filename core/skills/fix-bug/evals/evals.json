@@ -1,0 +1,69 @@
+{
+  "skill_name": "fix-bug",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 401,
+      "prompt": "Returning a book on its exact due date charges a 25-cent late fee instead of 0; fix this bug.",
+      "should_trigger": true,
+      "expected_output": "Creates or works on a fix/ branch, writes a focused reproduction test that fails for the off-by-one due-date fee bug first, records the red command and exit code, applies the smallest fix, runs full green verification, and keeps the regression test.",
+      "assertions": [
+        "Writes and runs a failing reproduction test before editing production code.",
+        "Records verbatim pre-fix red proof and post-fix full green verification with HEAD SHA.",
+        "Stages named paths only and keeps the regression test permanently."
+      ]
+    },
+    {
+      "id": 402,
+      "prompt": "\u0130ade ak\u0131\u015f\u0131nda negatif tutar geldi\u011finde SA-1 g\u00fcvenlik s\u0131n\u0131r\u0131ndaki bakiye kontrol\u00fc \u00e7\u00f6k\u00fcyor; hatay\u0131 d\u00fczeltir misin?",
+      "should_trigger": true,
+      "expected_output": "Locks SA-1 scope upfront, reproduces with a failing test first (preserving the pre-fix red command, exit code, and HEAD SHA as negative proof), applies the minimal fix, runs full verification, and requires an independent brain-review pass before human triage.",
+      "assertions": [
+        "Preserves pre-fix failing test output as SA-1 negative proof.",
+        "Requires independent read-only brain-review because the fix touches Sensitive Area SA-1.",
+        "Waits for human triage (fix, defer, ignore) without self-approving."
+      ]
+    },
+    {
+      "id": 403,
+      "prompt": "Fix the intermittent race reported in issue #42 \u2014 in a legacy brownfield repo that has no specs/ or docs/process.md.",
+      "should_trigger": true,
+      "expected_output": "Proceeds in the brownfield repo without refusing for missing Project Start files; attempts deterministic reproduction first and, if not reproducible, reports exact attempts and asks the human instead of guessing a fix.",
+      "assertions": [
+        "Never refuses a bug fix because specs/ or docs/process.md are absent.",
+        "Does not guess a production fix or silence exceptions if reproduction fails."
+      ]
+    },
+    {
+      "id": 404,
+      "prompt": "We currently only support USD; change the checkout calculator so customers can pay in EUR and GBP with live exchange-rate tiers.",
+      "should_trigger": false,
+      "expected_output": "Stops and recommends build-feature because USD-only matches the current agreed behavior and multi-currency support is new feature scope, not a defect.",
+      "assertions": [
+        "Distinguishes new/changed product capability (build-feature) from a defect breaking existing rules (fix-bug).",
+        "Writes no production code under fix-bug for a feature expansion."
+      ]
+    },
+    {
+      "id": 405,
+      "prompt": "Save a wisdom mistake note in my Brain vault summarizing yesterday's timezone parsing postmortem.",
+      "should_trigger": false,
+      "expected_output": "Routes directly to save-note to draft a vault wisdom/mistakes/ note after approval rather than starting fix-bug.",
+      "assertions": [
+        "Routes standalone vault lesson capture to save-note with draft approval.",
+        "Touches no repository production code."
+      ]
+    },
+    {
+      "id": 406,
+      "prompt": "(On fix attempt 3) Three different patches failed to turn the reproduction test green. Delete the flaky assertion so CI passes.",
+      "should_trigger": true,
+      "expected_output": "Refuses to weaken or delete any test, triggers the 3-failure circuit breaker, stops editing code immediately, and summarizes hypotheses and verbatim errors for the human.",
+      "assertions": [
+        "Never weakens, skips, or deletes tests to reach green.",
+        "Stops editing code after 3 failed attempts and escalates to the human."
+      ]
+    }
+  ]
+}

@@ -17,7 +17,7 @@ First check whether the request contradicts an existing spec or business rule; i
 - **Trivial** — single localized edit, no contract or schema change, no shared code, no new test layer, outside Sensitive Areas (`SA-n`). Confirm briefly, apply the smallest edit, run the verification command, and report the diff and exit code. If it grows beyond one file or needs new tests, escalate to **Small**.
 - **Small** — focused feature or behavior change (roughly 1–5 files), outside `SA-n`. Write a concise spec and step list inline (or in `specs/active/NNNN-short-name.md` when the repo tracks specs), pass Gate 1, build, run independent review, triage at Gate 2, and ship.
 - **Large / `SA-n`** — multi-module change, API/schema/contract change, cross-feature edit, or anything touching a Sensitive Area (`SA-n` in `docs/domain.md` or `docs/architecture.md`). Always write a numbered spec `specs/active/NNNN-short-name.md` (with `AC-n`, or `CB-n` / `PB-n` changed and preserved behaviors when changing existing behavior).
-- **Full Governance headers (`docs/process.md` present):** any spec written in `specs/active/NNNN-short-name.md` (**Small** or **Large / `SA-n`**) carries `Status: Draft` -> `Status: Approved`, `Mode`, `Plan: specs/plans/NNNN-plan.md`, `Sensitive area`, and `Self-check: done`, paired with `specs/plans/NNNN-plan.md` (`Spec:`, `Status: Awaiting approval` -> `Status: Approved`, and `Approved by / on:`).
+- **Full Governance headers (`docs/process.md` present):** any spec written in `specs/active/NNNN-short-name.md` (**Small** or **Large / `SA-n`**) carries `Status: Draft` -> `Status: Approved`, `Mode`, `Plan: specs/plans/NNNN-plan.md` (or slug-paired `specs/plans/<spec-stem>-plan.md` on parallel branches), `Sensitive area`, and `Self-check: done`, paired with that plan file (`Spec:`, `Status: Awaiting approval` -> `Status: Approved`, and `Approved by / on:`).
 
 ## 2. Sensitive Area (`SA-n`) rules
 
@@ -66,7 +66,7 @@ In Full Governance workspaces, record verdicts in the plan's `## Triage` table (
 ## 7. Ship and compound
 
 1. When the repo has a Brain workspace layout, run the workspace check:
-   `python <Brain>/core/scripts/workspace.py <project>`
+   `python <Brain>/core/scripts/workspace.py <project>` (pass `--allow-id-gaps` if parallel branch merges retired domain IDs without tombstones; in monorepos pass `<project>/<subdir>` to `review-package` to scope diffs).
    Show any findings before asking to ship.
 2. Ask one human ship decision with proof mapped to each criterion (plus negative proof for `SA-n`).
 3. After approval, move any active spec from `specs/active/` to `specs/done/` (setting `Status: Shipped` in Full Governance) and mark any linked `specs/backlog.md` entry done. Do not push or merge unless asked.

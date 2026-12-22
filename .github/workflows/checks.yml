@@ -11,6 +11,12 @@ on:
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
+    inputs:
+      run_scale_benchmark:
+        description: 'Run on-demand full scale benchmark on Linux'
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -115,14 +121,20 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
-          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
+          "$VENV_PY" -B -c 'from concurrent.futures import ThreadPoolExecutor; import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; list(ThreadPoolExecutor(max_workers=4).map(lambda n: subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True), mods))'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply
           test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          if "$BRAIN_BIN" doctor --help >/dev/null 2>&1; then
+            "$BRAIN_BIN" doctor --json
+          fi
           "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
           cd /
           rm -rf "$WHEEL_SCRATCH"
+      - name: Run full scale benchmark on demand
+        if: github.event_name == 'workflow_dispatch' && inputs.run_scale_benchmark == true
+        run: python -B measurement/scale.py --profile full --enforce-budgets
   platforms:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: linux
@@ -202,11 +214,14 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
-          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
+          "$VENV_PY" -B -c 'from concurrent.futures import ThreadPoolExecutor; import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; list(ThreadPoolExecutor(max_workers=4).map(lambda n: subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True), mods))'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply
           test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          if "$BRAIN_BIN" doctor --help >/dev/null 2>&1; then
+            "$BRAIN_BIN" doctor --json
+          fi
           "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
           cd /
           rm -rf "$WHEEL_SCRATCH"
@@ -288,11 +303,14 @@ jobs:
           unset UZIME_BRAIN_MACHINES UZIME_BRAIN_VAULT UZIME_BRAIN_CONFIG
           MACHINES_FILE="$WHEEL_SCRATCH/home/.config/uzime-brain/machines.toml"
           "$BRAIN_BIN" --version
-          "$VENV_PY" -B -c 'import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; [subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True) for n in mods]'
+          "$VENV_PY" -B -c 'from concurrent.futures import ThreadPoolExecutor; import pkgutil, subprocess, sys, core.scripts as cs; mods = sorted(m.name for m in pkgutil.iter_modules(cs.__path__)); assert len(mods) >= 18, mods; list(ThreadPoolExecutor(max_workers=4).map(lambda n: subprocess.run([sys.executable, "-B", "-c", f"import core.scripts.{n}"], check=True), mods))'
           "$BRAIN_BIN" setup detect
           "$BRAIN_BIN" setup init --vault "$WHEEL_SCRATCH/vault" --format v2 --machines "$MACHINES_FILE" --name "CI Smoke" --reading-language en --reply-language en --time-zone UTC --apply
           "$BRAIN_BIN" setup scaffold --example --apply
           test -f "$WHEEL_SCRATCH/vault/example/shelf/shelf.md"
+          if "$BRAIN_BIN" doctor --help >/dev/null 2>&1; then
+            "$BRAIN_BIN" doctor --json
+          fi
           "$BRAIN_BIN" demo "$WHEEL_SCRATCH/demo-live" --live-staleness
           cd /
           rm -rf "$WHEEL_SCRATCH"

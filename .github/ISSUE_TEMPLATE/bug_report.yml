@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a reproducible defect in Brain's CLI tools, MCP server, installer, or skills
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never paste private `vault/` notes, `Me.local.md`, tokens, or unredacted personal machine paths. Use redacted `brain doctor` (or `python -B core/scripts/setup.py detect`) output instead. For security flaws, report privately via [SECURITY.md](https://github.com/UzimeStudio/uzime-brain/security/advisories/new).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the defect vs. expected behavior.
+      placeholder: "Running `brain check` on a repository with a renamed module reported..."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction steps
+      description: Exact commands or fictional repository steps to trigger the bug.
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Redacted diagnostics (`brain doctor` / environment)
+      description: Paste redacted output from `brain doctor` (or `python -B core/scripts/setup.py detect`), plus OS, Python version, and AI client (Claude Code, Codex, Cursor, OpenCode, Pi).
+      render: json
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I confirmed this report contains no private `vault/` notes, `Me.local.md`, or secrets.
+          required: true

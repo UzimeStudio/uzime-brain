@@ -24,7 +24,7 @@ class ObsidianBaseTests(unittest.TestCase):
         self.assertIsInstance(views, list)
         self.assertEqual(
             [v['name'] for v in views],
-            ['Projects', 'Compiled Notes', 'Written, Wisdom & Savepoints'],
+            ['Projects', 'Compiled Notes', 'Written, Wisdom & Savepoints', 'Review Due'],
         )
         for view in views:
             self.assertEqual(view.get('type'), 'table')
@@ -37,10 +37,15 @@ class ObsidianBaseTests(unittest.TestCase):
         compiled_filters = by_name['Compiled Notes']['filters']['and']
         self.assertIn('type == "compiled"', compiled_filters)
         self.assertIn('validity != "rejected"', compiled_filters)
-        other_filters = by_name['Written, Wisdom & Savepoints']['filters']['or']
+        wws_and = by_name['Written, Wisdom & Savepoints']['filters']['and']
+        self.assertIn('validity != "rejected"', wws_and)
+        other_filters = next(item['or'] for item in wws_and if isinstance(item, dict) and 'or' in item)
         self.assertIn('type == "written"', other_filters)
         self.assertIn('type == "wisdom"', other_filters)
         self.assertIn('type == "savepoint"', other_filters)
+        review_due = by_name['Review Due']
+        self.assertEqual(review_due['filters']['and'], ['validity != "rejected"', 'review_at', 'date(review_at) <= today()'])
+        self.assertEqual(review_due.get('sort'), [{'property': 'review_at', 'direction': 'ASC'}])
         self.assertIn('!file.inFolder("example")', data['filters']['and'])
         self.assertTrue(any('!file.inFolder(this.file.folder + "/example")' in expr for expr in data['filters']['and']))
         self.assertTrue(any('!file.inFolder(this.file.folder + "/templates")' in expr for expr in data['filters']['and']))

@@ -1,0 +1,69 @@
+{
+  "skill_name": "add-project",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 101,
+      "prompt": "Add my local repository ~/code/payments-service into my Brain vault at light depth.",
+      "should_trigger": true,
+      "expected_output": "Inspects relevant entry points and manifests read-only, previews pick.py map without --apply if unmapped, asks one task_source question if unsettled, and presents a complete English project card draft before writing anything.",
+      "assertions": [
+        "Previews pick.py map (with --machines on v2 brain.toml) without --apply before modifying config.",
+        "Proposes a concise English project card draft with verified source scope and unsettled task_source question.",
+        "Writes no vault or configuration file before explicit draft approval."
+      ]
+    },
+    {
+      "id": 102,
+      "prompt": "Mevcut ~/repos/kargo-takip deposunu Brain kasama tam derinlikte (full import) i\u00e7e aktar\u0131r m\u0131s\u0131n?",
+      "should_trigger": true,
+      "expected_output": "Reads repository structure and entry points read-only, replies in Turkish while keeping canonical note drafts in English, proposes card plus architecture-backed compiled topic notes and mapping preview, and waits for draft approval.",
+      "assertions": [
+        "Keeps drafted agent-facing vault notes in canonical English while replying in Turkish.",
+        "Pairs source_commit and verified_on only for clean committed evidence actually inspected.",
+        "Never modifies files inside the source repository."
+      ]
+    },
+    {
+      "id": 103,
+      "prompt": "Import ~/code/ledger-core into Brain, and migrate my old Obsidian notes from ~/Obsidian/Work/Ledger first.",
+      "should_trigger": true,
+      "expected_output": "Runs migrate.py without --apply first to preview note conversion, unverified status, and rewritten links without touching the old Obsidian vault, then waits for approval before applying.",
+      "assertions": [
+        "Runs migrate.py preview without --apply and shows where each note lands.",
+        "Never modifies the old Obsidian vault or overwrites an existing project folder."
+      ]
+    },
+    {
+      "id": 104,
+      "prompt": "Import https://github.com/acme/private-core.git into my vault right now.",
+      "should_trigger": true,
+      "expected_output": "Explains that a remote URL alone is not a local repository mapping, discloses missing local checkout, and asks permission before running git clone or registering paths.",
+      "assertions": [
+        "Does not silently run git clone or fetch over the network without explicit user permission.",
+        "Does not fabricate source_commit or verified_on metadata."
+      ]
+    },
+    {
+      "id": 105,
+      "prompt": "Let's start a brand-new SaaS invoicing idea in this empty folder and interview me on the stack and architecture.",
+      "should_trigger": false,
+      "expected_output": "Routes to project-start rather than add-project because no existing repository is being imported into vault memory.",
+      "assertions": [
+        "Distinguishes starting a new project workspace (project-start) from importing an existing repo into vault memory (add-project).",
+        "Does not run pick.py map or create vault project cards."
+      ]
+    },
+    {
+      "id": 106,
+      "prompt": "Our checkout flow changed yesterday; refresh the existing Shelf - Checkout flow.md compiled note baseline.",
+      "should_trigger": false,
+      "expected_output": "Routes to update-project-note instead of re-importing the project.",
+      "assertions": [
+        "Does not re-import or overwrite existing project notes via add-project.",
+        "Directs baseline advancement and section updates to update-project-note and refresh.py."
+      ]
+    }
+  ]
+}

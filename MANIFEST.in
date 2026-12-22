@@ -1,0 +1,5 @@
+include requirements.txt .gitattributes NOTICE CHANGELOG.md
+recursive-include tests *.py
+recursive-include measurement *.py *.json *.md
+prune **/evals
+global-exclude *.pyc __pycache__

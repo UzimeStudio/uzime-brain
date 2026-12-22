@@ -7,11 +7,27 @@ from pathlib import Path
 
 import yaml
 
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+if _PRODUCT_DIR not in sys.path:
+    sys.path.insert(0, _PRODUCT_DIR)
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
+_SELF_MOD = sys.modules.get(__name__)
+if _SELF_MOD is not None and __name__ in ("index", "core.scripts.index"):
+    sys.modules.setdefault("index", _SELF_MOD)
+    sys.modules.setdefault("core.scripts.index", _SELF_MOD)
+for _sib in ("_common", "config", "review", "sources"):
+    _loaded = sys.modules.get(_sib)
+    if (
+        _loaded is not None
+        and f"core.scripts.{_sib}" not in sys.modules
+        and getattr(_loaded, "__file__", None)
+        and Path(_loaded.__file__).resolve().parent == Path(_SCRIPTS_DIR)
+    ):
+        sys.modules[f"core.scripts.{_sib}"] = _loaded
 
-from _common import (  # noqa: E402
+from core.scripts._common import (  # noqa: E402
     atomic_write,
     configure_utf8_stdio,
     has_symlink_ancestor,
@@ -19,39 +35,77 @@ from _common import (  # noqa: E402
     iter_markdown_notes,
     read_frontmatter,
 )
-from config import load_config
-from review import cell, check_output, note_link
-from sources import check_note, finalize_repo_cache, is_iso_date, note_repo_ids, sibling_wisdom
+from core.scripts.config import load_config  # noqa: E402
+from core.scripts.review import cell, check_output, note_link  # noqa: E402
+from core.scripts.sources import (  # noqa: E402
+    check_note,
+    finalize_repo_cache,
+    is_iso_date,
+    note_repo_ids,
+    sibling_wisdom,
+)
+
+for _sib in ("_common", "config", "review", "sources"):
+    if f"core.scripts.{_sib}" in sys.modules:
+        sys.modules.setdefault(_sib, sys.modules[f"core.scripts.{_sib}"])
 
 MARKER = "project-index"
 
 
-def _scan_cross_repo_notes(projects: Path) -> dict[str, list[Path]]:
+def _read_frontmatter_once(note: Path, frontmatter_cache: dict | None):
+    if frontmatter_cache is None:
+        try:
+            return read_frontmatter(note, raw_string_keys=("source_commit", "commit")), None
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            return None, error
+    key = Path(os.path.abspath(note))
+    if not is_link(key):
+        key = key.resolve()
+    cache_key = os.path.normcase(str(key))
+    if cache_key in frontmatter_cache:
+        return frontmatter_cache[cache_key]
+    try:
+        meta = read_frontmatter(key, raw_string_keys=("source_commit", "commit"))
+        outcome = (meta, None)
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        outcome = (None, error)
+    frontmatter_cache[cache_key] = outcome
+    return outcome
+
+
+def _scan_cross_repo_notes(projects: Path, *, frontmatter_cache: dict | None = None) -> dict[str, list[Path]]:
     if not projects.exists() or is_link(projects) or not projects.is_dir():
         return {}
     by_repo: dict[str, list[Path]] = {}
     for note in iter_markdown_notes(projects):
         if is_link(note) or has_symlink_ancestor(note, projects):
             continue
-        try:
-            meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
-        except (OSError, ValueError, yaml.YAMLError):
-            continue
-        if not isinstance(meta, dict) or "sources" not in meta:
+        resolved = note.resolve()
+        meta, err = _read_frontmatter_once(resolved, frontmatter_cache)
+        if err is not None or not isinstance(meta, dict) or "sources" not in meta:
             continue
         if meta.get("type") in ("written", "savepoint", "project"):
             continue
-        resolved = note.resolve()
         for rid in note_repo_ids(meta):
             by_repo.setdefault(rid, []).append(resolved)
     return by_repo
 
 
-def _check_note_cached(config, note: Path, repo_cache, check_cache):
+def _check_note_cached(config, note: Path, repo_cache, check_cache, frontmatter_cache=None):
     key = Path(os.path.abspath(note))
     if check_cache is not None and key in check_cache:
         return check_cache[key]
-    outcome = check_note(config, key, repo_cache=repo_cache)
+    if is_link(key):
+        outcome = check_note(config, key, repo_cache=repo_cache)
+    else:
+        meta, err = _read_frontmatter_once(key, frontmatter_cache)
+        if err is not None:
+            outcome = (
+                {"note": str(key), "state": "cannot_verify", "reasons": [str(err)], "affected_paths": []},
+                None,
+            )
+        else:
+            outcome = check_note(config, key, repo_cache=repo_cache, frontmatter=meta)
     if check_cache is not None:
         check_cache[key] = outcome
     return outcome
@@ -64,6 +118,7 @@ def _collect_wisdom(
     check_cache=None,
     *,
     today: str | None = None,
+    frontmatter_cache: dict | None = None,
 ) -> tuple[dict | None, list[dict]]:
     wisdom_dir = sibling_wisdom(projects)
     if wisdom_dir is None:
@@ -75,12 +130,11 @@ def _collect_wisdom(
         if is_link(note) or has_symlink_ancestor(note, wisdom_dir):
             continue
         total += 1
-        try:
-            meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
-        except (OSError, ValueError, yaml.YAMLError):
+        meta, err = _read_frontmatter_once(note, frontmatter_cache)
+        if err is not None:
             current += 1
             if config is not None:
-                res, _ = _check_note_cached(config, note, repo_cache, check_cache)
+                res, _ = _check_note_cached(config, note, repo_cache, check_cache, frontmatter_cache)
                 if res is not None:
                     note_results.append(res)
             continue
@@ -95,7 +149,7 @@ def _collect_wisdom(
                 and isinstance(meta, dict)
                 and (meta.get("sources") is not None or meta.get("source_paths") is not None)
             ):
-                res, _ = _check_note_cached(config, note, repo_cache, check_cache)
+                res, _ = _check_note_cached(config, note, repo_cache, check_cache, frontmatter_cache)
                 if res is not None:
                     note_results.append(res)
     summary = {
@@ -109,15 +163,23 @@ def _collect_wisdom(
     return summary, note_results
 
 
-def _is_rejected_note(note: Path) -> bool:
-    try:
-        meta = read_frontmatter(note, raw_string_keys=("source_commit", "commit"))
-    except (OSError, ValueError, yaml.YAMLError):
+def _is_rejected_note(note: Path, frontmatter_cache: dict | None = None) -> bool:
+    meta, err = _read_frontmatter_once(note, frontmatter_cache)
+    if err is not None:
         return False
     return isinstance(meta, dict) and meta.get("validity") == "rejected"
 
 
-def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=(), check_cache=None):
+def _collect_project(
+    config,
+    projects,
+    repo_id,
+    repo_cache,
+    *,
+    extra_compiled=(),
+    check_cache=None,
+    frontmatter_cache=None,
+):
     mapped = repo_id in config["repos"]
     folder = projects / repo_id
     if folder.exists() or is_link(folder):
@@ -155,7 +217,7 @@ def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=()
         if (notes_dir.is_dir() and not notes_symlink)
         else []
     )
-    written_rejected = sum(1 for p in written_notes if _is_rejected_note(p))
+    written_rejected = sum(1 for p in written_notes if _is_rejected_note(p, frontmatter_cache))
     written_active = len(written_notes) - written_rejected
     row = {
         "id": repo_id,
@@ -175,7 +237,7 @@ def _collect_project(config, projects, repo_id, repo_cache, *, extra_compiled=()
     for _ in linked_compiled:
         note_results.append({"state": "cannot_verify"})
     for note in ([card] if (card_ok or card_symlink) else []) + compiled:
-        result, _ = _check_note_cached(config, note, repo_cache, check_cache)
+        result, _ = _check_note_cached(config, note, repo_cache, check_cache, frontmatter_cache)
         if result is not None:
             note_results.append(result)
     return row, note_results
@@ -197,13 +259,17 @@ def _apply_counts(row, note_results):
 
 
 def summarize(config, projects, repo_id, *, repo_cache=None):
-    cross = _scan_cross_repo_notes(Path(projects))
+    frontmatter_cache = {}
+    check_cache = {}
+    cross = _scan_cross_repo_notes(Path(projects), frontmatter_cache=frontmatter_cache)
     row, note_results = _collect_project(
         config,
         Path(projects),
         repo_id,
         repo_cache,
         extra_compiled=cross.get(repo_id, ()),
+        check_cache=check_cache,
+        frontmatter_cache=frontmatter_cache,
     )
     return _apply_counts(row, note_results)
 
@@ -274,7 +340,8 @@ def write_index(config_path, projects_path, output_path, *, machines_path=None):
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     repo_cache = {}
     check_cache = {}
-    cross_by_repo = _scan_cross_repo_notes(projects)
+    frontmatter_cache = {}
+    cross_by_repo = _scan_cross_repo_notes(projects, frontmatter_cache=frontmatter_cache)
     repo_ids = sorted(set(config["repos"]) | set(config.get("declared_repos", {})))
     collected = [
         _collect_project(
@@ -284,10 +351,17 @@ def write_index(config_path, projects_path, output_path, *, machines_path=None):
             repo_cache,
             extra_compiled=cross_by_repo.get(repo_id, ()),
             check_cache=check_cache,
+            frontmatter_cache=frontmatter_cache,
         )
         for repo_id in repo_ids
     ]
-    wisdom_info, wisdom_results = _collect_wisdom(config, projects, repo_cache, check_cache)
+    wisdom_info, wisdom_results = _collect_wisdom(
+        config,
+        projects,
+        repo_cache,
+        check_cache,
+        frontmatter_cache=frontmatter_cache,
+    )
     unique_real = list(
         {
             id(res): res

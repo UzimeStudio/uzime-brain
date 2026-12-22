@@ -9,7 +9,7 @@ Update one source-backed note at a time, after its sources were inspected. Read 
 
 ## Check first
 
-Find the explicit Brain checkout, vault config (`brain.toml` with `--machines <machines.toml>`, or legacy `vault.toml`) and the note (compiled note, source-backed project card, or source-backed `wisdom/` note, including multi-repo `sources:` contracts). Run the [source checker](../../source-checks.md) (`sources.py`, or `brain check` / `brain_check_sources` MCP) on that note and read its state, reasons, scope and affected paths.
+Find the explicit Brain checkout, vault config (`brain.toml` with `--machines <machines.toml>`, or legacy `vault.toml`) and the note (compiled note, source-backed project card, or source-backed `wisdom/` note, including multi-repo `sources:` contracts). Run the source checker (`core/source-checks.md`, `sources.py`, or `brain check` / `brain_check_sources` MCP) on that note and read its state, reasons, scope and affected paths.
 
 - **No tracked-source change detected:** nothing to update. Do not refresh a baseline that needs no refresh.
 - **Cannot verify:** report the missing repository, baseline or access. Do not guess, fetch history or edit the baseline; recovering evidence is a separate step the developer decides.
@@ -24,9 +24,9 @@ Show a concrete draft before writing: for each affected section the current text
 
 ## Apply and refresh
 
-After the draft is approved, edit only those sections. Do not rewrite the whole note, regenerate it from scratch or change unrelated frontmatter.
+After the draft is approved, edit only those sections (if declared source files were renamed or deleted, the approved draft also updates `source_paths` or `sources[*].paths` before running `refresh.py`). Do not rewrite the whole note, regenerate it from scratch or change unrelated frontmatter.
 
-Advance the baseline only after the inspection is complete, with [`refresh.py`](../../note-updates.md) (passing `--machines <machines.toml>` when using `brain.toml`): first without `--apply` to show the change, then with `--apply`. For a multi-repo `sources:` contract note, pass `--repo <id>` (`refresh.py <config> [--machines <machines.toml>] <note> --repo <id> --inspected <path...>`) to refresh one participating repository entry at a time while leaving the other `sources` entries untouched. List every affected path you actually inspected after `--inspected`. The tool refuses if an affected path was not listed, if the checker cannot establish the comparison, or if relevant changes exist only in the working tree or index. In the last case do not commit, stash or discard anything in the source repository; tell the developer what blocks the baseline and leave it unchanged. A formatting-only change may refresh the baseline without content edits, but still only after you inspected it and said so.
+Advance the baseline only after the inspection is complete, with `refresh.py` (`core/note-updates.md`, passing `--machines <machines.toml>` when using `brain.toml`): first without `--apply` to show the change, then with `--apply`. For a multi-repo `sources:` contract note, pass `--repo <id>` (`refresh.py <config> [--machines <machines.toml>] <note> --repo <id> --inspected <path...>`) to refresh one participating repository entry at a time while leaving the other `sources` entries untouched. List every affected path you actually inspected after `--inspected`. The tool refuses if an affected path was not listed, if the checker cannot establish the comparison, or if relevant changes exist only in the working tree or index. In the last case do not commit, stash or discard anything in the source repository; tell the developer what blocks the baseline and leave it unchanged. A formatting-only change may refresh the baseline without content edits, but still only after you inspected it and said so.
 
 Then run the existing checks on the touched note and its project folder (config, repo-map lint, links, source check) and report failures instead of hiding them.
 

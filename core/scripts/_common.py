@@ -1,17 +1,61 @@
+from contextlib import contextmanager, suppress
 import datetime
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 __version__ = "0.2.0"
-PRODUCT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = Path(__file__).resolve().parent
+PRODUCT = SCRIPTS_DIR.parent.parent
+if str(PRODUCT) not in sys.path:
+    sys.path.insert(0, str(PRODUCT))
+_THIS_MODULE = sys.modules.get(__name__)
+if _THIS_MODULE is not None and __name__ in ("_common", "core.scripts._common"):
+    sys.modules.setdefault("_common", _THIS_MODULE)
+    sys.modules.setdefault("core.scripts._common", _THIS_MODULE)
+    if (_cs_pkg := sys.modules.get("core.scripts")) is not None:
+        setattr(_cs_pkg, "_common", _THIS_MODULE)
+
+
+def _sync_sibling_alias(bare_name: str, mod=None):
+    qual = f"core.scripts.{bare_name}"
+    if mod is not None:
+        if getattr(mod, "__name__", "") in (bare_name, qual):
+            sys.modules.setdefault(qual, mod)
+            if bare_name not in sys.modules:
+                sys.modules[bare_name] = mod
+            if (pkg := sys.modules.get("core.scripts")) is not None:
+                setattr(pkg, bare_name, mod)
+        return mod
+    bare_mod = sys.modules.get(bare_name)
+    qual_mod = sys.modules.get(qual)
+    if bare_mod is not None and qual_mod is None:
+        mod_file = getattr(bare_mod, "__file__", None)
+        if mod_file:
+            with suppress(OSError):
+                if Path(mod_file).resolve().parent == SCRIPTS_DIR:
+                    sys.modules[qual] = bare_mod
+                    if (pkg := sys.modules.get("core.scripts")) is not None:
+                        setattr(pkg, bare_name, bare_mod)
+    elif qual_mod is not None and bare_mod is None:
+        sys.modules[bare_name] = qual_mod
+    return sys.modules.get(qual) or bare_mod
+
+
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 LABEL_RE = re.compile(r"[a-z0-9]{1,16}")
 ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -54,7 +98,11 @@ def configure_utf8_stdio():
 def turkish_fold(text: str) -> str:
     if not text:
         return ""
+    if text.isascii():
+        return text.lower()
     mapped = text.translate(_TURKISH_MAP).lower()
+    if mapped.isascii():
+        return mapped
     decomposed = unicodedata.normalize("NFKD", mapped)
     return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
@@ -179,6 +227,82 @@ def is_link(path):
     return target.is_symlink() or target.is_junction()
 
 
+_OS_ENV_LINKS = frozenset(
+    anc
+    for base in (PRODUCT, Path(tempfile.gettempdir()))
+    for anc in (Path(os.path.abspath(base)), *Path(os.path.abspath(base)).parents)
+    if is_link(anc)
+)
+
+
+def has_user_link(path, *, is_link_fn=None) -> bool:
+    check = is_link if is_link_fn is None else (lambda p: is_link_fn(p) or is_link(p))
+    cur = Path(os.path.abspath(Path(path).expanduser()))
+    while True:
+        if (
+            cur not in _OS_ENV_LINKS
+            and not (sys.platform == "darwin" and cur.parent == Path("/") and cur.name in ("var", "tmp", "etc"))
+            and check(cur)
+        ):
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
+@contextmanager
+def file_lock(lock_path, timeout=15.0):
+    target = Path(os.path.abspath(Path(lock_path).expanduser()))
+    if is_link(target) or has_user_link(target):
+        raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if is_link(target) or has_user_link(target):
+        raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        fd = os.open(target, flags, 0o600)
+    except OSError as err:
+        if is_link(target):
+            raise Refusal(f"lock path must not be a symbolic link: {lock_path}") from err
+        raise
+    locked = False
+    try:
+        if is_link(target):
+            raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            try:
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Refusal(f"timed out waiting for lock: {lock_path}") from None
+                time.sleep(min(remaining, random.uniform(0.010, 0.025)))
+        yield target
+    finally:
+        if locked:
+            with suppress(OSError):
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        with suppress(OSError):
+            os.close(fd)
+
+
 def first_link_ancestor(path, stop_root) -> Path | None:
     target = Path(path)
     stop = Path(stop_root)
@@ -285,7 +409,16 @@ def atomic_write(path, data, mode_from=None):
         permissions = mode_from or (target if target.is_file() else None)
         if permissions is not None:
             shutil.copymode(permissions, temporary)
-        temporary.replace(target)
+        for attempt in range(6):
+            if is_link(target):
+                raise Refusal("target is a symbolic link; refusing to replace it")
+            try:
+                temporary.replace(target)
+                break
+            except PermissionError as err:
+                if attempt == 5 or getattr(err, "winerror", None) not in (5, 32):
+                    raise
+                time.sleep(0.005 + 0.006 * attempt)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -421,7 +554,9 @@ def get_unique_safe_loader(raw_string_keys=()):
         return cached
     import yaml
 
-    class UniqueSafeLoader(yaml.SafeLoader):
+    base_loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+    class UniqueSafeLoader(base_loader):
         pass
 
     def unique_mapping(loader, node):

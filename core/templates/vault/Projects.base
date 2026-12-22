@@ -1,11 +1,11 @@
 filters:
   and:
     - 'file.ext == "md"'
-    - 'this.file.folder == "" || file.inFolder(this.file.folder)'
+    - '!this.file || this.file.folder == "" || file.inFolder(this.file.folder)'
     - '!file.inFolder("templates")'
-    - 'this.file.folder == "" || !file.inFolder(this.file.folder + "/templates")'
+    - '!this.file || this.file.folder == "" || !file.inFolder(this.file.folder + "/templates")'
     - '!file.inFolder("example")'
-    - 'this.file.folder == "" || !file.inFolder(this.file.folder + "/example")'
+    - '!this.file || this.file.folder == "" || !file.inFolder(this.file.folder + "/example")'
 
 formulas:
   repo_display: 'if(repo, repo, if(sources, sources.map(value.repo).join(", "), ""))'
@@ -68,10 +68,12 @@ views:
   - type: table
     name: Written, Wisdom & Savepoints
     filters:
-      or:
-        - 'type == "written"'
-        - 'type == "wisdom"'
-        - 'type == "savepoint"'
+      and:
+        - 'validity != "rejected"'
+        - or:
+            - 'type == "written"'
+            - 'type == "wisdom"'
+            - 'type == "savepoint"'
     order:
       - file.name
       - title
@@ -80,3 +82,21 @@ views:
       - validity
       - review_at
       - file.mtime
+
+  - type: table
+    name: Review Due
+    filters:
+      and:
+        - 'validity != "rejected"'
+        - 'review_at'
+        - 'date(review_at) <= today()'
+    order:
+      - file.name
+      - title
+      - type
+      - formula.repo_display
+      - review_at
+      - formula.verified_on_display
+    sort:
+      - property: review_at
+        direction: ASC

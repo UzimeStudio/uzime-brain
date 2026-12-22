@@ -1,0 +1,42 @@
+name: Feature Request
+description: Propose a focused capability or workflow improvement aligned with Brain's local-first principles
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Keep examples fictional — never paste private `vault/` notes or personal paths. If troubleshooting an environment issue, attach redacted `brain doctor` diagnostics on a Bug Report instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or friction
+      description: What real workflow problem are you hitting today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Smallest clean change (CLI flag, MCP read-only field, skill rule, or vault contract) and any trade-offs.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - Vault config & source freshness (`config.py`, `sources.py`, `refresh.py`, `lint.py`)
+        - Search & read-only MCP (`search.py`, `mcp.py`, `cli.py`)
+        - Safe installer & client bootstrap (`install.py`, `setup.py`)
+        - Skills & workspace review (`core/skills/`, `workspace.py`, `savepoint.py`)
+        - Measurement & documentation (`measurement/`, `core/*.md`)
+    validations:
+      required: true
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Operating boundaries
+      options:
+        - label: Preserves local-first execution (zero telemetry/network), explicit human approval gates, and stdlib-first dependencies.
+          required: true

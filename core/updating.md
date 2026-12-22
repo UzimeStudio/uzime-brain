@@ -33,13 +33,21 @@ Nothing under `vault/` is touched by Git operations here, because it is ignored.
 
 ## 2. Refresh installed copies
 
-You only have installed copies if you ran [Setup](setup.md) (`setup.py bootstrap`) or the [install tool](install.md) for a spec. Updating the checkout does not change copied files, managed blocks, or MCP configs on its own (symbolic links and Windows junctions to skills already point to the updated checkout). First check whether any installed item has drifted from the updated sources:
+You only have installed copies if you ran [Setup](setup.md) (`setup.py bootstrap`) or the [install tool](install.md) for a spec. Updating the checkout does not change copied files, managed blocks, or MCP configs on its own (symbolic links and Windows junctions to skills already point to the updated checkout). First check your environment and whether any installed item has drifted from the updated sources:
 
 ```bash
+brain doctor
 python core/scripts/install.py status --state /path/to/state --check-drift
 ```
 
-If you installed skills, reviewer agents, or MCP entries with `setup.py bootstrap`, re-run the preview (adding `--machines /path/to/machines.toml` on v2 vaults, `--copy` or `--with-mcp` if you used them originally, and `--python /path/to/persistent/python` such as `.venv/bin/python` or `.venv\Scripts\python.exe` if invoking via `uv run` or overriding a Windows Store Python alias, since ephemeral `uv` build environments are refused for MCP) and apply with the new hash:
+For installations managed by `setup.py bootstrap`, `brain sync` (the `sync` subcommand on `core/scripts/setup.py`) previews refreshing your recorded client skills, reviewer agents, and MCP entries in one step without rewriting flags from scratch, then applies only when given `--apply --plan-hash HASH_FROM_THE_PREVIEW`:
+
+```bash
+brain sync
+brain sync --apply --plan-hash HASH_FROM_THE_PREVIEW
+```
+
+You can also re-run `setup.py bootstrap` explicitly (adding `--machines /path/to/machines.toml` on v2 vaults, `--copy` or `--with-mcp` if you used them originally, and `--python /path/to/persistent/python` such as `.venv/bin/python` or `.venv\Scripts\python.exe` if invoking via `uv run` or overriding a Windows Store Python alias, since ephemeral `uv` build environments are refused for MCP) and apply with the new hash:
 
 ```bash
 python core/scripts/setup.py bootstrap --vault /path/to/vault --with-mcp --state /path/to/state

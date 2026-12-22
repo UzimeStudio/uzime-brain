@@ -8,19 +8,27 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
-from contextlib import suppress
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path, PureWindowsPath
 
 _SCRIPTS = str(Path(__file__).resolve().parent)
-if _SCRIPTS not in sys.path:
-    sys.path.insert(0, _SCRIPTS)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-import install as install_mod  # noqa: E402
-from _common import (  # noqa: E402
-    ID_RE, PRODUCT, Refusal, atomic_write, configure_utf8_stdio, emit_refusal, first_link_ancestor,
-    format_install_spec, is_link, make_item_id, parse_targets, slugify, toml_basic_string, toml_literal_string, write_new_file,
+from core.scripts._common import (  # noqa: E402
+    ID_RE, PRODUCT, Refusal, _sync_sibling_alias, atomic_write, configure_utf8_stdio, emit_refusal,
+    file_lock, first_link_ancestor, format_install_spec, is_link, make_item_id, parse_targets, slugify,
+    toml_basic_string, toml_literal_string, write_new_file,
 )
-from config import SYMLINK_CONFIG_ERROR, load_config, load_machines, resolve_runtime_context  # noqa: E402
+_sync_sibling_alias("install")
+_sync_sibling_alias("config")
+from core.scripts import install as install_mod  # noqa: E402
+from core.scripts.config import SYMLINK_CONFIG_ERROR, load_config, load_machines, resolve_runtime_context  # noqa: E402
+_sync_sibling_alias("install", install_mod)
+_sync_sibling_alias("config")
+_sync_sibling_alias("setup", sys.modules.get(__name__))
 
 TEMPLATES, SKILLS, AGENTS = PRODUCT / "core/templates", PRODUCT / "core/skills", PRODUCT / "core/agents"
 SCAFFOLD, EXAMPLE_INTRO = TEMPLATES / "vault", TEMPLATES / "example-vault"
@@ -31,7 +39,10 @@ PROCESS_SKILLS = ("build-feature", "brain-review", "fix-bug")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,34}")
 TIME_ZONE = re.compile(r"UTC|[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){1,2}")
 WINDOWS_STORE_PYTHON_RE = re.compile(r"(?:^|\\)windowsapps\\(?:[^\\]+\\)?python(?:\d+(?:\.\d+)*)?[tw]?\.exe$", re.IGNORECASE)
-EPHEMERAL_UV_PYTHON_RE = re.compile(r"(?:^|/)builds-v\d+/\.tmp[^/]+(?:/|$)", re.IGNORECASE)
+EPHEMERAL_UV_PYTHON_RE = re.compile(
+    r"(?:^|/)(?:builds-v\d+/\.tmp[^/]+|archive-v\d+/[^/]+|environments-v\d+/[^/]+)(?:/|$)",
+    re.IGNORECASE,
+)
 PROJECT_FOLDERS = (
     "Projects", "projects", "code", "Code", "dev", "Dev", "src", "repos", "work", "workspace", "GitHub",
     "Documents", "Documents/GitHub", "Documents/Projects", "Belgeler", "Belgeler/GitHub",
@@ -195,7 +206,8 @@ def _abs_preserving_venv(raw):
 
 
 def build_mcp_args(mcp_script, vault_path, machines_path=None):
-    return ["-B", str(mcp_script), "--vault", str(vault_path), *(["--machines", str(machines_path)] if machines_path is not None else [])]
+    entry = [str(mcp_script)] if (PRODUCT / ".git").exists() else ["-m", "core.scripts.mcp"]
+    return ["-B", *entry, "--vault", str(vault_path), *(["--machines", str(machines_path)] if machines_path is not None else [])]
 
 
 def build_claude_mcp_entry(python_path, mcp_script, vault_path, machines_path=None):
@@ -207,7 +219,27 @@ def build_cursor_mcp_entry(python_path, mcp_script, vault_path, machines_path=No
 
 
 def build_opencode_mcp_entry(python_path, mcp_script, vault_path, machines_path=None):
-    return {"type": "local", "command": [str(python_path), *build_mcp_args(mcp_script, vault_path, machines_path)], "enabled": True}
+    return {"type": "local", "command": [str(python_path), *build_mcp_args(mcp_script, vault_path, machines_path)]}
+
+
+def _uses_legacy_opencode_mcp(target: Path) -> bool:
+    if not os.path.lexists(target) or is_link(target) or not target.is_file():
+        return False
+    with suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(target.read_bytes().decode("utf-8-sig"))
+        if isinstance(data, dict) and isinstance(mcp_obj := data.get("mcp"), dict) and "servers" not in mcp_obj:
+            return any(k != "uzime-brain" and isinstance(v, dict) and "type" in v for k, v in mcp_obj.items())
+    return False
+
+
+@contextmanager
+def _bootstrap_create_depth(depth: int = 2):
+    prev = install_mod.MAX_CREATE_DEPTH
+    install_mod.MAX_CREATE_DEPTH = max(prev, depth)
+    try:
+        yield
+    finally:
+        install_mod.MAX_CREATE_DEPTH = prev
 
 
 def render_codex_mcp_block(python_path, mcp_script, vault_path, machines_path=None):
@@ -595,7 +627,8 @@ def cmd_skills(args):
     family = [n for n in PROCESS_SKILLS if n in available]
     if any(n in chosen for n in family) and not all(n in chosen for n in family):
         raise ValueError("the process skills link to each other; choose all of them or none: " + ", ".join(family))
-    mode = getattr(args, "mode", "link") or "link"
+    default_mode = "link" if (PRODUCT / ".git").exists() else "copy"
+    mode = getattr(args, "mode", None) or default_mode
     items = [{"id": make_item_id(n, lbl), "kind": mode, "target": folder / n, "source": SKILLS / n} for lbl, folder in parse_targets(args.folder) for n in chosen]
     output, next_hint = _write_mode_spec(args.output, items, mode)
     print(json.dumps({"spec": str(output), "skills": chosen, "mode": mode, "next": next_hint}, indent=2, ensure_ascii=False))
@@ -606,7 +639,8 @@ def cmd_agents(args):
     client = getattr(args, "client", "claude") or "claude"
     if client not in ("claude", "codex", "cursor"):
         raise ValueError("client must be 'claude', 'codex' or 'cursor'")
-    mode = getattr(args, "mode", "link") or "link"
+    default_mode = "link" if (PRODUCT / ".git").exists() else "copy"
+    mode = getattr(args, "mode", None) or default_mode
     discovered = _discover_codex_agents() if client == "codex" else _discover_claude_agents()
     if not discovered:
         raise ValueError(f"Brain has no {client} agent definitions in core/agents")
@@ -643,54 +677,443 @@ def _sync_v2_machines_binding(vault_path: Path, machines_path: Path, *, apply: b
     raw_vid = (brain_data.get("vault") or {}).get("id")
     vault_id = raw_vid.strip() if isinstance(raw_vid, str) and raw_vid.strip() and ID_RE.fullmatch(raw_vid.strip()) else None
 
-    if not os.path.lexists(machines_path):
-        rendered = render_machines_config(default_vault=str(vault_path), vault_id=vault_id)
-        if apply:
-            created = _mkdirs_checked(machines_path.parent, error_cls=Refusal)
-            try:
-                with open(machines_path, "x", encoding="utf-8", newline="\n") as stream:
-                    stream.write(rendered)
+    created: list[Path] = []
+    if apply and not os.path.lexists(machines_path.parent):
+        created = _mkdirs_checked(machines_path.parent, error_cls=Refusal)
+    lock_ctx = file_lock(Path(str(machines_path) + ".lock")) if apply else nullcontext()
+    try:
+        with lock_ctx:
+            if install_mod._has_user_link_ancestor(machines_path):
+                raise Refusal("machines.toml or ancestor is a symbolic link or junction")
+            if not os.path.lexists(machines_path):
+                rendered = render_machines_config(default_vault=str(vault_path), vault_id=vault_id)
+                if apply:
+                    try:
+                        with open(machines_path, "x", encoding="utf-8", newline="\n") as stream:
+                            stream.write(rendered)
+                        load_machines(machines_path, vault_id=vault_id)
+                    except (OSError, ValueError):
+                        machines_path.unlink(missing_ok=True)
+                        raise
+                return {"path": str(machines_path), "action": "create", "default_vault": str(vault_path), "vault_id": vault_id}
+
+            if not machines_path.is_file():
+                raise Refusal("machines.toml exists and is not a regular file")
+            raw_text = machines_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+            m_data = tomllib.loads(raw_text)
+            if m_data.get("schema_version") != 1:
+                raise Refusal("machines.toml schema_version must be integer 1")
+            need_default = "default_vault" not in m_data
+            vaults_tbl = m_data.get("vaults") if isinstance(m_data.get("vaults"), dict) else {}
+            v_entry = vaults_tbl.get(vault_id) if (vault_id and isinstance(vaults_tbl.get(vault_id), dict)) else None
+            need_vault_path = bool(vault_id) and (v_entry is None or "path" not in v_entry)
+            if not need_default and not need_vault_path:
+                return {"path": str(machines_path), "action": "unchanged", "default_vault": str(m_data.get("default_vault")), "vault_id": vault_id}
+
+            updated = raw_text
+            if need_default:
+                sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1[ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
+                if not sv_re.search(updated):
+                    raise Refusal("machines.toml is missing top-level schema_version = 1 line")
+                updated = sv_re.sub(lambda m: f"{m.group(1)}\ndefault_vault = {toml_basic_string(str(vault_path))}", updated, count=1)
+            if need_vault_path:
+                esc = re.escape(vault_id)
+                hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\][ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
+                if hdr_re.search(updated):
+                    updated = hdr_re.sub(lambda m: f"{m.group(1)}\npath = {toml_basic_string(str(vault_path))}", updated, count=1)
+                else:
+                    sep = "" if updated.endswith("\n\n") else ("\n" if updated.endswith("\n") else "\n\n")
+                    updated = f"{updated}{sep}[vaults.{vault_id}]\npath = {toml_basic_string(str(vault_path))}\n"
+            tomllib.loads(updated)
+            if apply:
+                atomic_write(machines_path, updated.encode("utf-8"), machines_path)
                 load_machines(machines_path, vault_id=vault_id)
-            except (OSError, ValueError):
-                machines_path.unlink(missing_ok=True)
-                for folder in reversed(created):
-                    with suppress(OSError):
-                        folder.rmdir()
-                raise
-        return {"path": str(machines_path), "action": "create", "default_vault": str(vault_path), "vault_id": vault_id}
+            return {"path": str(machines_path), "action": "update", "default_vault": str(m_data.get("default_vault") or vault_path), "vault_id": vault_id}
+    except (OSError, ValueError):
+        for folder in reversed(created):
+            with suppress(OSError):
+                folder.rmdir()
+        raise
 
-    if not machines_path.is_file():
-        raise Refusal("machines.toml exists and is not a regular file")
-    raw_text = machines_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    m_data = tomllib.loads(raw_text)
-    if m_data.get("schema_version") != 1:
-        raise Refusal("machines.toml schema_version must be integer 1")
-    need_default = "default_vault" not in m_data
-    vaults_tbl = m_data.get("vaults") if isinstance(m_data.get("vaults"), dict) else {}
-    v_entry = vaults_tbl.get(vault_id) if (vault_id and isinstance(vaults_tbl.get(vault_id), dict)) else None
-    need_vault_path = bool(vault_id) and (v_entry is None or "path" not in v_entry)
-    if not need_default and not need_vault_path:
-        return {"path": str(machines_path), "action": "unchanged", "default_vault": str(m_data.get("default_vault")), "vault_id": vault_id}
 
-    updated = raw_text
-    if need_default:
-        sv_re = re.compile(r"^([ \t]*schema_version[ \t]*=[ \t]*1[ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
-        if not sv_re.search(updated):
-            raise Refusal("machines.toml is missing top-level schema_version = 1 line")
-        updated = sv_re.sub(lambda m: f"{m.group(1)}\ndefault_vault = {toml_basic_string(str(vault_path))}", updated, count=1)
-    if need_vault_path:
-        esc = re.escape(vault_id)
-        hdr_re = re.compile(rf"^([ \t]*\[vaults\.(?:{esc}|\"{esc}\"|'{esc}')\][ \t]*(?:#[^\n]*)?)$", re.MULTILINE)
-        if hdr_re.search(updated):
-            updated = hdr_re.sub(lambda m: f"{m.group(1)}\npath = {toml_basic_string(str(vault_path))}", updated, count=1)
+PROFILE_CLIENT_KEYS = ("claude_dir", "codex_dir", "agents_dir", "cursor_dir", "opencode_dir", "pi_dir")
+
+
+def load_profile(state: Path) -> dict | None:
+    path = install_mod.check_state_subpath(state, Path(state) / "profile.json")
+    if not os.path.lexists(path):
+        return None
+    if not path.is_file():
+        raise Refusal("state profile.json exists and is not a regular file")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise Refusal(f"state profile.json is invalid JSON: {err}") from err
+    if not isinstance(data, dict) or type(data.get("schema_version")) is not int or data.get("schema_version") != 1:
+        raise Refusal("state profile.json schema_version must be integer 1")
+    if type(data.get("copy")) is not bool or type(data.get("with_mcp")) is not bool:
+        raise Refusal("state profile.json copy and with_mcp must be booleans")
+    py_val = data.get("python")
+    if py_val is not None and (not isinstance(py_val, str) or not py_val.strip()):
+        raise Refusal("state profile.json python must be null or a non-empty string")
+    vault_val = data.get("vault")
+    if not isinstance(vault_val, str) or not vault_val.strip():
+        raise Refusal("state profile.json vault must be a non-empty string")
+    machines_val = data.get("machines")
+    if machines_val is not None and (not isinstance(machines_val, str) or not machines_val.strip()):
+        raise Refusal("state profile.json machines must be null or a non-empty string")
+    cdirs = data.get("client_dirs")
+    if not isinstance(cdirs, dict):
+        raise Refusal("state profile.json client_dirs must be an object")
+    clean_cdirs: dict[str, str | None] = {}
+    for key in PROFILE_CLIENT_KEYS:
+        raw_dir = cdirs.get(key)
+        if raw_dir is None:
+            clean_cdirs[key] = None
+        elif isinstance(raw_dir, str) and raw_dir.strip():
+            checked_dir = _explicit_client_dir(raw_dir, key.replace("_", "-"))
+            clean_cdirs[key] = str(checked_dir) if checked_dir is not None else None
         else:
-            sep = "" if updated.endswith("\n\n") else ("\n" if updated.endswith("\n") else "\n\n")
-            updated = f"{updated}{sep}[vaults.{vault_id}]\npath = {toml_basic_string(str(vault_path))}\n"
-    tomllib.loads(updated)
-    if apply:
-        atomic_write(machines_path, updated.encode("utf-8"), machines_path)
-        load_machines(machines_path, vault_id=vault_id)
-    return {"path": str(machines_path), "action": "update", "default_vault": str(m_data.get("default_vault") or vault_path), "vault_id": vault_id}
+            raise Refusal(f"state profile.json client_dirs.{key} must be null or a non-empty string")
+    item_ids = data.get("installed_item_ids")
+    if not isinstance(item_ids, list) or any(not isinstance(i, str) or not ID_RE.fullmatch(i) for i in item_ids):
+        raise Refusal("state profile.json installed_item_ids must be a list of valid item IDs")
+    return {
+        "schema_version": 1,
+        "copy": data["copy"],
+        "with_mcp": data["with_mcp"],
+        "python": py_val,
+        "vault": vault_val,
+        "machines": machines_val,
+        "client_dirs": clean_cdirs,
+        "installed_item_ids": list(dict.fromkeys(item_ids)),
+    }
+
+
+def save_profile(state: Path, profile: dict) -> None:
+    checked_state = install_mod.check_state(state)
+    profile_path = install_mod.check_state_subpath(checked_state, checked_state / "profile.json")
+    checked_state.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "copy": bool(profile["copy"]),
+        "with_mcp": bool(profile["with_mcp"]),
+        "python": profile["python"],
+        "vault": str(profile["vault"]),
+        "machines": str(profile["machines"]) if profile.get("machines") is not None else None,
+        "client_dirs": {k: profile["client_dirs"].get(k) for k in PROFILE_CLIENT_KEYS},
+        "installed_item_ids": list(dict.fromkeys(profile["installed_item_ids"])),
+    }
+    atomic_write(profile_path, json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+
+
+def _active_ledger_items_by_id(ledger: dict) -> dict[str, dict]:
+    active: dict[str, dict] = {}
+    for run in ledger.get("runs", []):
+        if not run.get("rolled_back"):
+            for rec in run.get("items", []):
+                if not rec.get("rolled_back"):
+                    if rec.get("kind") == "retired" or rec.get("action") == "remove_retired":
+                        active.pop(rec["id"], None)
+                    else:
+                        active[rec["id"]] = rec
+    return active
+
+
+def _extract_mcp_from_active(active: dict[str, dict], state: Path) -> tuple[str | None, str | None, Path | None]:
+    python_val: str | None = None
+    machines_val: str | None = None
+    claude_mcp_target: Path | None = None
+
+    def _scan_args(arg_list) -> None:
+        nonlocal machines_val
+        if isinstance(arg_list, list) and "--machines" in arg_list:
+            idx = arg_list.index("--machines")
+            if idx + 1 < len(arg_list) and isinstance(arg_list[idx + 1], str) and arg_list[idx + 1].strip():
+                machines_val = machines_val or arg_list[idx + 1]
+
+    if "mcp-claude" in active:
+        rec = active["mcp-claude"]
+        claude_mcp_target = Path(rec["target"])
+        for chg in rec.get("changes") or ():
+            if chg.get("path") == "mcpServers.uzime-brain.command" and isinstance(chg.get("to"), str):
+                python_val = python_val or chg["to"]
+            elif chg.get("path") == "mcpServers.uzime-brain.args":
+                _scan_args(chg.get("to"))
+        if python_val is None and claude_mcp_target.is_file() and not is_link(claude_mcp_target):
+            with suppress(OSError, UnicodeDecodeError, json.JSONDecodeError):
+                srv = ((json.loads(claude_mcp_target.read_text(encoding="utf-8-sig")).get("mcpServers") or {}).get("uzime-brain")) or {}
+                if isinstance(srv.get("command"), str):
+                    python_val = srv["command"]
+                _scan_args(srv.get("args"))
+
+    if python_val is None and "mcp-cursor" in active:
+        rec = active["mcp-cursor"]
+        for chg in rec.get("changes") or ():
+            if chg.get("path") == "mcpServers.uzime-brain.command" and isinstance(chg.get("to"), str):
+                python_val = python_val or chg["to"]
+            elif chg.get("path") == "mcpServers.uzime-brain.args":
+                _scan_args(chg.get("to"))
+
+    if python_val is None and "mcp-opencode" in active:
+        rec = active["mcp-opencode"]
+        for chg in rec.get("changes") or ():
+            to_val = chg.get("to")
+            cmd_list = to_val.get("command") if isinstance(to_val, dict) else (to_val if isinstance(to_val, list) else None)
+            if isinstance(cmd_list, list) and cmd_list and isinstance(cmd_list[0], str):
+                python_val = python_val or cmd_list[0]
+                _scan_args(cmd_list[1:])
+
+    if python_val is None and "mcp-codex" in active:
+        codex_src = state / "sources" / "mcp-codex.toml"
+        with suppress(OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, Refusal):
+            install_mod.check_state_subpath(state, codex_src)
+            if codex_src.is_file():
+                srv = (tomllib.loads(codex_src.read_text(encoding="utf-8-sig")).get("mcp_servers") or {}).get("uzime-brain") or {}
+                if isinstance(srv.get("command"), str):
+                    python_val = srv["command"]
+                _scan_args(srv.get("args"))
+
+    return python_val, machines_val, claude_mcp_target
+
+
+def infer_profile_from_ledger(ledger: dict, *, vault_path: Path, machines_path: Path | None, state: Path) -> tuple[dict, Path | None]:
+    active = _active_ledger_items_by_id(ledger)
+    if not active:
+        raise Refusal("no bootstrap profile or active install ledger found in state; run 'brain setup bootstrap' first")
+
+    skill_or_agent = [r for rid, r in active.items() if not rid.startswith("mcp-") and r.get("kind") in ("copy", "link")]
+    skill_recs = [r for r in skill_or_agent if not r["id"].startswith("agent-")]
+    copy_mode = any(r.get("kind") == "copy" for r in skill_recs) if skill_recs else all(r.get("kind") == "copy" for r in skill_or_agent)
+    with_mcp = any(mid in active for mid in ("mcp-claude", "mcp-codex", "mcp-cursor", "mcp-opencode"))
+    py_val, m_inferred, claude_mcp_target = _extract_mcp_from_active(active, state)
+    eff_machines = str(machines_path) if machines_path is not None else m_inferred
+
+    cdirs: dict[str, str | None] = {k: None for k in PROFILE_CLIENT_KEYS}
+    for rid, rec in active.items():
+        tgt = Path(rec["target"])
+        if rid.startswith("agent-"):
+            for suffix, key in (("-claude", "claude_dir"), ("-codex", "codex_dir"), ("-cursor", "cursor_dir")):
+                if rid.endswith(suffix) and cdirs[key] is None:
+                    cdirs[key] = str(_explicit_client_dir(tgt.parent.parent, key.replace("_", "-")))
+        elif rid == "mcp-codex" and cdirs["codex_dir"] is None:
+            cdirs["codex_dir"] = str(_explicit_client_dir(tgt.parent, "codex-dir"))
+        elif rid == "mcp-cursor" and cdirs["cursor_dir"] is None:
+            cdirs["cursor_dir"] = str(_explicit_client_dir(tgt.parent, "cursor-dir"))
+        elif rid == "mcp-opencode" and cdirs["opencode_dir"] is None:
+            cdirs["opencode_dir"] = str(_explicit_client_dir(tgt.parent, "opencode-dir"))
+        elif rid == "mcp-claude" and cdirs["claude_dir"] is None:
+            cand_claude = tgt.parent / ".claude"
+            if os.path.lexists(cand_claude) and not is_link(cand_claude) and cand_claude.is_dir():
+                cdirs["claude_dir"] = str(_explicit_client_dir(cand_claude, "claude-dir"))
+        elif not rid.startswith("mcp-"):
+            if rid.endswith("-codex") and cdirs["agents_dir"] is None:
+                base_ag = tgt.parent.parent if tgt.parent.name == "skills" else tgt.parent
+                cdirs["agents_dir"] = str(_explicit_client_dir(base_ag, "agents-dir"))
+            else:
+                for suffix, key in (("-claude", "claude_dir"), ("-cursor", "cursor_dir"), ("-opencode", "opencode_dir"), ("-pi", "pi_dir")):
+                    if rid.endswith(suffix) and cdirs[key] is None:
+                        cdirs[key] = str(_explicit_client_dir(tgt.parent.parent, key.replace("_", "-")))
+
+    profile = {
+        "schema_version": 1,
+        "copy": bool(copy_mode),
+        "with_mcp": bool(with_mcp),
+        "python": py_val,
+        "vault": str(vault_path),
+        "machines": eff_machines,
+        "client_dirs": cdirs,
+        "installed_item_ids": list(active.keys()),
+    }
+    return profile, claude_mcp_target
+
+
+def _validate_mcp_python(python_raw, *, explicit_python: bool) -> tuple[str, list[str]]:
+    warnings: list[str] = []
+    mcp_script = (PRODUCT / "core/scripts/mcp.py").resolve()
+    if is_windows_store_python(python_raw):
+        raise Refusal(
+            f"Refusing to register MCP with Windows Store alias {python_raw!r}. "
+            "WindowsApps\\python.exe is an app execution alias (not a real interpreter) and hangs Codex's "
+            "10-second MCP startup timeout. Re-run with --python <path-to-real-python> (such as a .venv\\Scripts\\python.exe, "
+            "python.org install, or uv-managed Python)."
+        )
+    ephemeral_uv = (
+        is_ephemeral_uv_python(python_raw)
+        if explicit_python
+        else (is_ephemeral_uv_python(sys.executable) or is_ephemeral_uv_python(sys.prefix))
+    )
+    if ephemeral_uv:
+        ephemeral_detail = repr(python_raw) if is_ephemeral_uv_python(python_raw) else f"{python_raw!r} (sys.prefix={sys.prefix!r})"
+        raise Refusal(
+            f"Refusing to register MCP with ephemeral uv environment Python {ephemeral_detail}. "
+            "Ephemeral uv environments (builds-v0/.tmp*, uvx archive-v0/*, or uv run --with environments-v2/*) "
+            "change or disappear across invocations, so --plan-hash cannot match and client MCP configs would break. "
+            "Install persistently with `uv tool install uzime-brain`, or re-run with --python <path-to-persistent-python> "
+            "(for example .venv\\Scripts\\python.exe on Windows or .venv/bin/python on macOS/Linux)."
+        )
+    if not _is_absolute_path_text(python_raw):
+        raise Refusal(f"--python must be an absolute path to a Python executable, got {python_raw!r}")
+    python_abs = _abs_preserving_venv(python_raw)
+    if (PRODUCT / ".git").exists() and not mcp_script.is_file():
+        warnings.append(f"MCP server script not found yet at {mcp_script}; install or merge it before launching the client")
+    return python_abs, warnings
+
+
+def _build_5client_items(
+    *,
+    claude_dir: Path | None,
+    codex_dir: Path | None,
+    agents_dir: Path | None,
+    cursor_dir: Path | None,
+    opencode_dir: Path | None,
+    pi_dir: Path | None,
+    use_copy: bool,
+    explicit_link: bool,
+    requested_copy: bool,
+    with_mcp: bool,
+    python_abs: str | None,
+    vault_path: Path,
+    machines_path: Path | None,
+    claude_mcp_override: Path | str | None,
+    state: Path,
+    warnings: list[str],
+):
+    is_checkout = (PRODUCT / ".git").exists()
+    skill_mode = "copy" if use_copy else "link"
+    file_symlinks_ok = False if use_copy else supports_file_symlinks()
+    agent_mode = "copy" if (use_copy or not file_symlinks_ok) else "link"
+    if requested_copy:
+        agent_mode_reason = "requested_copy"
+    elif use_copy and not is_checkout and not explicit_link:
+        agent_mode_reason = "wheel_install_default"
+    elif use_copy:
+        agent_mode_reason = "profile_copy"
+    else:
+        agent_mode_reason = "symlink_supported" if file_symlinks_ok else "windows_symlink_fallback"
+
+    available_skills = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()) if SKILLS.is_dir() else []
+    claude_agents, codex_agents = _discover_claude_agents(), _discover_codex_agents()
+    mcp_script = (PRODUCT / "core/scripts/mcp.py").resolve()
+
+    items, codex_block_text, codex_source_path = [], None, None
+    mcp_report = (
+        {
+            "python": python_abs,
+            "script": str(mcp_script),
+            "vault": str(vault_path),
+            "machines": str(machines_path) if machines_path is not None else None,
+            "claude": None,
+            "codex": None,
+            "cursor": None,
+            "opencode": None,
+        }
+        if with_mcp
+        else None
+    )
+
+    def _add_skills(folder: Path, label: str):
+        items.extend(_make_install_item(make_item_id(n, label), skill_mode, folder / n, SKILLS / n) for n in available_skills)
+
+    if claude_dir is not None:
+        _add_skills(claude_dir / "skills", "claude")
+        items.extend(_make_install_item(make_item_id("agent", stem, "claude"), agent_mode, claude_dir / "agents" / f"{stem}.md", src) for stem, src in claude_agents)
+        if with_mcp:
+            if claude_mcp_override:
+                raw_cmcp = Path(claude_mcp_override).expanduser().absolute()
+                if install_mod._has_user_link_ancestor(raw_cmcp):
+                    raise Refusal(f"--claude-mcp points to or through a symbolic link or junction; refusing to use {raw_cmcp}")
+                target = raw_cmcp.resolve()
+            else:
+                target = claude_dir.parent / ".claude.json"
+            entry = build_claude_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
+            items.append(_json_mcp_item("mcp-claude", target, {"mcpServers.uzime-brain.type": entry["type"], "mcpServers.uzime-brain.command": entry["command"], "mcpServers.uzime-brain.args": list(entry["args"])}))
+            mcp_report["claude"] = {"target": str(target), "entry": {"mcpServers": {"uzime-brain": entry}}}
+
+    if agents_dir is not None:
+        _add_skills(agents_dir if agents_dir.name == "skills" else agents_dir / "skills", "codex")
+
+    if codex_dir is not None:
+        items.extend(_make_install_item(make_item_id("agent", stem, "codex"), agent_mode, codex_dir / "agents" / f"{stem}.toml", src) for stem, src in codex_agents)
+        if with_mcp:
+            codex_block_text = render_codex_mcp_block(python_abs, mcp_script, vault_path, machines_path)
+            codex_source_path = install_mod.check_state_subpath(state, state / "sources" / "mcp-codex.toml")
+            codex_target = codex_dir / "config.toml"
+            items.append({"id": "mcp-codex", "kind": "block", "marker_style": "hash", "target": codex_target, "source": codex_source_path, "content": codex_block_text, "create_folder": True})
+            mcp_report["codex"] = {"target": str(codex_target), "source": str(codex_source_path), "block": codex_block_text, "managed_block": install_mod.render_block("mcp-codex", codex_block_text, style="hash")}
+
+    if cursor_dir is not None:
+        _add_skills(cursor_dir / "skills", "cursor")
+        items.extend(_make_install_item(make_item_id("agent", stem, "cursor"), agent_mode, cursor_dir / "agents" / f"{stem}.md", src) for stem, src in claude_agents)
+        if with_mcp:
+            target = cursor_dir / "mcp.json"
+            entry = build_cursor_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
+            items.append(_json_mcp_item("mcp-cursor", target, {"mcpServers.uzime-brain.command": entry["command"], "mcpServers.uzime-brain.args": list(entry["args"])}))
+            mcp_report["cursor"] = {"target": str(target), "entry": {"mcpServers": {"uzime-brain": entry}}}
+
+    if opencode_dir is not None:
+        _add_skills(opencode_dir / "skills", "opencode")
+        jsonc_file = opencode_dir / "opencode.jsonc"
+        if os.path.lexists(jsonc_file):
+            warnings.append(
+                f"OpenCode JSONC config found at {jsonc_file}; Brain writes standard JSON to {opencode_dir / 'opencode.json'} "
+                "(verify opencode.jsonc does not override Brain's MCP server entry)"
+            )
+        if with_mcp:
+            target = opencode_dir / "opencode.json"
+            entry = build_opencode_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
+            if _uses_legacy_opencode_mcp(target):
+                items.append(_json_mcp_item("mcp-opencode", target, {"mcp.uzime-brain": entry}))
+                mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"uzime-brain": entry}}}
+            else:
+                items.append(_json_mcp_item("mcp-opencode", target, {"mcp.servers.uzime-brain": entry}))
+                mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"servers": {"uzime-brain": entry}}}}
+
+    if pi_dir is not None:
+        _add_skills(pi_dir / "skills", "pi")
+
+    modes = {"skills": skill_mode, "agents": agent_mode, "agent_mode_reason": agent_mode_reason}
+    return items, modes, mcp_report, codex_block_text, codex_source_path
+
+
+def _execute_5client_plan(*, items, state: Path, plan_hash: str, codex_block_text: str | None, codex_source_path: Path | None, keep_modified: bool = False):
+    prev_source_bytes, source_existed, created_sources_dir = None, False, False
+
+    def persist_sources(state_dir):
+        nonlocal prev_source_bytes, source_existed, created_sources_dir
+        sources_dir = install_mod.check_state_subpath(state_dir, state_dir / "sources")
+        if codex_block_text is None or codex_source_path is None:
+            return
+        source_file = install_mod.check_state_subpath(state_dir, codex_source_path)
+        if not os.path.lexists(sources_dir):
+            sources_dir.mkdir(parents=True, exist_ok=True)
+            created_sources_dir = True
+        elif not sources_dir.is_dir():
+            raise Refusal("state/sources exists and is not a directory")
+        if source_file.is_file():
+            source_existed, prev_source_bytes = True, source_file.read_bytes()
+        atomic_write(source_file, codex_block_text.encode("utf-8"))
+
+    try:
+        with _bootstrap_create_depth(2):
+            return install_mod.execute_plan(
+                items,
+                state,
+                plan_hash,
+                before_apply=persist_sources,
+                keep_modified=keep_modified,
+            )
+    except (OSError, Refusal):
+        if codex_source_path is not None:
+            with suppress(OSError, Refusal):
+                install_mod.check_state_subpath(state, codex_source_path)
+                if source_existed and prev_source_bytes is not None:
+                    atomic_write(codex_source_path, prev_source_bytes)
+                elif not source_existed and codex_source_path.exists():
+                    codex_source_path.unlink()
+                    if created_sources_dir and not any(codex_source_path.parent.iterdir()):
+                        codex_source_path.parent.rmdir()
+        raise
 
 
 def cmd_bootstrap(args):
@@ -705,39 +1128,15 @@ def cmd_bootstrap(args):
     state = install_mod.check_state(Path(args.state).expanduser() if args.state else (vault_path / ".local/install"))
     install_mod.check_state_subpath(state, state / "backups")
     install_mod.check_state_subpath(state, state / "sources" / "mcp-codex.toml")
+    install_mod.check_state_subpath(state, state / "profile.json")
     ledger = install_mod.load_ledger(state)
     machines_binding = _sync_v2_machines_binding(vault_path, machines_path, apply=False) if machines_path is not None else None
 
     warnings, python_abs = [], None
-    mcp_script = (PRODUCT / "core/scripts/mcp.py").resolve()
     if args.with_mcp:
         python_raw = args.python if args.python is not None else sys.executable
-        if is_windows_store_python(python_raw):
-            raise Refusal(
-                f"Refusing to register MCP with Windows Store alias {python_raw!r}. "
-                "WindowsApps\\python.exe is an app execution alias (not a real interpreter) and hangs Codex's "
-                "10-second MCP startup timeout. Re-run with --python <path-to-real-python> (such as a .venv\\Scripts\\python.exe, "
-                "python.org install, or uv-managed Python)."
-            )
-        ephemeral_uv = (
-            is_ephemeral_uv_python(python_raw)
-            if args.python is not None
-            else (is_ephemeral_uv_python(sys.executable) or is_ephemeral_uv_python(sys.prefix))
-        )
-        if ephemeral_uv:
-            ephemeral_detail = repr(python_raw) if is_ephemeral_uv_python(python_raw) else f"{python_raw!r} (sys.prefix={sys.prefix!r})"
-            raise Refusal(
-                f"Refusing to register MCP with ephemeral uv build environment Python {ephemeral_detail}. "
-                "Ephemeral uv build environments (builds-v0/.tmp*) change on every invocation, so --plan-hash cannot "
-                "match between preview and --apply and client MCP configs would point to a deleted temporary directory. "
-                "Re-run with --python <path-to-persistent-python> (for example .venv\\Scripts\\python.exe on Windows "
-                "or .venv/bin/python on macOS/Linux)."
-            )
-        if not _is_absolute_path_text(python_raw):
-            raise Refusal(f"--python must be an absolute path to a Python executable, got {python_raw!r}")
-        python_abs = _abs_preserving_venv(python_raw)
-        if not mcp_script.is_file():
-            warnings.append(f"MCP server script not found yet at {mcp_script}; install or merge it before launching the client")
+        python_abs, mcp_warns = _validate_mcp_python(python_raw, explicit_python=(args.python is not None))
+        warnings.extend(mcp_warns)
 
     cursor_raw, opencode_raw, pi_raw = getattr(args, "cursor_dir", None), getattr(args, "opencode_dir", None), getattr(args, "pi_dir", None)
     if any(v is not None for v in (args.claude_dir, args.codex_dir, args.agents_dir, cursor_raw, opencode_raw, pi_raw)):
@@ -758,93 +1157,47 @@ def cmd_bootstrap(args):
         opencode_dir = _autodetect_client_dir(_default_opencode_dir(home, os.environ), stop_root=None if os.environ.get("XDG_CONFIG_HOME") else home)
         pi_dir = _autodetect_client_dir(home / ".pi" / "agent", stop_root=home)
         if codex_dir is not None and agents_dir is None:
-            warnings.append(f"Codex directory found at {codex_dir}, but {cand_agents} does not exist yet; create ~/.agents or pass --agents-dir to install shared Codex skills")
+            if not os.path.lexists(cand_agents) and _is_nonlink_within(home, home) and not _has_link_or_reparse_ancestor(home) and home.is_dir():
+                agents_dir = home.resolve() / ".agents"
+            else:
+                warnings.append(f"Codex directory found at {codex_dir}, but {cand_agents} is a link or non-directory; pass --agents-dir to install shared Codex skills")
 
     is_checkout = (PRODUCT / ".git").exists()
     use_copy = bool(args.copy or (not is_checkout and not explicit_link))
-    skill_mode = "copy" if use_copy else "link"
-    file_symlinks_ok = False if use_copy else supports_file_symlinks()
-    agent_mode = "copy" if (use_copy or not file_symlinks_ok) else "link"
-    if args.copy:
-        agent_mode_reason = "requested_copy"
-    elif not is_checkout and not explicit_link:
-        agent_mode_reason = "wheel_install_default"
-    else:
-        agent_mode_reason = "symlink_supported" if file_symlinks_ok else "windows_symlink_fallback"
-
-    available_skills = sorted(p.name for p in SKILLS.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
-    claude_agents, codex_agents = _discover_claude_agents(), _discover_codex_agents()
-
-    items, codex_block_text, codex_source_path = [], None, None
-    mcp_report = (
-        {"python": python_abs, "script": str(mcp_script), "vault": str(vault_path), "machines": str(machines_path) if machines_path is not None else None,
-         "claude": None, "codex": None, "cursor": None, "opencode": None}
-        if args.with_mcp else None
+    items, modes, mcp_report, codex_block_text, codex_source_path = _build_5client_items(
+        claude_dir=claude_dir,
+        codex_dir=codex_dir,
+        agents_dir=agents_dir,
+        cursor_dir=cursor_dir,
+        opencode_dir=opencode_dir,
+        pi_dir=pi_dir,
+        use_copy=use_copy,
+        explicit_link=explicit_link,
+        requested_copy=bool(args.copy),
+        with_mcp=bool(args.with_mcp),
+        python_abs=python_abs,
+        vault_path=vault_path,
+        machines_path=machines_path,
+        claude_mcp_override=args.claude_mcp,
+        state=state,
+        warnings=warnings,
     )
 
-    def _add_skills(folder: Path, label: str):
-        items.extend(_make_install_item(make_item_id(n, label), skill_mode, folder / n, SKILLS / n) for n in available_skills)
-
-    if claude_dir is not None:
-        _add_skills(claude_dir / "skills", "claude")
-        items.extend(_make_install_item(make_item_id("agent", stem, "claude"), agent_mode, claude_dir / "agents" / f"{stem}.md", src) for stem, src in claude_agents)
-        if args.with_mcp:
-            if args.claude_mcp:
-                raw_cmcp = Path(args.claude_mcp).expanduser().absolute()
-                if install_mod._has_user_link_ancestor(raw_cmcp):
-                    raise Refusal(f"--claude-mcp points to or through a symbolic link or junction; refusing to use {raw_cmcp}")
-                target = raw_cmcp.resolve()
-            else:
-                target = claude_dir.parent / ".claude.json"
-            entry = build_claude_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
-            items.append(_json_mcp_item("mcp-claude", target, {"mcpServers.uzime-brain.type": entry["type"], "mcpServers.uzime-brain.command": entry["command"], "mcpServers.uzime-brain.args": list(entry["args"])}))
-            mcp_report["claude"] = {"target": str(target), "entry": {"mcpServers": {"uzime-brain": entry}}}
-
-    if agents_dir is not None:
-        _add_skills(agents_dir if agents_dir.name == "skills" else agents_dir / "skills", "codex")
-
-    if codex_dir is not None:
-        items.extend(_make_install_item(make_item_id("agent", stem, "codex"), agent_mode, codex_dir / "agents" / f"{stem}.toml", src) for stem, src in codex_agents)
-        if args.with_mcp:
-            codex_block_text = render_codex_mcp_block(python_abs, mcp_script, vault_path, machines_path)
-            codex_source_path = install_mod.check_state_subpath(state, state / "sources" / "mcp-codex.toml")
-            codex_target = codex_dir / "config.toml"
-            items.append({"id": "mcp-codex", "kind": "block", "marker_style": "hash", "target": codex_target, "source": codex_source_path, "content": codex_block_text, "create_folder": True})
-            mcp_report["codex"] = {"target": str(codex_target), "source": str(codex_source_path), "block": codex_block_text, "managed_block": install_mod.render_block("mcp-codex", codex_block_text, style="hash")}
-
-    if cursor_dir is not None:
-        _add_skills(cursor_dir / "skills", "cursor")
-        items.extend(_make_install_item(make_item_id("agent", stem, "cursor"), agent_mode, cursor_dir / "agents" / f"{stem}.md", src) for stem, src in claude_agents)
-        if args.with_mcp:
-            target = cursor_dir / "mcp.json"
-            entry = build_cursor_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
-            items.append(_json_mcp_item("mcp-cursor", target, {"mcpServers.uzime-brain.command": entry["command"], "mcpServers.uzime-brain.args": list(entry["args"])}))
-            mcp_report["cursor"] = {"target": str(target), "entry": {"mcpServers": {"uzime-brain": entry}}}
-
-    if opencode_dir is not None:
-        _add_skills(opencode_dir / "skills", "opencode")
-        if args.with_mcp:
-            target = opencode_dir / "opencode.json"
-            entry = build_opencode_mcp_entry(python_abs, mcp_script, vault_path, machines_path)
-            items.append(_json_mcp_item("mcp-opencode", target, {"mcp.uzime-brain": entry}))
-            mcp_report["opencode"] = {"target": str(target), "entry": {"mcp": {"uzime-brain": entry}}}
-
-    if pi_dir is not None:
-        _add_skills(pi_dir / "skills", "pi")
-
-    plan = install_mod.build_plan(items, ledger=ledger)
+    with _bootstrap_create_depth(2):
+        plan = install_mod.build_plan(items, ledger=ledger)
+    targets_map = {
+        "claude_dir": str(claude_dir) if claude_dir is not None else None,
+        "codex_dir": str(codex_dir) if codex_dir is not None else None,
+        "agents_dir": str(agents_dir) if agents_dir is not None else None,
+        "cursor_dir": str(cursor_dir) if cursor_dir is not None else None,
+        "opencode_dir": str(opencode_dir) if opencode_dir is not None else None,
+        "pi_dir": str(pi_dir) if pi_dir is not None else None,
+    }
     report = {
         "applied": bool(args.apply), "status": "preview", "state": str(state), "vault": str(vault_path),
         "machines": str(machines_path) if machines_path is not None else None, "plan_hash": plan["plan_hash"], "blocked": plan["blocked"],
-        "modes": {"skills": skill_mode, "agents": agent_mode, "agent_mode_reason": agent_mode_reason},
-        "targets": {
-            "claude_dir": str(claude_dir) if claude_dir is not None else None,
-            "codex_dir": str(codex_dir) if codex_dir is not None else None,
-            "agents_dir": str(agents_dir) if agents_dir is not None else None,
-            "cursor_dir": str(cursor_dir) if cursor_dir is not None else None,
-            "opencode_dir": str(opencode_dir) if opencode_dir is not None else None,
-            "pi_dir": str(pi_dir) if pi_dir is not None else None,
-        },
+        "modes": modes,
+        "targets": targets_map,
         "summary": dict(sorted(Counter(step["action"] for step in plan["steps"]).items())),
         "steps": plan["steps"],
         "rollback": f"brain install rollback --state {state} (or python -B {PRODUCT / 'core/scripts/install.py'} rollback --state {state})",
@@ -862,37 +1215,205 @@ def cmd_bootstrap(args):
         print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
         return 1 if plan["blocked"] else 0
 
-    prev_source_bytes, source_existed, created_sources_dir = None, False, False
+    outcome = _execute_5client_plan(
+        items=items,
+        state=state,
+        plan_hash=args.plan_hash,
+        codex_block_text=codex_block_text,
+        codex_source_path=codex_source_path,
+    )
+    save_profile(
+        state,
+        {
+            "schema_version": 1,
+            "copy": bool(use_copy),
+            "with_mcp": bool(args.with_mcp),
+            "python": python_abs,
+            "vault": str(vault_path),
+            "machines": str(machines_path) if machines_path is not None else None,
+            "client_dirs": targets_map,
+            "installed_item_ids": [it["id"] for it in items],
+        },
+    )
+    if machines_path is not None and (synced := _sync_v2_machines_binding(vault_path, machines_path, apply=True)) is not None:
+        report["machines_binding"] = synced
+    report["status"] = outcome["status"]
+    for key in ("run", "changed"):
+        if key in outcome:
+            report[key] = outcome[key]
+    print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
+    return 0
 
-    def persist_sources(state_dir):
-        nonlocal prev_source_bytes, source_existed, created_sources_dir
-        sources_dir = install_mod.check_state_subpath(state_dir, state_dir / "sources")
-        if codex_block_text is None or codex_source_path is None:
-            return
-        source_file = install_mod.check_state_subpath(state_dir, codex_source_path)
-        if not os.path.lexists(sources_dir):
-            sources_dir.mkdir(parents=True, exist_ok=True)
-            created_sources_dir = True
-        elif not sources_dir.is_dir():
-            raise Refusal("state/sources exists and is not a directory")
-        if source_file.is_file():
-            source_existed, prev_source_bytes = True, source_file.read_bytes()
-        atomic_write(source_file, codex_block_text.encode("utf-8"))
 
-    try:
-        outcome = install_mod.execute_plan(items, state, args.plan_hash, before_apply=persist_sources)
-    except (OSError, Refusal):
-        if codex_source_path is not None:
-            with suppress(OSError, Refusal):
-                install_mod.check_state_subpath(state, codex_source_path)
-                if source_existed and prev_source_bytes is not None:
-                    atomic_write(codex_source_path, prev_source_bytes)
-                elif not source_existed and codex_source_path.exists():
-                    codex_source_path.unlink()
-                    if created_sources_dir and not any(codex_source_path.parent.iterdir()):
-                        codex_source_path.parent.rmdir()
-        raise
+def cmd_sync(args):
+    if args.apply and not args.plan_hash:
+        raise ValueError("--apply requires --plan-hash from a preview run")
+    explicit_copy = bool(getattr(args, "copy", False))
+    explicit_link = bool(getattr(args, "link", False))
+    if explicit_copy and explicit_link:
+        raise ValueError("cannot combine --copy and --link")
+    keep_modified = bool(getattr(args, "keep_modified", False))
 
+    pre_profile = None
+    if args.state is not None and args.vault is None:
+        pre_state = install_mod.check_state(Path(args.state).expanduser())
+        install_mod.check_state_subpath(pre_state, pre_state / "backups")
+        install_mod.check_state_subpath(pre_state, pre_state / "sources" / "mcp-codex.toml")
+        pre_profile = load_profile(pre_state)
+
+    eff_vault_arg = args.vault if args.vault is not None else (pre_profile["vault"] if pre_profile is not None else None)
+    eff_machines_arg = args.machines if args.machines is not None else (pre_profile["machines"] if pre_profile is not None else None)
+    vault_path, machines_path = _resolve_setup_vault_and_machines(eff_vault_arg, eff_machines_arg, op_name="sync")
+
+    state = install_mod.check_state(Path(args.state).expanduser() if args.state else (vault_path / ".local/install"))
+    install_mod.check_state_subpath(state, state / "backups")
+    install_mod.check_state_subpath(state, state / "sources" / "mcp-codex.toml")
+    install_mod.check_state_subpath(state, state / "profile.json")
+    ledger = install_mod.load_ledger(state)
+
+    profile = pre_profile if pre_profile is not None else load_profile(state)
+    active_by_id = _active_ledger_items_by_id(ledger)
+    claude_mcp_override = None
+    if profile is not None:
+        profile_source = "profile.json"
+        if machines_path is None and profile.get("machines"):
+            _, machines_path = _resolve_setup_vault_and_machines(str(vault_path), profile["machines"], op_name="sync")
+        _, _, claude_mcp_override = _extract_mcp_from_active(active_by_id, state)
+    else:
+        profile_source = "inferred_from_ledger"
+        profile, claude_mcp_override = infer_profile_from_ledger(
+            ledger,
+            vault_path=vault_path,
+            machines_path=machines_path,
+            state=state,
+        )
+        if machines_path is None and profile.get("machines"):
+            _, machines_path = _resolve_setup_vault_and_machines(str(vault_path), profile["machines"], op_name="sync")
+
+    machines_binding = _sync_v2_machines_binding(vault_path, machines_path, apply=False) if machines_path is not None else None
+
+    use_copy = True if explicit_copy else (False if explicit_link else bool(profile["copy"]))
+    with_mcp = bool(getattr(args, "with_mcp", False) or profile["with_mcp"])
+    warnings: list[str] = []
+    python_abs = None
+    if with_mcp:
+        if args.python is not None:
+            python_raw, explicit_py = args.python, True
+        elif profile.get("python") is not None:
+            python_raw, explicit_py = profile["python"], True
+        else:
+            python_raw, explicit_py = sys.executable, False
+        python_abs, mcp_warns = _validate_mcp_python(python_raw, explicit_python=explicit_py)
+        warnings.extend(mcp_warns)
+
+    cdirs = profile["client_dirs"]
+    claude_dir = _explicit_client_dir(cdirs.get("claude_dir"), "claude-dir")
+    codex_dir = _explicit_client_dir(cdirs.get("codex_dir"), "codex-dir")
+    agents_dir = _explicit_client_dir(cdirs.get("agents_dir"), "agents-dir")
+    cursor_dir = _explicit_client_dir(cdirs.get("cursor_dir"), "cursor-dir")
+    opencode_dir = _explicit_client_dir(cdirs.get("opencode_dir"), "opencode-dir")
+    pi_dir = _explicit_client_dir(cdirs.get("pi_dir"), "pi-dir")
+
+    items, modes, mcp_report, codex_block_text, codex_source_path = _build_5client_items(
+        claude_dir=claude_dir,
+        codex_dir=codex_dir,
+        agents_dir=agents_dir,
+        cursor_dir=cursor_dir,
+        opencode_dir=opencode_dir,
+        pi_dir=pi_dir,
+        use_copy=use_copy,
+        explicit_link=explicit_link,
+        requested_copy=explicit_copy,
+        with_mcp=with_mcp,
+        python_abs=python_abs,
+        vault_path=vault_path,
+        machines_path=machines_path,
+        claude_mcp_override=claude_mcp_override,
+        state=state,
+        warnings=warnings,
+    )
+
+    active_current_ids = [it["id"] for it in items]
+    current_id_set = set(active_current_ids)
+    for old_id in profile["installed_item_ids"]:
+        if old_id in current_id_set or old_id.startswith("mcp-"):
+            continue
+        rec = active_by_id.get(old_id)
+        if rec is not None and rec.get("kind") in ("copy", "link"):
+            items.append(
+                {
+                    "id": old_id,
+                    "kind": "retired",
+                    "target": Path(rec["target"]),
+                    "source": None,
+                    "create_folder": False,
+                }
+            )
+
+    with _bootstrap_create_depth(2):
+        plan = install_mod.build_plan(items, ledger=ledger, keep_modified=keep_modified)
+
+    targets_map = {
+        "claude_dir": str(claude_dir) if claude_dir is not None else None,
+        "codex_dir": str(codex_dir) if codex_dir is not None else None,
+        "agents_dir": str(agents_dir) if agents_dir is not None else None,
+        "cursor_dir": str(cursor_dir) if cursor_dir is not None else None,
+        "opencode_dir": str(opencode_dir) if opencode_dir is not None else None,
+        "pi_dir": str(pi_dir) if pi_dir is not None else None,
+    }
+    report = {
+        "applied": bool(args.apply),
+        "status": "preview",
+        "profile_source": profile_source,
+        "keep_modified": keep_modified,
+        "state": str(state),
+        "vault": str(vault_path),
+        "machines": str(machines_path) if machines_path is not None else None,
+        "plan_hash": plan["plan_hash"],
+        "blocked": plan["blocked"],
+        "modes": modes,
+        "targets": targets_map,
+        "summary": dict(sorted(Counter(step["action"] for step in plan["steps"]).items())),
+        "steps": plan["steps"],
+        "rollback": f"brain install rollback --state {state} (or python -B {PRODUCT / 'core/scripts/install.py'} rollback --state {state})",
+    }
+    if machines_binding is not None:
+        report["machines_binding"] = machines_binding
+    if mcp_report is not None:
+        report["mcp"] = mcp_report
+    if warnings:
+        report["warnings"] = warnings
+
+    if not args.apply:
+        print(json.dumps(report, indent=2, ensure_ascii=False, sort_keys=True))
+        return 1 if plan["blocked"] else 0
+
+    outcome = _execute_5client_plan(
+        items=items,
+        state=state,
+        plan_hash=args.plan_hash,
+        codex_block_text=codex_block_text,
+        codex_source_path=codex_source_path,
+        keep_modified=keep_modified,
+    )
+    kept_retired_ids = [
+        step["id"]
+        for step in plan["steps"]
+        if step["kind"] == "retired" and step["action"] == "keep_modified"
+    ]
+    save_profile(
+        state,
+        {
+            "schema_version": 1,
+            "copy": bool(use_copy),
+            "with_mcp": bool(with_mcp),
+            "python": python_abs,
+            "vault": str(vault_path),
+            "machines": str(machines_path) if machines_path is not None else None,
+            "client_dirs": targets_map,
+            "installed_item_ids": [*active_current_ids, *kept_retired_ids],
+        },
+    )
     if machines_path is not None and (synced := _sync_v2_machines_binding(vault_path, machines_path, apply=True)) is not None:
         report["machines_binding"] = synced
     report["status"] = outcome["status"]
@@ -934,7 +1455,8 @@ def detect_languages(env, fallback=system_language):
 def system_time_zone():
     if sys.platform != "win32":
         return None
-    from _tz_win import detect_windows_time_zone
+    _sync_sibling_alias("_tz_win")
+    from core.scripts._tz_win import detect_windows_time_zone
     zone = detect_windows_time_zone()
     return {"value": zone, "source": "Windows registry (TimeZoneKeyName)"} if zone and TIME_ZONE.fullmatch(zone) else None
 
@@ -995,7 +1517,13 @@ def agent_facts(home, env):
             "override_file": {"path": str(override), "exists": _is_nonlink_within(override, codex_stop) and override.is_file() and override.stat().st_size > 0},
         },
         "cursor": exists_flags(stop_root=home, home=cursor, skills_folder=cursor / "skills", agents_folder=cursor / "agents", mcp_file=cursor / "mcp.json"),
-        "opencode": exists_flags(stop_root=opencode_stop, home=opencode, skills_folder=opencode / "skills", mcp_file=opencode / "opencode.json"),
+        "opencode": exists_flags(
+            stop_root=opencode_stop,
+            home=opencode,
+            skills_folder=opencode / "skills",
+            mcp_file=opencode / "opencode.json",
+            mcp_jsonc_file=opencode / "opencode.jsonc",
+        ),
         "pi": exists_flags(stop_root=home, home=pi, skills_folder=pi / "skills"),
     }
 
@@ -1058,14 +1586,7 @@ def detect(home, env, checkout):
         requirements = True
     except ImportError:
         requirements = False
-    if is_checkout:
-        existing_files = exists_flags(
-            stop_root=checkout,
-            vault_toml=checkout / "vault/vault.toml",
-            brain_toml=checkout / "vault/brain.toml",
-            identity=checkout / "vault/Me.local.md",
-        )
-    elif configured_vault is not None:
+    if configured_vault is not None:
         cv_root = Path(configured_vault["vault_root"])
         existing_files = exists_flags(
             stop_root=cv_root,
@@ -1073,12 +1594,20 @@ def detect(home, env, checkout):
             brain_toml=cv_root / "brain.toml",
             identity=cv_root / "Me.local.md",
         )
+    elif is_checkout:
+        existing_files = exists_flags(
+            stop_root=checkout,
+            vault_toml=checkout / "vault/vault.toml",
+            brain_toml=checkout / "vault/brain.toml",
+            identity=checkout / "vault/Me.local.md",
+        )
     else:
         existing_files = {
             "vault_toml": {"path": None, "exists": False},
             "brain_toml": {"path": None, "exists": False},
             "identity": {"path": None, "exists": False},
         }
+    agents = agent_facts(home, env)
     report = {
         "checks": {
             "python": sys.version.split()[0],
@@ -1093,10 +1622,15 @@ def detect(home, env, checkout):
         "languages": {"reading": languages, "reply": languages},
         "time_zone": time_zone,
         "project_root_candidates": roots,
-        "agents": agent_facts(home, env),
+        "agents": agents,
         "configured_vault": configured_vault,
         "existing_files": existing_files,
     }
+    if agents["opencode"]["mcp_jsonc_file"]["exists"]:
+        report["warnings"] = [
+            f"OpenCode JSONC config found at {agents['opencode']['mcp_jsonc_file']['path']}; "
+            "Brain writes standard JSON to opencode.json (verify opencode.jsonc does not override Brain's MCP server entry)"
+        ]
     report["missing"] = [f for f, v in (("name", report["identity"]["name"]), ("languages", languages), ("time_zone", time_zone), ("project_root", roots)) if not v]
     return report
 
@@ -1141,12 +1675,12 @@ def main(argv=None):
     skills = commands.add_parser("skills", help="write an install spec that links or copies Brain skills into an agent's skill folder")
     skills.add_argument("--skill", action="append", default=[], help="skill name; default is all")
     skills.add_argument("--folder", action="append", default=[], help="label=absolute path of the agent's skills folder; repeatable")
-    skills.add_argument("--mode", choices=("link", "copy"), default="link", help="link (default) or managed copy")
+    skills.add_argument("--mode", choices=("link", "copy"), default=None, help="link (checkout default) or managed copy (wheel default)")
     skills.add_argument("--output", required=True)
 
     agents = commands.add_parser("agents", help="write an install spec that links or copies Brain's agent definitions into an agents folder")
     agents.add_argument("--client", choices=("claude", "codex", "cursor"), default="claude", help="target client (default claude)")
-    agents.add_argument("--mode", choices=("link", "copy"), default="link", help="link (default) or managed copy")
+    agents.add_argument("--mode", choices=("link", "copy"), default=None, help="link (checkout default) or managed copy (wheel default)")
     agents.add_argument("--folder", action="append", default=[], help="label=absolute path of the agents folder, such as claude=~/.claude/agents")
     agents.add_argument("--output", required=True)
 
@@ -1171,9 +1705,30 @@ def main(argv=None):
     bootstrap.add_argument("--apply", action="store_true", help="apply the previewed bootstrap plan (requires --plan-hash)")
     bootstrap.add_argument("--plan-hash", default=None, help="SHA-256 plan_hash returned by a bootstrap preview")
 
+    sync = commands.add_parser("sync", help="preview or apply stateful 5-client updates from <state>/profile.json (or active ledger)")
+    sync.add_argument("--vault", type=Path, default=None, help="vault directory (defaults to saved profile or configured vault)")
+    sync.add_argument("--machines", type=Path, default=None, help="optional local machines.toml path")
+    sync.add_argument("--state", type=Path, default=None, help="install ledger/profile directory (defaults to <vault>/.local/install)")
+    sync.add_argument("--with-mcp", action="store_true", help="enable MCP registration if not already enabled in profile")
+    sync.add_argument("--copy", action="store_true", help="override mode to managed copy (allows link -> copy transition)")
+    sync.add_argument("--link", action="store_true", help="override mode to symlink/junction (allows copy -> link transition)")
+    sync.add_argument("--keep-modified", action="store_true", help="skip hand-edited Brain-installed items instead of blocking sync")
+    sync.add_argument("--python", default=None, help="override absolute Python executable path for MCP registration")
+    sync.add_argument("--apply", action="store_true", help="apply the previewed sync plan (requires --plan-hash)")
+    sync.add_argument("--plan-hash", default=None, help="SHA-256 plan_hash returned by a sync preview")
+
     args = parser.parse_args(argv)
     try:
-        return {"detect": cmd_detect, "agents": cmd_agents, "bootstrap": cmd_bootstrap, "init": cmd_init, "scaffold": cmd_scaffold, "attribution": cmd_attribution, "skills": cmd_skills}[args.command](args)
+        return {
+            "detect": cmd_detect,
+            "agents": cmd_agents,
+            "bootstrap": cmd_bootstrap,
+            "sync": cmd_sync,
+            "init": cmd_init,
+            "scaffold": cmd_scaffold,
+            "attribution": cmd_attribution,
+            "skills": cmd_skills,
+        }[args.command](args)
     except Refusal as error:
         return emit_refusal(error)
     except (OSError, ValueError, UnicodeDecodeError) as error:

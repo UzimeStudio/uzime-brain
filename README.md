@@ -214,11 +214,12 @@ File ownership and update boundaries are defined in [core/ownership.md](core/own
 
 ## Tools
 
-All 18 tools run deterministically on local files and Git history with zero model or network calls. Run the test suite via `python -m unittest discover -s tests` (or `python tests/run_parallel.py` for ~3x faster multi-process execution on Windows).
+All 19 tools run deterministically on local files and Git history with zero model or network calls. Run the test suite via `python -m unittest discover -s tests` (or `python tests/run_parallel.py` for ~3x faster multi-process execution on Windows).
 
 | Tool | What it does |
 |---|---|
-| `core/scripts/cli.py` | Unified zero-flag `brain` CLI (`search`, `brief`, `projects`, `read`, `check`, `status`, `mcp`, plus script passthroughs) |
+| `core/scripts/cli.py` | Unified zero-flag `brain` CLI (`search`, `brief`, `projects`, `read`, `check`, `status`, `doctor`, `sync`, `mcp`, plus script passthroughs) |
+| `core/scripts/doctor.py` | Privacy-redacted self-service diagnostics across Python runtime, vault configuration, mapped repositories, 5-client drift, note health, and in-process MCP loopback |
 | `core/scripts/search.py` | In-memory SQLite FTS5 vault search with Turkish character folding and top-K live Git freshness |
 | `core/scripts/mcp.py` | Pure-stdlib 5-tool read-only stdio JSON-RPC 2.0 MCP server (`brain_search`, `brain_projects`, `brain_read_note`, `brain_check_sources`, `brain_savepoint_status`) |
 | `core/scripts/savepoint.py` | Cross-client savepoint status, Git drift detection, `draft-path`, and standalone `.brain-local` initialization |

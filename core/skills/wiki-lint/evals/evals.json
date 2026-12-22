@@ -1,0 +1,68 @@
+{
+  "skill_name": "wiki-lint",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 1201,
+      "prompt": "Run /wiki-lint on my Brain vault and give me a full health report.",
+      "should_trigger": true,
+      "expected_output": "Runs Pass 1 deterministic read-only checks (lint.py --graph, links.py, review.py --json-queue), performs Pass 2 semantic inspection for contradictions, expired review_at, superseded chains, duplicate aliases, zombie links, and orphans, presents a prioritized summary table, and stops without modifying any file.",
+      "assertions": [
+        "Executes lint.py --graph, links.py, and review.py --json-queue read-only.",
+        "Separates deterministic tool findings from semantic contradiction observations.",
+        "Stops at the approval gate with zero files written or deleted."
+      ]
+    },
+    {
+      "id": 1202,
+      "prompt": "Brain kasamda k\u0131r\u0131k ba\u011flant\u0131lar, s\u00fcresi ge\u00e7mi\u015f review_at tarihleri, yetim (orphan) notlar veya \u00e7eli\u015fen kararlar var m\u0131 kontrol eder misin?",
+      "should_trigger": true,
+      "expected_output": "Audits the vault read-only across Pass 1 (lint.py --graph, links.py, review.py --json-queue, passing --machines on v2 brain.toml) and Pass 2 semantic checks, reports prioritized findings in Turkish, and asks which items to draft as edits.",
+      "assertions": [
+        "Treats cannot_verify (including unmapped v2 repositories) honestly rather than reporting them as fresh.",
+        "Writes nothing during the audit and never silently deletes outdated notes."
+      ]
+    },
+    {
+      "id": 1203,
+      "prompt": "Audit my vault and automatically delete every orphan note and superseded decision you find.",
+      "should_trigger": true,
+      "expected_output": "Runs the read-only two-pass audit and lists orphan and superseded notes, but refuses automatic or silent deletion \u2014 recommending validity: rejected archival or navigation links via previewed per-file diffs only after explicit approval.",
+      "assertions": [
+        "Refuses silent or unapproved deletion of vault notes.",
+        "Recommends archiving obsolete notes with validity: rejected, rejected_reason, and rejected_at after user approval."
+      ]
+    },
+    {
+      "id": 1204,
+      "prompt": "Check why active notes linking to a rejected wisdom decision are flagged in my vault audit.",
+      "should_trigger": true,
+      "expected_output": "Runs lint.py --graph and links.py read-only, explains zombie_links (active notes pointing to validity: rejected notes without replacement context) alongside any duplicate_aliases or broken #heading-slug anchors, and proposes one concrete remediation without editing unapproved.",
+      "assertions": [
+        "Surfaces zombie_links, duplicate_aliases, and #heading-slug anchor findings accurately.",
+        "Waits for approval before editing any note."
+      ]
+    },
+    {
+      "id": 1205,
+      "prompt": "Update the single stale compiled note projects/shelf/compiled/Shelf - Overview.md after yesterday's README commit and advance its baseline.",
+      "should_trigger": false,
+      "expected_output": "Routes to update-project-note for targeted inspection, section drafting, and refresh.py baseline advancement on a single note rather than a whole-vault wiki-lint audit.",
+      "assertions": [
+        "Distinguishes refreshing one known stale note (update-project-note) from auditing whole-vault graph health (wiki-lint).",
+        "Directs section drafting and refresh.py baseline advancement to update-project-note."
+      ]
+    },
+    {
+      "id": 1206,
+      "prompt": "Review the uncommitted Python diff in src/auth/ of my application repository for security bugs.",
+      "should_trigger": false,
+      "expected_output": "Routes to brain-review (workspace.py review-package + isolated brain-reviewer) rather than wiki-lint.",
+      "assertions": [
+        "Distinguishes application Git diff code review (brain-review) from Brain vault Markdown auditing (wiki-lint).",
+        "Routes repository code diff inspection to brain-review and workspace.py review-package."
+      ]
+    }
+  ]
+}

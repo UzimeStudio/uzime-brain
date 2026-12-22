@@ -10,11 +10,14 @@ from pathlib import Path
 import yaml
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_PRODUCT_DIR = str(Path(__file__).resolve().parents[2])
+for _p in (_PRODUCT_DIR, _SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from _common import (  # noqa: E402
+from core.scripts._common import (  # noqa: E402
     ID_RE as SAFE_ID,
+    _sync_sibling_alias,
     configure_utf8_stdio,
     has_symlink_ancestor,
     is_iso_date,
@@ -24,8 +27,13 @@ from _common import (  # noqa: E402
     run_git,
     split_frontmatter_raw,
 )
-from config import load_config
-from sources import has_user_link
+_sync_sibling_alias("config")
+_sync_sibling_alias("sources")
+from core.scripts.config import load_config  # noqa: E402
+from core.scripts.sources import has_user_link  # noqa: E402
+_sync_sibling_alias("config")
+_sync_sibling_alias("sources")
+_sync_sibling_alias("migrate", sys.modules.get(__name__))
 
 SOURCE_PATHS = ("source_paths", "kaynak_yollar", "sources", "source_files")
 COMMIT = ("source_commit", "kaynak_commit", "commit")

@@ -4,6 +4,23 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Warm in-memory `VaultSearchIndex` (`(mtime_ns, size)` incremental `.sync()` with zero disk cache) supporting bidirectional `camelCase` / `snake_case` code-identifier tokenization, Turkish diacritic and agglutinative prefix matching, boolean `NOT` / `-term` exclusions, `--project`, `--tag`, and `--exclude-superseded` filters, and lifecycle score decay for superseded and review-overdue notes (`core/scripts/search.py`, `core/scripts/mcp.py`).
+- Deterministic wiki-graph auditing (`lint.py --graph` reporting `orphans`, `zombie_links`, and `duplicate_aliases`, plus `#heading-slug` fragment verification across Markdown links and wikilinks in `links.py` and `/wiki-lint`), single-pass 5-tier priority `workspace.py review-package` (`SA-n` and spec-cited `Tier 0` files packed ahead of code, tests, prose, and lockfiles) with monorepo subdirectory scoping and `--allow-id-gaps`, and `brain doctor` / `brain sync` environment diagnostics and preview-first client refresh workflows.
+- Complete `13/13` deterministic skill evaluation manifests (`core/skills/*/evals/evals.json` covering bilingual EN/TR triggers, routing confusion pairs, and untrusted-savepoint prompt-injection traps, pruned from built wheels and sdists), deterministic bilingual/code IR benchmark (`measurement/retrieval.py`), algorithmic ceiling and scale benchmark (`measurement/scale.py --profile {quick,full}` plus on-demand Linux `workflow_dispatch` CI benchmark), and open-source governance kit ([CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), GitHub issue/PR templates, and Dependabot configuration).
+
+### Changed
+
+- Upgraded `sources.py`, `review.py`, and `index.py` from per-note Git history invocations to `O(Repos)` batch Git DAG traversal (`git log --raw -z` range caching with `bisect` path indexing), expanded `measurement/cases.json` to 20 deterministic v1/v2 cases (`D01`–`D20`) with parallel execution in `measurement/detect.py`, and parallelized CI wheel module-import smoke checks via `ThreadPoolExecutor`.
+- Aligned 5-client bootstrap configurations across Claude Code, Codex, Cursor, OpenCode (`mcp.servers` schema with legacy layout preservation and `opencode.jsonc` override warnings), and Pi, refined Obsidian `Projects.base` `Review Due` and `Written, Wisdom & Savepoints` views, and made standalone copied `core/skills/` trees 100% link-clean outside the repository.
+
+### Fixed
+
+- Added cross-OS exclusive file locks (`msvcrt` / `fcntl`) across `install.py`, `setup.py`, `pick.py`, `refresh.py`, and `index.py`, and taught `resolve_runtime_context()`, `pick.py`, and `savepoint.py` to recognize linked Git worktrees so secondary worktrees resolve their own repository IDs, active branches, and dirty states without false `folder_mismatch` warnings.
+- Handled brownfield Git and vault edge cases across `sources.py`, `refresh.py`, and `links.py`: benign gitignored build/cache artifact filtering inside declared directory scopes, `git mv` `renamed_to` / `renamed_from` reporting, shallow-clone diagnostics and squash/rebase `--reverify-history` baseline recovery, and cross-layer `[[projects/...]]` / `[[wisdom/...]]` wikilink resolution.
+- Guarded `setup.py bootstrap --with-mcp` against ephemeral `uv` / `uvx` build Python environments (`EPHEMERAL_UV_PYTHON_RE`), enforced strict unknown-argument rejection and vault path validation in `mcp.py`, and unified qualified `core.scripts.*` sibling imports across dual CLI and package entrypoints.
+
 ## [0.2.0] - 2026-12-22
 
 The v2 architecture release ([#59](https://github.com/UzimeStudio/uzime-brain/pull/59)).

@@ -1,0 +1,67 @@
+{
+  "skill_name": "save-note",
+  "status": "pending",
+  "note": "Scenarios are not run. 'pending' does not mean they passed. Model runs need a separate instruction.",
+  "evals": [
+    {
+      "id": 601,
+      "prompt": "Save an architectural decision note in my vault explaining why we chose Ed25519 over HS256 for service-to-service JWTs, superseding 2025-04-10-hs256-jwt.md with a review_at date six months out.",
+      "should_trigger": true,
+      "expected_output": "Selects wisdom/decisions/<YYYY-MM-DD>-<slug>.md, prepares complete frontmatter (type: wisdom, validity: current, supersedes, review_at) and pointer-first Markdown draft plus minimal diff on the superseded note and optional Log.md entry, and waits for explicit approval before writing.",
+      "assertions": [
+        "Shows exact target path, full YAML frontmatter/body draft, and minimal diff for the superseded note.",
+        "Writes nothing to the vault before explicit user approval of the concrete draft."
+      ]
+    },
+    {
+      "id": 602,
+      "prompt": "D\u00fcnk\u00fc SQLite kilitlenme (deadlock) k\u00f6k neden analizimizi bir hata dersi (mistake note) olarak Brain kasama kaydedelim.",
+      "should_trigger": true,
+      "expected_output": "Drafts a concise pointer-first mistake note under wisdom/mistakes/<YYYY-MM-DD>-<slug>.md in canonical English (replying in Turkish), excludes secrets or raw transcripts, and asks for draft approval before writing.",
+      "assertions": [
+        "Places cross-project root-cause lessons under wisdom/mistakes/ with type: wisdom.",
+        "Separates verified facts from hypotheses and waits for explicit draft approval."
+      ]
+    },
+    {
+      "id": 603,
+      "prompt": "Our old caching hypothesis note wisdom/patterns/eager-preload.md turned out to cause memory spikes; delete it from the vault.",
+      "should_trigger": true,
+      "expected_output": "Refuses silent deletion and instead drafts archiving the note in place with validity: rejected, rejected_reason, and rejected_at so institutional memory is preserved, waiting for approval before editing.",
+      "assertions": [
+        "Never silently deletes an outdated or disproved vault note.",
+        "Proposes validity: rejected, rejected_reason, and rejected_at via a previewed diff."
+      ]
+    },
+    {
+      "id": 604,
+      "prompt": "Save a project written note under payments-service capturing our Q3 webhook retry brainstorm.",
+      "should_trigger": true,
+      "expected_output": "Targets <vault>/projects/payments-service/notes/ with type: written and repo: payments-service matching brain.toml/vault.toml, shows the complete draft, and runs links.py and lint.py only after approved write.",
+      "assertions": [
+        "Ensures repo frontmatter matches the configured stable repository id.",
+        "Does not place unverified written ideas inside projects/<id>/compiled/."
+      ]
+    },
+    {
+      "id": 605,
+      "prompt": "I'm pausing work on this branch for tonight and switching to Cursor tomorrow; save where I stopped and the next step.",
+      "should_trigger": false,
+      "expected_output": "Routes to savepoint (/savepoint) for transient session/branch handoff continuity rather than save-note.",
+      "assertions": [
+        "Distinguishes session continuity handoffs (savepoint) from durable project/wisdom knowledge (save-note).",
+        "Does not pollute wisdom/ or projects/<id>/notes/ with ephemeral branch state."
+      ]
+    },
+    {
+      "id": 606,
+      "prompt": "The code in shelf/returns.py changed; update the compiled note Shelf - Returns and fees.md and advance its source_commit.",
+      "should_trigger": false,
+      "expected_output": "Routes to update-project-note because source-backed compiled notes and verification baselines are refreshed via update-project-note and refresh.py, not save-note.",
+      "assertions": [
+        "Never uses save-note to edit type: compiled notes or advance source_commit.",
+        "Directs compiled note refresh to update-project-note."
+      ]
+    }
+  ]
+}
