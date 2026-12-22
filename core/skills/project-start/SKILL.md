@@ -67,7 +67,7 @@ For **Quick Start**, confirm the missing-tool check and any deferred `B-n` items
 
 ## After writing
 
-- Run Brain's workspace check, `python <Brain>/core/scripts/workspace.py <project>` (automatically validates `"mode": "quick"` or `"mode": "full"`). Fix every finding in newly written files; report any finding in pre-existing files as a gap.
+- Run Brain's workspace check, `python <Brain>/core/scripts/workspace.py <project>` (automatically validates `"mode": "quick"` or `"mode": "full"`, including 3- or 4-digit brownfield ADRs in `docs/decisions/` and non-ignored nested monorepo `*/AGENTS.md` placeholders 1–2 levels deep; `--allow-id-gaps` permits monotonic domain ID gaps). Fix every finding in newly written files; report any finding in pre-existing files as a gap.
 - In Full Governance, verify roadmap, implementation plan, and backlog against the [delivery planning contract](references/delivery-planning.md).
 - Confirm no unreplaced placeholder or answer-covered comment remains and every internal link resolves.
 - Run the verification command only if its runnable steps already exist; for an empty folder state that it is planned, not passed.

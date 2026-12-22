@@ -28,9 +28,9 @@ Run the read-only diff packager (`--max-bytes` defaults to `65536`; raise only w
 python <Brain>/core/scripts/workspace.py review-package <project> [--base <ref>] [--max-bytes 65536] [--spec <path>]
 ```
 
-- On a feature branch, it auto-diffs against `merge-base` with the default branch (`origin/HEAD`, `main`, or `master`).
-- On the default branch or a single-commit repo, it diffs staged and unstaged changes against `HEAD` and includes non-ignored untracked file previews.
-- When `specs/active/` holds a single active spec and `--spec` is omitted, its summary is attached automatically.
+- On a feature branch, it auto-diffs against `merge-base` with the default branch (`origin/HEAD`, `main`, or `master`); passing a monorepo subdirectory (`<project>/<subdir>`) scopes the bundle (`scope_subdir`) while resolving local or root `specs/active/`.
+- On the default branch or a single-commit repo, it diffs staged and unstaged changes against `HEAD` and includes non-ignored untracked file previews, packing files in 5 priority tiers (`SA-n`/spec-cited -> code -> tests -> `docs/` & `*.md` -> lockfiles).
+- When `--spec` is omitted, it attaches the single active spec in `specs/active/` (or disambiguates multiple active specs by single modified spec in the diff, then branch token/ID, else records `ambiguous active specs; pass --spec` in the overflow manifest).
 - Inspect the **overflow manifest**. Any file omitted for budget, binary content, or symlink safety is **not** silently considered reviewed — inspect critical overflow files read-only or report them explicitly as unreviewed.
 
 ## 2. Two-stage short-circuit review
