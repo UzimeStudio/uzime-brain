@@ -1,14 +1,22 @@
+from contextlib import contextmanager, suppress
 import datetime
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath, PureWindowsPath
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 __version__ = "0.2.0"
 PRODUCT = Path(__file__).resolve().parents[2]
@@ -179,6 +187,82 @@ def is_link(path):
     return target.is_symlink() or target.is_junction()
 
 
+_OS_ENV_LINKS = frozenset(
+    anc
+    for base in (PRODUCT, Path(tempfile.gettempdir()))
+    for anc in (Path(os.path.abspath(base)), *Path(os.path.abspath(base)).parents)
+    if is_link(anc)
+)
+
+
+def has_user_link(path, *, is_link_fn=None) -> bool:
+    check = is_link if is_link_fn is None else (lambda p: is_link_fn(p) or is_link(p))
+    cur = Path(os.path.abspath(Path(path).expanduser()))
+    while True:
+        if (
+            cur not in _OS_ENV_LINKS
+            and not (sys.platform == "darwin" and cur.parent == Path("/") and cur.name in ("var", "tmp", "etc"))
+            and check(cur)
+        ):
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
+@contextmanager
+def file_lock(lock_path, timeout=15.0):
+    target = Path(os.path.abspath(Path(lock_path).expanduser()))
+    if is_link(target) or has_user_link(target):
+        raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if is_link(target) or has_user_link(target):
+        raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        fd = os.open(target, flags, 0o600)
+    except OSError as err:
+        if is_link(target):
+            raise Refusal(f"lock path must not be a symbolic link: {lock_path}") from err
+        raise
+    locked = False
+    try:
+        if is_link(target):
+            raise Refusal(f"lock path must not be a symbolic link: {lock_path}")
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            try:
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Refusal(f"timed out waiting for lock: {lock_path}") from None
+                time.sleep(min(remaining, random.uniform(0.010, 0.025)))
+        yield target
+    finally:
+        if locked:
+            with suppress(OSError):
+                if os.name == "nt":
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+        with suppress(OSError):
+            os.close(fd)
+
+
 def first_link_ancestor(path, stop_root) -> Path | None:
     target = Path(path)
     stop = Path(stop_root)
@@ -285,7 +369,16 @@ def atomic_write(path, data, mode_from=None):
         permissions = mode_from or (target if target.is_file() else None)
         if permissions is not None:
             shutil.copymode(permissions, temporary)
-        temporary.replace(target)
+        for attempt in range(6):
+            if is_link(target):
+                raise Refusal("target is a symbolic link; refusing to replace it")
+            try:
+                temporary.replace(target)
+                break
+            except PermissionError as err:
+                if attempt == 5 or getattr(err, "winerror", None) not in (5, 32):
+                    raise
+                time.sleep(0.005 + 0.006 * attempt)
     finally:
         temporary.unlink(missing_ok=True)
 

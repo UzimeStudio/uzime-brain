@@ -6,7 +6,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from _common import (  # noqa: E402
-    atomic_write, configure_utf8_stdio, first_link_ancestor, has_symlink_ancestor,
+    atomic_write, configure_utf8_stdio, first_link_ancestor, has_symlink_ancestor, has_user_link,
     is_link, iter_markdown_notes, parse_frontmatter_checked, run_git, slugify, split_frontmatter_raw,
 )
 import config as brain_config  # noqa: E402
@@ -50,12 +50,17 @@ def _git_path(repo_dir, *flags):
 
 
 def _resolve_repo_paths(project_path):
-    target = Path(project_path).expanduser().resolve()
+    raw_target = Path(project_path).expanduser()
+    if has_user_link(raw_target, is_link_fn=is_link):
+        raise ValueError(f"refusing symlinked project path: {project_path}")
+    target = raw_target.resolve()
     if not target.is_dir():
         raise ValueError(f"project path is not an accessible directory: {project_path}")
     repo_root, git_dir, common_dir = _git_path(target, "--show-toplevel", "--git-dir", "--git-common-dir")
     if repo_root is None:
         raise ValueError(f"project path is not inside a Git working tree: {project_path}")
+    if has_user_link(repo_root, is_link_fn=is_link) or is_link(repo_root / ".git"):
+        raise ValueError(f"refusing symlinked Git working tree: {repo_root}")
     return repo_root, git_dir, common_dir
 
 
@@ -92,13 +97,18 @@ def _match_vault_repo(repo_root, common_dir, *, config_path=None, vault_path=Non
     target_norm = _norm_path(repo_root)
     for repo_id in sorted(repos):
         if _norm_path(repos[repo_id]) == target_norm:
-            return {"repo_id": repo_id, "vault_root": vroot, "config": loaded, "config_path": cfg_path, "match": "exact"}
+            return {"repo_id": repo_id, "vault_root": vroot, "config": loaded, "config_path": cfg_path, "repo_root": repo_root, "match": "exact"}
     if common_dir is not None:
         common_norm = _norm_path(common_dir)
         for repo_id in sorted(repos):
             mapped = Path(repos[repo_id])
-            if mapped.is_dir() and (mc := _git_path(mapped, "--git-common-dir")) is not None and _norm_path(mc) == common_norm:
-                return {"repo_id": repo_id, "vault_root": vroot, "config": loaded, "config_path": cfg_path, "match": "worktree"}
+            if not mapped.is_dir():
+                continue
+            direct_git = mapped / ".git"
+            if (direct_git.is_dir() and not is_link(direct_git) and _norm_path(direct_git) == common_norm) or (
+                (mc := _git_path(mapped, "--git-common-dir")) is not None and _norm_path(mc) == common_norm
+            ):
+                return {"repo_id": repo_id, "vault_root": vroot, "config": loaded, "config_path": cfg_path, "repo_root": repo_root, "match": "worktree"}
     return None
 
 
@@ -170,13 +180,16 @@ def _git_snapshot(repo_root, is_worktree, *, brief=False):
     }
 
 
-def _discover_latest_savepoint(storage_dir, stop_root):
+def _discover_latest_savepoint(storage_dir, stop_root, *, live_branch=None, live_folder=None, include_other=False):
+    empty = (None, 0, [], None) if include_other else (None, 0, [])
     if is_link(storage_dir) or has_symlink_ancestor(storage_dir, stop_root):
-        return None, 0, [str(first_link_ancestor(storage_dir, stop_root) or storage_dir)]
+        rej = [str(first_link_ancestor(storage_dir, stop_root) or storage_dir)]
+        return (None, 0, rej, None) if include_other else (None, 0, rej)
     if not os.path.lexists(storage_dir):
-        return None, 0, []
+        return empty
     if not storage_dir.is_dir():
-        return None, 0, [str(storage_dir)]
+        rej = [str(storage_dir)]
+        return (None, 0, rej, None) if include_other else (None, 0, rej)
     resolved_stop, rejected, candidates = stop_root.resolve(), [], []
     for entry in sorted(storage_dir.iterdir(), key=lambda p: p.name):
         if entry.name.startswith(".") or entry.suffix.lower() != ".md":
@@ -193,9 +206,38 @@ def _discover_latest_savepoint(storage_dir, stop_root):
             continue
         candidates.append((sort_ts, entry.name, meta))
     if not candidates:
-        return None, 0, rejected
+        return (None, 0, rejected, None) if include_other else (None, 0, rejected)
     candidates.sort(key=lambda item: (item[0], item[1]))
-    return candidates[-1][2], len(candidates), rejected
+    live_f = _norm_path(live_folder) if live_folder is not None else None
+    chosen = candidates[-1][2]
+    if live_branch is not None or live_f is not None:
+        exact_pool, branch_pool, folder_pool = [], [], []
+        for item in candidates:
+            meta = item[2]
+            sp_b = meta.get("branch")
+            sp_f = _norm_recorded_folder(meta["folder"]) if meta.get("folder") else None
+            b_ok = bool(sp_b and live_branch and live_branch != "HEAD" and sp_b == live_branch)
+            det_ok = bool(live_branch == "HEAD" and sp_b in (None, "HEAD") and live_f is not None and sp_f == live_f)
+            f_same_or_unset = live_f is None or sp_f is None or sp_f == live_f
+            if (b_ok and f_same_or_unset) or det_ok:
+                exact_pool.append(item)
+            if b_ok:
+                branch_pool.append(item)
+            if live_f is not None and sp_f is not None and sp_f == live_f:
+                folder_pool.append(item)
+        chosen = (exact_pool or branch_pool or folder_pool or candidates)[-1][2]
+    if not include_other:
+        return chosen, len(candidates), rejected
+    other_pool = [
+        item[2]
+        for item in candidates
+        if item[2] is not chosen
+        and (
+            (live_branch is not None and item[2].get("branch") and item[2].get("branch") != live_branch)
+            or (live_f is not None and item[2].get("folder") and _norm_recorded_folder(item[2]["folder"]) != live_f)
+        )
+    ]
+    return chosen, len(candidates), rejected, (other_pool[-1] if other_pool else None)
 
 
 def _compute_drift(repo_root, snapshot, latest, rejected_symlinks):
@@ -273,6 +315,12 @@ def _check_related_stale_notes(vault_match):
     except ImportError:
         return {"state": "unavailable_without_pyyaml", "count": 0, "notes": []}
     vault_root, repo_id = vault_match["vault_root"], vault_match["repo_id"]
+    base_cfg, repo_root = vault_match["config"], vault_match.get("repo_root")
+    check_cfg = (
+        {**base_cfg, "repos": {**(base_cfg.get("repos") or {}), repo_id: Path(repo_root)}}
+        if repo_root is not None and isinstance(base_cfg, dict)
+        else base_cfg
+    )
     projects_dir, wisdom_dir = vault_root / "projects", vault_root / "wisdom"
     repo_folder, repo_cache, checked = projects_dir / repo_id, {}, []
     try:
@@ -286,7 +334,7 @@ def _check_related_stale_notes(vault_match):
                               if not is_link(n) and not has_symlink_ancestor(n, vault_root))
         for note in candidates:
             if _note_is_repo_source_backed(note, repo_id, repo_folder):
-                if (res := sources.check_note(vault_match["config"], note, repo_cache=repo_cache)[0]) is not None:
+                if (res := sources.check_note(check_cfg, note, repo_cache=repo_cache)[0]) is not None:
                     checked.append(res)
         if checked:
             sources.finalize_repo_cache(repo_cache, checked)
@@ -317,18 +365,21 @@ def get_savepoint_status(project_path, *, config_path=None, vault_path=None, mac
     repo_root, is_wt, mode, storage_dir, stop_root, vm = _resolve_storage(
         project_path, config_path=config_path, vault_path=vault_path, machines_path=machines_path)
     snapshot = _git_snapshot(repo_root, is_wt, brief=brief)
-    latest, count, rejected = _discover_latest_savepoint(storage_dir, stop_root)
+    latest, count, rejected, latest_other = _discover_latest_savepoint(
+        storage_dir, stop_root, live_branch=snapshot["branch"], live_folder=repo_root, include_other=True
+    )
     gap, ancestry, folder_mm, branch_mm, head_mm, mismatches = _compute_drift(repo_root, snapshot, latest, rejected)
     return {
         "storage_mode": mode, "repo_id": vm["repo_id"] if vm else None, "repo_match": vm["match"] if vm else None,
-        "storage_dir": str(storage_dir), "git": snapshot, "latest_savepoint": latest, "savepoint_count": count,
+        "storage_dir": str(storage_dir), "git": snapshot, "latest_savepoint": latest,
+        "latest_other_branch_savepoint": latest_other, "savepoint_count": count,
         "rejected_symlinks": rejected, "commit_gap": gap, "ancestry": ancestry, "folder_mismatch": folder_mm,
         "branch_mismatch": branch_mm, "head_mismatch": head_mm, "mismatches": mismatches,
         "stale_notes": _check_related_stale_notes(vm),
     }
 
 
-def draft_path(project_path, slug, *, config_path=None, vault_path=None, machines_path=None, today=None):
+def _prepare_draft_target(project_path, slug, *, config_path=None, vault_path=None, machines_path=None, today=None):
     if not (safe_slug := slugify(slug, max_len=64, fallback="")):
         raise ValueError("slug must contain at least one ASCII letter or digit")
     if today is None:
@@ -343,7 +394,49 @@ def draft_path(project_path, slug, *, config_path=None, vault_path=None, machine
         project_path, config_path=config_path, vault_path=vault_path, machines_path=machines_path)
     if is_link(storage_dir) or has_symlink_ancestor(storage_dir, stop_root):
         raise ValueError(f"refusing symlinked savepoint storage directory: {storage_dir}")
-    return storage_dir / f"{date_str}-{safe_slug}.md"
+    return storage_dir, stop_root, date_str, safe_slug
+
+
+def draft_path(project_path, slug, *, config_path=None, vault_path=None, machines_path=None, today=None):
+    storage_dir, _, date_str, safe_slug = _prepare_draft_target(
+        project_path, slug, config_path=config_path, vault_path=vault_path, machines_path=machines_path, today=today
+    )
+    suffix = 1
+    while True:
+        stem = f"{date_str}-{safe_slug}" if suffix == 1 else f"{date_str}-{safe_slug}-{suffix}"
+        candidate = storage_dir / f"{stem}.md"
+        if not os.path.lexists(candidate):
+            return candidate
+        suffix += 1
+
+
+def write_savepoint(project_path, slug, content, *, config_path=None, vault_path=None, machines_path=None, today=None):
+    storage_dir, stop_root, date_str, safe_slug = _prepare_draft_target(
+        project_path, slug, config_path=config_path, vault_path=vault_path, machines_path=machines_path, today=today
+    )
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    if is_link(storage_dir) or has_symlink_ancestor(storage_dir, stop_root):
+        raise ValueError(f"refusing symlinked savepoint storage directory: {storage_dir}")
+    raw_bytes = (
+        content
+        if isinstance(content, bytes)
+        else str(content).replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+    )
+    suffix = 1
+    while True:
+        stem = f"{date_str}-{safe_slug}" if suffix == 1 else f"{date_str}-{safe_slug}-{suffix}"
+        candidate = storage_dir / f"{stem}.md"
+        if os.path.lexists(candidate):
+            suffix += 1
+            continue
+        try:
+            with open(candidate, "xb") as stream:
+                stream.write(raw_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return candidate
+        except FileExistsError:
+            suffix += 1
 
 
 def init_local(project_path, *, apply=False):
@@ -408,6 +501,14 @@ def main(argv=None):
     init_cmd.add_argument("project", type=Path, nargs="?", default=Path("."))
     init_cmd.add_argument("--apply", action="store_true")
     init_cmd.add_argument("--json", action="store_true", dest="as_json")
+    write_cmd = sub.add_parser("write")
+    write_cmd.add_argument("project", type=Path, nargs="?", default=Path("."))
+    for flag in ("--config", "--vault", "--machines"):
+        write_cmd.add_argument(flag, default=None)
+    write_cmd.add_argument("--slug", required=True)
+    write_cmd.add_argument("--content", default=None)
+    write_cmd.add_argument("--stdin", action="store_true")
+    write_cmd.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
     try:
         if args.command == "status":
@@ -419,6 +520,12 @@ def main(argv=None):
         elif args.command == "init-local":
             res = init_local(args.project, apply=args.apply)
             print(json.dumps(res, indent=2, ensure_ascii=False, sort_keys=True) if args.as_json else f"{res['status']}: {res['savepoints_dir']} ({len(res['actions'])} action(s))")
+        elif args.command == "write":
+            body = sys.stdin.read() if args.stdin else args.content
+            if body is None:
+                raise ValueError("pass --content or --stdin for savepoint write")
+            written = write_savepoint(args.project, args.slug, body, config_path=args.config, vault_path=args.vault, machines_path=args.machines)
+            print(json.dumps({"path": str(written)}, indent=2, ensure_ascii=False) if args.as_json else str(written))
     except (OSError, ValueError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

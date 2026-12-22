@@ -1,6 +1,6 @@
 """Unified `brain` CLI entrypoint for uzime-brain."""
 
-import argparse, importlib, json, sys
+import argparse, contextlib, contextvars, importlib, json, sys
 from pathlib import Path
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
@@ -14,6 +14,43 @@ from search import (  # noqa: E402
     _build_doc, _doc_to_hit, _make_snippet, _matches_filters,
     enrich_top_k_freshness, iter_safe_vault_notes, search_vault,
 )
+
+_ACTIVE_CTX: contextvars.ContextVar[dict | None] = contextvars.ContextVar("_ACTIVE_CTX", default=None)
+_ORIG_LOAD_VAULT_CONFIG = getattr(
+    search_vault.__globals__["load_vault_config"], "_orig", search_vault.__globals__["load_vault_config"]
+)
+
+
+def _cli_load_vault_config(vault_root: Path, *, config_path: Path | str | None = None,
+                           machines_path: Path | str | None = None):
+    cfg_path, loaded_cfg, cfg_err = _ORIG_LOAD_VAULT_CONFIG(
+        vault_root, config_path=config_path, machines_path=machines_path
+    )
+    ctx = _ACTIVE_CTX.get()
+    if loaded_cfg is not None and ctx is not None and ctx.get("active_worktree_path") is not None:
+        ctx_cfg, ctx_vroot = ctx.get("config_path"), ctx.get("vault_root")
+        if (ctx_cfg is not None and cfg_path == ctx_cfg) or (
+            ctx_vroot is not None and loaded_cfg.get("vault_root") == ctx_vroot
+        ):
+            loaded_cfg = config_mod.effective_repo_config(loaded_cfg, ctx)
+    return cfg_path, loaded_cfg, cfg_err
+
+
+_cli_load_vault_config._orig = _ORIG_LOAD_VAULT_CONFIG  # type: ignore[attr-defined]
+search_vault.__globals__["load_vault_config"] = _cli_load_vault_config
+check_sources.__globals__["load_vault_config"] = _cli_load_vault_config
+
+
+@contextlib.contextmanager
+def _effective_config_scope(ctx: dict | None):
+    if ctx is None or ctx.get("active_worktree_path") is None:
+        yield
+        return
+    token = _ACTIVE_CTX.set(ctx)
+    try:
+        yield
+    finally:
+        _ACTIVE_CTX.reset(token)
 
 _PASSTHROUGH_SCRIPTS = {
     "config": ("config", (), "Validate vault.toml or brain.toml and machines.toml mappings"),
@@ -150,7 +187,8 @@ def _default_brief_notes(root: Path, *, repo: str | None, note_type: str | None,
 
 def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path | None = None,
                 machines_path: Path | str | None = None, repo: str | None = None, project: str | None = None,
-                matched_repo_id: str | None = None, matched_repo_path: Path | None = None, cwd: Path | None = None,
+                matched_repo_id: str | None = None, matched_repo_path: Path | None = None,
+                active_worktree_path: Path | None = None, cwd: Path | None = None,
                 note_type: str | None = None, limit: int = 5, check_freshness: bool = True,
                 include_rejected: bool = False, backend: str = "fts5") -> dict:
     if is_link(vault_root):
@@ -159,6 +197,16 @@ def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path
     if not root.is_dir():
         raise ValueError(f"vault directory is missing or inaccessible: {root}")
 
+    scope_ctx = (
+        {
+            "vault_root": root,
+            "config_path": Path(config_path).expanduser().resolve() if config_path is not None else None,
+            "matched_repo_id": matched_repo_id,
+            "active_worktree_path": active_worktree_path,
+        }
+        if active_worktree_path is not None and matched_repo_id is not None
+        else None
+    )
     effective_repo = repo or matched_repo_id
     matches, stale_warnings, seen_stale = [], [], set()
 
@@ -174,50 +222,52 @@ def build_brief(vault_root: Path, *, query: str | None = None, config_path: Path
             stale_warnings.append({"path": item["path"], "state": state, "reasons": freshness.get("reasons", []),
                                    "affected_paths": freshness.get("affected_paths", [])})
 
-    if query and query.strip():
-        report = search_vault(root, query, config_path=config_path, machines_path=machines_path, repo=repo,
-                              note_type=note_type, limit=limit, check_freshness=check_freshness,
-                              include_rejected=include_rejected, backend=backend)
-        match_mode, total_indexed = report["match_mode"], report["total_indexed"]
-        for item in report["results"]:
-            _record_hit(item)
-    else:
-        pairs, total_indexed = _default_brief_notes(
-            root, repo=effective_repo, note_type=note_type, limit=limit, include_rejected=include_rejected,
-            check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
-        match_mode = "recent" if pairs else "none"
-        for _, item in pairs:
-            _record_hit(item)
+    with _effective_config_scope(scope_ctx):
+        if query and query.strip():
+            report = search_vault(root, query, config_path=config_path, machines_path=machines_path, repo=repo,
+                                  note_type=note_type, limit=limit, check_freshness=check_freshness,
+                                  include_rejected=include_rejected, backend=backend)
+            match_mode, total_indexed = report["match_mode"], report["total_indexed"]
+            for item in report["results"]:
+                _record_hit(item)
+        else:
+            pairs, total_indexed = _default_brief_notes(
+                root, repo=effective_repo, note_type=note_type, limit=limit, include_rejected=include_rejected,
+                check_freshness=check_freshness, config_path=config_path, machines_path=machines_path)
+            match_mode = "recent" if pairs else "none"
+            for _, item in pairs:
+                _record_hit(item)
 
-    if check_freshness and effective_repo is not None:
-        try:
-            checked = check_sources(root, config_path=config_path, machines_path=machines_path, repo=effective_repo)
-            for res in checked.get("results", []):
-                if res["state"] in ("review_needed", "cannot_verify"):
-                    np = Path(res["note"]).resolve()
-                    rel = np.relative_to(root).as_posix() if np.is_relative_to(root) else res["note"]
-                    if rel not in seen_stale:
-                        seen_stale.add(rel)
-                        stale_warnings.append({"path": rel, "state": res["state"], "reasons": res.get("reasons", []),
-                                               "affected_paths": res.get("affected_paths", [])})
-        except ValueError as error:
-            if not query:
-                stale_warnings.append({"path": None, "state": "cannot_verify", "reasons": [str(error)], "affected_paths": []})
+        if check_freshness and effective_repo is not None:
+            try:
+                checked = check_sources(root, config_path=config_path, machines_path=machines_path, repo=effective_repo)
+                for res in checked.get("results", []):
+                    if res["state"] in ("review_needed", "cannot_verify"):
+                        np = Path(res["note"]).resolve()
+                        rel = np.relative_to(root).as_posix() if np.is_relative_to(root) else res["note"]
+                        if rel not in seen_stale:
+                            seen_stale.add(rel)
+                            stale_warnings.append({"path": rel, "state": res["state"], "reasons": res.get("reasons", []),
+                                                   "affected_paths": res.get("affected_paths", [])})
+            except ValueError as error:
+                if not query:
+                    stale_warnings.append({"path": None, "state": "cannot_verify", "reasons": [str(error)], "affected_paths": []})
 
-    active_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
-    sp_target = (
-        project
-        if project is not None
-        else (repo or (str(matched_repo_path) if matched_repo_path is not None else None) or _cwd_git_toplevel(active_cwd))
-    )
-    sp_payload = None
-    if project is not None or sp_target:
-        try:
-            sp_payload, _ = savepoint_status(root, sp_target, config_path=config_path, machines_path=machines_path, brief=True)
-        except Exception as error:  # noqa: BLE001 — brief degrades gracefully unless explicit --project failed
-            if project is not None:
-                raise
-            sp_payload = {"available": False, "status": "error", "project": sp_target, "error": str(error)}
+        active_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
+        live_repo_path = active_worktree_path or matched_repo_path
+        sp_target = (
+            project
+            if project is not None
+            else (repo or (str(live_repo_path) if live_repo_path is not None else None) or _cwd_git_toplevel(active_cwd))
+        )
+        sp_payload = None
+        if project is not None or sp_target:
+            try:
+                sp_payload, _ = savepoint_status(root, sp_target, config_path=config_path, machines_path=machines_path, brief=True)
+            except Exception as error:  # noqa: BLE001 — brief degrades gracefully unless explicit --project failed
+                if project is not None:
+                    raise
+                sp_payload = {"available": False, "status": "error", "project": sp_target, "error": str(error)}
 
     return {
         "vault": str(root), "query": query.strip() if query and query.strip() else None, "repo": effective_repo,
@@ -525,15 +575,17 @@ def _apply_passthrough_globals(command: str, rest: list[str], global_args: argpa
             else:
                 bad.append("--vault")
         if exp_m is not None:
-            if first_pos in ("init", "bootstrap"):
+            if first_pos in ("init", "bootstrap") or (
+                first_pos == "scaffold" and exp_v is None and not _has_flag(fwd, "--vault")
+            ):
                 if not _has_flag(fwd, "--machines"):
                     fwd.extend(["--machines", str(Path(exp_m).expanduser())])
             else:
                 bad.append("--machines")
         _reject_globals(command, bad)
         if first_pos in ("scaffold", "bootstrap") and not _has_flag(fwd, "--vault"):
-            sub_m = _find_flag_value(fwd, "--machines") if first_pos == "bootstrap" else None
-            eff_m = sub_m if sub_m is not None else (exp_m if first_pos == "bootstrap" else None)
+            sub_m = _find_flag_value(fwd, "--machines")
+            eff_m = sub_m if sub_m is not None else exp_m
             ns = argparse.Namespace(vault=None, config=None, machines=eff_m)
             ctx = _resolve_context(ns)
             vroot, _, resolved_m = _ctx_paths(ns, ctx)
@@ -614,10 +666,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "search":
-            vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
-            _emit_json(search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
-                                    repo=args.repo, note_type=args.note_type, limit=args.limit,
-                                    check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend))
+            ctx = _resolve_context(args)
+            vault, cfg, machines = _ctx_paths(args, ctx)
+            with _effective_config_scope(ctx):
+                _emit_json(search_vault(vault, " ".join(args.query), config_path=cfg, machines_path=machines,
+                                        repo=args.repo, note_type=args.note_type, limit=args.limit,
+                                        check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend))
             return 0
 
         if args.command == "brief":
@@ -627,7 +681,8 @@ def main(argv: list[str] | None = None) -> int:
             brief = build_brief(vault, query=" ".join(args.query) if args.query else None, config_path=cfg,
                                 machines_path=machines, repo=args.repo, project=args.project,
                                 matched_repo_id=ctx["matched_repo_id"], matched_repo_path=ctx["matched_repo_path"],
-                                cwd=active_cwd, note_type=args.note_type, limit=args.limit,
+                                active_worktree_path=ctx["active_worktree_path"], cwd=active_cwd,
+                                note_type=args.note_type, limit=args.limit,
                                 check_freshness=not args.no_freshness, include_rejected=args.include_rejected, backend=args.backend)
             print(_format_brief_text(brief)) if args.text else _emit_json(brief)
             return 0
@@ -666,10 +721,12 @@ def main(argv: list[str] | None = None) -> int:
                                                          machines=exp_m, cwd=Path.cwd())
                 vault, cfg, machines, note_list = *_ctx_paths(args, ctx, explicit=True), None
             else:
-                vault, cfg, machines = _ctx_paths(args, _resolve_context(args))
+                ctx = _resolve_context(args)
+                vault, cfg, machines = _ctx_paths(args, ctx)
                 note_list = args.notes or None
 
-            report = check_sources(vault, config_path=cfg, machines_path=machines, notes=note_list, repo=args.repo)
+            with _effective_config_scope(ctx):
+                report = check_sources(vault, config_path=cfg, machines_path=machines, notes=note_list, repo=args.repo)
             _emit_json(report)
             return 2 if report.get("state") == "unavailable_without_pyyaml" else int(
                 any(r["state"] != "no_tracked_source_change_detected" for r in report["results"]))
@@ -677,10 +734,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             ctx = _resolve_context(args)
             vault, cfg, machines = _ctx_paths(args, ctx)
-            payload = list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness)
+            with _effective_config_scope(ctx if args.check_freshness else None):
+                payload = list_projects(vault, config_path=cfg, machines_path=machines, check_freshness=args.check_freshness)
             sp_err = False
-            if sp_target := (args.project or (str(ctx["matched_repo_path"]) if ctx["matched_repo_path"] is not None else None)):
-                payload["savepoint"], sp_err = savepoint_status(vault, sp_target, config_path=cfg, machines_path=machines, brief=True)
+            live_repo_path = ctx["active_worktree_path"] or ctx["matched_repo_path"]
+            if sp_target := (args.project or (str(live_repo_path) if live_repo_path is not None else None)):
+                with _effective_config_scope(ctx):
+                    payload["savepoint"], sp_err = savepoint_status(vault, sp_target, config_path=cfg, machines_path=machines, brief=True)
             _emit_json(payload)
             return 1 if sp_err else 0
 

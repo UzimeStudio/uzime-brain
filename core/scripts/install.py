@@ -16,7 +16,7 @@ _SCRIPTS = str(Path(__file__).resolve().parent)
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
-from _common import ID_RE as ID, PRODUCT, Refusal, atomic_write, configure_utf8_stdio, emit_refusal, first_link_ancestor, is_link, run_git  # noqa: E402
+from _common import ID_RE as ID, PRODUCT, Refusal, atomic_write, configure_utf8_stdio, emit_refusal, file_lock, first_link_ancestor, is_link, run_git  # noqa: E402
 
 MAX_SOURCE = 64 * 1024
 MAX_COPY_TOTAL = 2 * 1024 * 1024
@@ -972,46 +972,57 @@ def undo_record(record):
 
 def execute_plan(items, state_path, plan_hash, *, before_apply=None):
     state = check_state(state_path)
-    ledger = load_ledger(state)
-    plan = build_plan(items, ledger=ledger)
-    if plan["blocked"]:
-        raise Refusal("the plan has refused items; nothing was changed")
-    if plan_hash != plan["plan_hash"]:
-        raise Refusal("plan hash does not match the current plan (files changed, or the plan was not previewed); preview again")
-    if all(step["action"] == "unchanged" for step in plan["steps"]):
-        return {"status": "nothing_to_do", "plan_hash": plan["plan_hash"]}
-    run_id = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    backups = check_state_subpath(state, state / "backups" / run_id)
-    check_state_subpath(state, state / "ledger.json")
-    state.mkdir(parents=True, exist_ok=True)
-    if before_apply is not None:
-        before_apply(state)
-    done = []
-    run = {"id": run_id, "applied_at": run_id, "plan_hash": plan["plan_hash"], "items": done, "rolled_back": False}
-    try:
-        for item, step in zip(items, plan["steps"]):
-            if record := apply_step(item, step, backups):
-                done.append(record)
-        ledger["runs"].append(run)
-        save_ledger(state, ledger)
-    except (OSError, Refusal) as error:
-        failures = []
-        for record in reversed(done):
-            try:
-                undo_record(record)
-                record["rolled_back"] = True
-            except (OSError, Refusal) as undo_error:
-                failures.append(str(undo_error))
-        if failures:
-            if run not in ledger["runs"]:
-                ledger["runs"].append(run)
-            try:
-                save_ledger(state, ledger)
-            except (OSError, Refusal):
-                failures.append("recovery ledger could not be saved")
-            raise Refusal(f"install failed; rollback is incomplete; inspect {backups}: {error}; " + "; ".join(failures)) from error
-        raise Refusal(f"install failed and was rolled back: {error}") from error
-    return {"status": "applied", "run": run_id, "changed": [r["target"] for r in done], "plan_hash": plan["plan_hash"]}
+    if not os.path.lexists(state):
+        pre_plan = build_plan(items, ledger={"runs": []})
+        if pre_plan["blocked"]:
+            raise Refusal("the plan has refused items; nothing was changed")
+        if plan_hash != pre_plan["plan_hash"]:
+            raise Refusal("plan hash does not match the current plan (files changed, or the plan was not previewed); preview again")
+        if all(step["action"] == "unchanged" for step in pre_plan["steps"]):
+            return {"status": "nothing_to_do", "plan_hash": pre_plan["plan_hash"]}
+    lock_file = check_state_subpath(state, state / "ledger.lock")
+    with file_lock(lock_file):
+        ledger = load_ledger(state)
+        plan = build_plan(items, ledger=ledger)
+        if plan["blocked"]:
+            raise Refusal("the plan has refused items; nothing was changed")
+        if plan_hash != plan["plan_hash"]:
+            raise Refusal("plan hash does not match the current plan (files changed, or the plan was not previewed); preview again")
+        if all(step["action"] == "unchanged" for step in plan["steps"]):
+            return {"status": "nothing_to_do", "plan_hash": plan["plan_hash"]}
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        run_id = f"{stamp}-{os.getpid():x}-{os.urandom(2).hex()}"
+        backups = check_state_subpath(state, state / "backups" / run_id)
+        check_state_subpath(state, state / "ledger.json")
+        state.mkdir(parents=True, exist_ok=True)
+        if before_apply is not None:
+            before_apply(state)
+        done = []
+        run = {"id": run_id, "applied_at": stamp, "plan_hash": plan["plan_hash"], "items": done, "rolled_back": False}
+        try:
+            for item, step in zip(items, plan["steps"]):
+                if record := apply_step(item, step, backups):
+                    done.append(record)
+            ledger["runs"].append(run)
+            save_ledger(state, ledger)
+        except (OSError, Refusal) as error:
+            failures = []
+            for record in reversed(done):
+                try:
+                    undo_record(record)
+                    record["rolled_back"] = True
+                except (OSError, Refusal) as undo_error:
+                    failures.append(str(undo_error))
+            if failures:
+                if run not in ledger["runs"]:
+                    ledger["runs"].append(run)
+                try:
+                    save_ledger(state, ledger)
+                except (OSError, Refusal):
+                    failures.append("recovery ledger could not be saved")
+                raise Refusal(f"install failed; rollback is incomplete; inspect {backups}: {error}; " + "; ".join(failures)) from error
+            raise Refusal(f"install failed and was rolled back: {error}") from error
+        return {"status": "applied", "run": run_id, "changed": [r["target"] for r in done], "plan_hash": plan["plan_hash"]}
 
 
 def cmd_plan(args):
@@ -1029,22 +1040,26 @@ def cmd_apply(args):
 
 def cmd_rollback(args):
     state = check_state(args.state)
-    ledger = load_ledger(state)
-    runs = [r for r in ledger["runs"] if not r["rolled_back"] and (not args.run or r["id"] == args.run)]
-    if not runs:
+    if not os.path.lexists(state):
         raise Refusal("no matching install run to roll back")
-    run, failures = runs[-1], []
-    for record in reversed(run["items"]):
-        if not record.get("rolled_back"):
-            try:
-                undo_record(record)
-                record["rolled_back"] = True
-                save_ledger(state, ledger)
-            except (OSError, Refusal) as error:
-                failures.append({"target": record["target"], "reason": str(error)})
-    if not failures:
-        run["rolled_back"] = True
-    save_ledger(state, ledger)
+    lock_file = check_state_subpath(state, state / "ledger.lock")
+    with file_lock(lock_file):
+        ledger = load_ledger(state)
+        runs = [r for r in ledger["runs"] if not r["rolled_back"] and (not args.run or r["id"] == args.run)]
+        if not runs:
+            raise Refusal("no matching install run to roll back")
+        run, failures = runs[-1], []
+        for record in reversed(run["items"]):
+            if not record.get("rolled_back"):
+                try:
+                    undo_record(record)
+                    record["rolled_back"] = True
+                    save_ledger(state, ledger)
+                except (OSError, Refusal) as error:
+                    failures.append({"target": record["target"], "reason": str(error)})
+        if not failures:
+            run["rolled_back"] = True
+        save_ledger(state, ledger)
     print(json.dumps({"status": "rolled_back" if not failures else "partly_rolled_back", "run": run["id"], "failures": failures, "backups": str(state / "backups" / run["id"])}, indent=2, ensure_ascii=False))
     return 1 if failures else 0
 
