@@ -48,13 +48,32 @@ class ReleaseDocsTests(unittest.TestCase):
 
     def test_notice_keeps_the_adapted_licence(self):
         notice = (ROOT / 'NOTICE').read_text(encoding='utf-8')
-        for phrase in ('Copyright (c) 2026 Engin Demiroğ', 'Permission is hereby granted', 'core/skills/project-start',
+        for phrase in ('Copyright (c) 2026 Uzime Studio (Abdüllatif Cengiz, Bilal Abiç) and Uzime Brain contributors',
+                       'Ownership, vault data, and generated scaffolds',
+                       'belong solely to the user',
+                       'without including Brain\'s\n   copyright notice or `LICENSE` file',
+                       'Copyright (c) 2026 Engin Demiroğ', 'Permission is hereby granted', 'core/skills/project-start',
                        'github.com/engindemirog/ai-native-engineering-workspace',
                        'build-feature', 'brain-review', 'fix-bug'):
             self.assertIn(phrase, notice)
         for old_skill in REMOVED_V01_SKILLS:
             self.assertNotIn(old_skill, notice)
-        self.assertIn('href="NOTICE"', (ROOT / 'README.md').read_text(encoding='utf-8'))
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        self.assertIn('href="NOTICE"', readme)
+        self.assertIn('## License and attribution', readme)
+        self.assertIn('https://www.youtube.com/watch?v=qq-YVzf2JTA', readme)
+        self.assertTrue((ROOT / 'assets/video-preview.jpg').is_file())
+        self.assertIn('assets/video-preview.jpg', readme)
+
+    def test_license_is_standard_spdx_mit_with_maintainers_and_contributors(self):
+        license_text = (ROOT / 'LICENSE').read_text(encoding='utf-8')
+        self.assertTrue(license_text.startswith('MIT License\n\nCopyright (c) 2026 Uzime Studio (Abdüllatif Cengiz, Bilal Abiç) and Uzime Brain contributors\n'))
+        self.assertIn('Permission is hereby granted, free of charge, to any person obtaining a copy', license_text)
+        self.assertIn('OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.', license_text)
+        pyproject = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']
+        self.assertEqual(pyproject.get('license'), 'MIT')
+        self.assertEqual(pyproject.get('license-files'), ['LICENSE', 'NOTICE'])
+        self.assertEqual(pyproject.get('authors'), [{'name': 'Abdüllatif Cengiz'}, {'name': 'Bilal Abiç'}])
 
     def test_tracked_text_files_use_strict_lf_without_bom_and_gitattributes_enforces_lf(self):
         gitattributes = ROOT / '.gitattributes'

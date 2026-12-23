@@ -14,6 +14,7 @@ All notable changes to Brain are recorded here, newest first. The format follows
 
 - Upgraded `sources.py`, `review.py`, and `index.py` from per-note Git history invocations to `O(Repos)` batch Git DAG traversal (`git log --raw -z` range caching with `bisect` path indexing), expanded `measurement/cases.json` to 20 deterministic v1/v2 cases (`D01`–`D20`) with parallel execution in `measurement/detect.py`, and parallelized CI wheel module-import smoke checks via `ThreadPoolExecutor`.
 - Aligned 5-client bootstrap configurations across Claude Code, Codex, Cursor, OpenCode (`mcp.servers` schema with legacy layout preservation and `opencode.jsonc` override warnings), and Pi, refined Obsidian `Projects.base` `Review Due` and `Written, Wisdom & Savepoints` views, and made standalone copied `core/skills/` trees 100% link-clean outside the repository.
+- Clarified MIT copyright and user vault / generated scaffold ownership boundaries across [LICENSE](LICENSE), [NOTICE](NOTICE), and [pyproject.toml](pyproject.toml) (`license-files`, `authors`), and refreshed [README.md](README.md) and [install.md](install.md) with zero-clone `uv tool install` instructions, current verification metrics, and the 5-agent live setup walkthrough video.
 
 ### Fixed
 

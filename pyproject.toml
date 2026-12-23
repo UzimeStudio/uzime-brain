@@ -8,6 +8,11 @@ version = "0.2.0"
 description = "Local-first, source-verified developer memory and read-only retrieval tools"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+    { name = "Abdüllatif Cengiz" },
+    { name = "Bilal Abiç" },
+]
 requires-python = ">=3.12"
 dependencies = [
     "PyYAML>=6.0,<7",
@@ -16,6 +21,9 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/UzimeStudio/uzime-brain"
+Repository = "https://github.com/UzimeStudio/uzime-brain"
+Changelog = "https://github.com/UzimeStudio/uzime-brain/blob/main/CHANGELOG.md"
+Issues = "https://github.com/UzimeStudio/uzime-brain/issues"
 
 [project.scripts]
 brain = "core.scripts.cli:main"

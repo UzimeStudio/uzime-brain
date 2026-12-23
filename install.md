@@ -4,6 +4,12 @@ Run one prompt from this repository root in your coding agent:
 
 > Read `install.md` and set up uzime-brain.
 
+Or install the global `brain` CLI in one command without cloning first (`uv` or `pipx`), then run the CLI flow below:
+
+```bash
+uv tool install git+https://github.com/UzimeStudio/uzime-brain.git
+```
+
 ## Boundaries
 
 - **Preview before write:** nothing is written anywhere until the developer explicitly approves a concrete preview.
@@ -21,7 +27,7 @@ python -B core/scripts/setup.py detect
 Inspect the JSON output:
 - `checks.python_ok`: Python 3.12+ is required.
 - `checks.windows_store_alias`: if `true`, **do not** use `WindowsApps\python.exe` for MCP (it stalls Codex's 10-second MCP startup timeout) — create a `.venv` or pass `--python <persistent-python>`.
-- `checks.ephemeral_uv_python`: if `true` (e.g. `uv run` temporary `builds-v0/.tmp*` environments), pass `--python <persistent-python>` (such as `.venv/bin/python` or `.venv\Scripts\python.exe`) to `bootstrap --with-mcp`; ephemeral `uv` Pythons are refused so MCP configs and `--plan-hash` never point to deleted temp directories.
+- `checks.ephemeral_uv_python`: if `true` (transient `uv run` / `uvx` cache environments), pass `--python <persistent-python>` (such as `.venv/bin/python`, `.venv\Scripts\python.exe`, or a persistent `uv tool install` environment) to `bootstrap --with-mcp`.
 - `checks.requirements_importable`: if `false`, propose creating `.venv` and running `python -m pip install -r requirements.txt -e .` (or `uv tool install --editable .`) so pinned packages and the `brain` CLI are available.
 - Check whether a vault already exists (`~/.config/uzime-brain/machines.toml`, `vault/brain.toml`, or `vault/vault.toml`) and which of the **5 supported agent clients** exist as real non-link directories:
 
@@ -30,7 +36,7 @@ Inspect the JSON output:
 | **Claude Code** | `~/.claude` | Skills -> `~/.claude/skills/<name>`, agent -> `~/.claude/agents/brain-reviewer.md`, MCP -> `~/.claude.json` (`mcpServers.uzime-brain`) |
 | **Codex** | `~/.codex` (`$CODEX_HOME`) + `~/.agents` | Skills -> `~/.agents/skills/<name>`, agent -> `~/.codex/agents/brain-reviewer.toml`, MCP -> `~/.codex/config.toml` (`# BEGIN uzime-brain:mcp-codex`) |
 | **Cursor** | `~/.cursor` | Skills -> `~/.cursor/skills/<name>`, agent -> `~/.cursor/agents/brain-reviewer.md`, MCP -> `~/.cursor/mcp.json` (`mcpServers.uzime-brain`) |
-| **OpenCode** | `~/.config/opencode` (`$XDG_CONFIG_HOME/opencode`) | Skills -> `<opencode>/skills/<name>`, MCP -> `<opencode>/opencode.json` (`mcp.uzime-brain`) |
+| **OpenCode** | `~/.config/opencode` (`$XDG_CONFIG_HOME/opencode`) | Skills -> `<opencode>/skills/<name>`, MCP -> `<opencode>/opencode.json` (`mcp.servers.uzime-brain`; warns if `opencode.jsonc` exists) |
 | **Pi** | `~/.pi/agent` | Skills -> `~/.pi/agent/skills/<name>` (CLI-first via `brain brief` or `python -B <Brain>/core/scripts/cli.py brief`; no MCP config needed) |
 
 ## 2. Preview once, ask once
@@ -49,7 +55,7 @@ python -B core/scripts/setup.py init \
   --project-root "<projects-dir>"
 ```
 
-Generate a dry-run 5-client bootstrap preview (writes nothing; prints a deterministic `plan_hash`; pass `--claude-dir`, `--codex-dir`, `--agents-dir`, `--cursor-dir`, `--opencode-dir`, or `--pi-dir` only when overriding auto-detection):
+Generate a dry-run 5-client bootstrap preview (writes nothing; prints a deterministic `plan_hash`):
 
 ```bash
 python -B core/scripts/setup.py bootstrap \
@@ -58,15 +64,7 @@ python -B core/scripts/setup.py bootstrap \
   --with-mcp
 ```
 
-Add `--copy` if the developer prefers managed file copies over links, and `--python <persistent-python>` when running under `uv run` or bypassing `WindowsApps\python.exe` (pass the same flags on `--apply`). On Windows without Developer Mode, skill directories use NTFS junctions and single-file reviewer agents automatically fall back to managed copies (`kind = "copy"`).
-
-Present **one compact summary** covering:
-1. Missing fields (if any) and proposed vault files (`brain.toml`, `Me.local.md`, `Projects.base`, and `machines.toml` with `default_vault`).
-2. Planned skills, reviewer agents (`brain-reviewer.md` for Claude Code and Cursor, `brain-reviewer.toml` for Codex), and MCP entries (real absolute paths — never `${CLAUDE_PLUGIN_ROOT}`).
-3. Exact `plan_hash` and install state path (`--state`, default `<vault-dir>/.local/install`).
-4. Any `refuse` steps or warnings.
-
-Ask **one approval question** and stop until the developer confirms.
+Wheel / `uv tool` installs default to managed copies (`--mode copy`); pass `--copy` from a source checkout if copies are preferred over links, and `--python <persistent-python>` when overriding the current interpreter. Present **one compact summary** covering missing fields, proposed vault files, planned skills/agents/MCP paths, exact `plan_hash`, and any `refuse` warnings. Ask **one approval question** and stop until confirmed.
 
 ## 3. Apply and verify
 
@@ -86,27 +84,19 @@ python -B core/scripts/setup.py bootstrap \
   --plan-hash <HASH>
 ```
 
-Verify the installed state before reporting completion:
+Verify zero drift and run self-service diagnostics (including an in-process MCP loopback check):
 
 ```bash
 python -B core/scripts/install.py status --state <vault-dir>/.local/install --check-drift
+brain doctor
 ```
 
-Confirm every installed item reports `"present_and_unmodified": true` and `"drifted": false`.
+After future `git pull` or `uv tool upgrade uzime-brain` updates, preview and refresh all installed clients via `brain sync` (`setup.py sync`).
 
-## Rollback
-
-Undo the last bootstrap run and restore exact pre-install file bytes without overwriting hand-edited entries:
+## Rollback & live sandbox demo
 
 ```bash
 python -B core/scripts/install.py rollback --state <vault-dir>/.local/install
-```
-
-## Optional: 10-second live staleness demo
-
-Verify end-to-end Git staleness detection inside a disposable sandbox outside this checkout:
-
-```bash
 python -B core/scripts/demo.py --live-staleness --human
 ```
 
@@ -114,4 +104,4 @@ python -B core/scripts/demo.py --live-staleness --human
 
 - **Codex MCP (`~/.codex/config.toml`):** writes a `# BEGIN uzime-brain:mcp-codex sha256=...` managed block using single-quoted TOML literal strings (`'C:\...'`) so Windows backslashes are never mangled.
 - **Claude Code (`~/.claude.json`), Cursor (`~/.cursor/mcp.json`), and OpenCode (`opencode.json`):** register real absolute Python and `mcp.py` paths (override Claude's target file with `--claude-mcp <path>` if needed).
-- **Obsidian (optional):** open `<vault-dir>` as the vault and open `Projects.base` for built-in table views (`Projects`, `Compiled Notes`, `Written, Wisdom & Savepoints`) with zero community plugins required.
+- **Obsidian (optional):** open `<vault-dir>` as the vault and open `Projects.base` for built-in table views (`Projects`, `Compiled Notes`, `Review Due`, `Written, Wisdom & Savepoints`) with zero community plugins required.
