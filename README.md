@@ -268,3 +268,7 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
   <a href="LICENSE">MIT license</a> ·
   <a href="NOTICE">Notices</a>
 </p>
+
+<p align="center">
+  Built by <a href="https://abdullatifcengiz.com/projeler/uzime-brain/">Abdüllatif Cengiz</a> and the <a href="https://github.com/UzimeStudio">Uzime Studio</a> contributors.
+</p>
