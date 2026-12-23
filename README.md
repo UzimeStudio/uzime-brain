@@ -17,8 +17,7 @@
   <a href="#everyday-use"><b>Everyday use</b></a> ·
   <a href="#adaptive-delivery-and-review"><b>Adaptive delivery</b></a> ·
   <a href="#tools"><b>Tools</b></a> ·
-  <a href="#verification-and-release"><b>Release</b></a> ·
-  <a href="#license-and-attribution"><b>License</b></a>
+  <a href="#verification-and-release"><b>Release</b></a>
 </p>
 
 **Uzime Brain** gives **Claude Code, Codex, Cursor, OpenCode, and Pi** verifiable project memory, cross-client session continuity, and human-gated software delivery.
@@ -88,26 +87,26 @@ When `src/billing/refund.py` changes, `brain check` (and top-K `brain search` fr
 
 ## Start in three steps
 
-Requires **Python 3.12+**, **Git**, and one or more supported coding agents (**Claude Code, Codex, Cursor, OpenCode, or Pi**). Brain's scripts make zero model or network calls.
+Requires **Python 3.12+**, **Git**, and one or more supported coding agents (**Claude Code, Codex, Cursor, OpenCode, or Pi**) on Linux, macOS, or Windows. Brain's scripts make zero model or network calls.
 
 **1. Install Brain and run the 10-second sandbox check.**
 
-**Fastest (`uv` or `pipx` — zero checkout needed):** install the isolated global `brain` CLI in one command and verify with the disposable live-staleness demo:
-
-```bash
-uv tool install git+https://github.com/UzimeStudio/uzime-brain.git
-brain demo --live-staleness --human
-```
-
-**Or from a local checkout (recommended for one-prompt agent Setup and contributors):**
+Clone the repository and create a local virtual environment (`python3` on Linux/macOS, `python` on Windows):
 
 ```bash
 git clone https://github.com/UzimeStudio/uzime-brain.git
 cd uzime-brain
+
+# Linux / macOS:
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Windows PowerShell:
 python -m venv .venv
+.venv\Scripts\Activate.ps1
 ```
 
-Activate `.venv` (Linux/macOS: `source .venv/bin/activate`; Windows PowerShell: `.venv\Scripts\Activate.ps1`), install the pinned packages and editable `brain` CLI, and run the live Git staleness demo:
+With `.venv` active, install the pinned packages and editable `brain` CLI, then verify end-to-end Git staleness detection in a disposable temporary sandbox:
 
 ```bash
 python -m pip install -r requirements.txt -e .
@@ -115,34 +114,46 @@ python -B core/scripts/demo.py --live-staleness --human
 ```
 
 <details>
-<summary>Why a virtual environment? (PEP 668 &amp; Claude Code plugin option)</summary>
+<summary>Alternative: zero-checkout CLI install (<code>uv</code> or <code>pipx</code>) &amp; PEP 668 notes</summary>
 
-- **PEP 668 safety:** A local `.venv` (or isolated `uv tool install` / `pipx install`) keeps Brain's two pinned dependencies (`PyYAML` and `markdown-it-py`) self-contained and avoids `"externally managed environment"` errors on modern Linux and macOS distributions.
-- **Claude Code plugin manifest:** This repository also ships `.claude-plugin/` for Claude Code skill/agent discovery; run `brain setup bootstrap --with-mcp` (Step 2) so MCP servers are registered with resolved absolute interpreter paths across all detected clients.
+- **Why `.venv`?** Isolating Brain's two pinned dependencies (`PyYAML` and `markdown-it-py`) avoids PEP 668 `"externally managed environment"` errors on modern Linux and macOS distributions and bypasses Windows Store `python.exe` stub aliases.
+- **One-command global CLI (`uv` or `pipx`):** If you already use [`uv`](https://docs.astral.sh/uv/) or [`pipx`](https://pipx.pypa.io/), you can install `brain` directly without keeping a checkout:
+  ```bash
+  uv tool install git+https://github.com/UzimeStudio/uzime-brain.git
+  # or: pipx install git+https://github.com/UzimeStudio/uzime-brain.git
+  brain demo --live-staleness --human
+  ```
+  Then follow the **Direct CLI setup** block under Step 2.
+- **Claude Code plugin manifest:** `.claude-plugin/` is included for Claude Code plugin discovery; run `brain setup bootstrap --with-mcp` so MCP entries register resolved absolute interpreter paths across all detected clients.
 </details>
 
-**2. Tell Brain where your vault and projects live.** Open the `uzime-brain` folder itself in Claude Code, Codex, Cursor, OpenCode, or Pi and prompt (or use the zero-clone `brain setup` CLI commands below):
+**2. Tell Brain where your vault and projects live.** Open the `uzime-brain` folder itself in Claude Code, Codex, Cursor, OpenCode, or Pi and prompt:
 
 > Read [install.md](install.md) and set up uzime-brain.
 
 Do not open the folder above it: an agent loads `AGENTS.md` and `CLAUDE.md` only from its working folder and the folders above it. Before a vault is configured in `~/.config/uzime-brain/machines.toml` or `vault/`, those instructions also ask the agent to greet you and offer Setup on first run. Following [`setup`](core/skills/setup/SKILL.md) and [install.md](install.md), Brain detects installed clients read-only, previews a portable v2 vault (`brain.toml` + `~/.config/uzime-brain/machines.toml`, `Projects.base`, `wisdom/`) alongside skill links/copies, byte-synced `brain-reviewer` agents, and optional read-only MCP entries, and writes nothing until you approve.
 
 <details>
-<summary>Direct CLI setup (for zero-clone uv/pipx installs, portable v2, or v1 in-checkout)</summary>
+<summary>Direct CLI setup (for <code>uv</code>/<code>pipx</code> installs, headless setups, or v1 in-checkout vaults)</summary>
 
-With `brain` on your `PATH`, preview first (omit `--apply`), then apply with the printed `--plan-hash` and verify with `brain doctor` (full reference in [install.md](install.md)):
+Every command below is single-line so it runs unchanged in `bash`, `zsh`, and Windows PowerShell. Preview each step first (omit `--apply`), then apply once you have reviewed the output (full reference in [install.md](install.md)):
 
 ```bash
-brain setup init --vault <vault-dir> --format v2 --machines ~/.config/uzime-brain/machines.toml \
-  --name "<name>" --reading-language en --reply-language en --time-zone UTC --project-root "<projects-dir>" --apply
-brain setup scaffold --vault <vault-dir> --format v2 --apply
-brain setup bootstrap --vault <vault-dir> --machines ~/.config/uzime-brain/machines.toml --with-mcp
-# After reviewing the preview, apply with its exact plan_hash and verify:
-brain setup bootstrap --vault <vault-dir> --machines ~/.config/uzime-brain/machines.toml --with-mcp --apply --plan-hash <HASH>
+# 1. Preview portable v2 vault files, then create them with --apply:
+brain setup init --vault ~/brain-vault --format v2 --machines ~/.config/uzime-brain/machines.toml --name "<Your Name>" --reading-language en --reply-language en --time-zone UTC --project-root ~/Projects
+brain setup init --vault ~/brain-vault --format v2 --machines ~/.config/uzime-brain/machines.toml --name "<Your Name>" --reading-language en --reply-language en --time-zone UTC --project-root ~/Projects --apply
+
+# 2. Preview and create vault folders, templates, and Obsidian Bases view:
+brain setup scaffold --vault ~/brain-vault --format v2
+brain setup scaffold --vault ~/brain-vault --format v2 --apply
+
+# 3. Preview 5-client wiring (prints plan_hash), apply with that exact hash, and verify:
+brain setup bootstrap --vault ~/brain-vault --machines ~/.config/uzime-brain/machines.toml --with-mcp
+brain setup bootstrap --vault ~/brain-vault --machines ~/.config/uzime-brain/machines.toml --with-mcp --apply --plan-hash <PLAN_HASH>
 brain doctor
 ```
 
-For a single-machine v1 vault inside the gitignored `vault/` folder (`copy` on Windows):
+For a single-machine v1 vault inside a checkout's gitignored `vault/` folder (`copy` on Windows CMD):
 
 ```bash
 cp core/templates/vault.toml vault/vault.toml
@@ -151,7 +162,7 @@ python -B core/scripts/config.py vault/vault.toml
 ```
 </details>
 
-**3. Import a repository and work directly inside your project.** Ask your agent to import an existing Git repository (for example, *"add my-repo to Brain"*). Using [`add-project`](core/skills/add-project/SKILL.md), Brain maps the repository, drafts a light project card or full module/flow/decision notes, and writes only after approval. From then on, run skills, MCP tools, or the zero-flag CLI directly inside your own project directory (and run `brain sync` anytime you upgrade Brain to refresh all 5 client installations):
+**3. Import a repository and work directly inside your project.** Ask your agent to import an existing Git repository (for example, *"add my-repo to Brain"*). Using [`add-project`](core/skills/add-project/SKILL.md), Brain maps the repository, drafts a light project card or full module/flow/decision notes, and writes only after approval. From then on, run skills, MCP tools, or the zero-flag CLI directly inside your own project directory (and run `brain sync` anytime you update Brain to preview and refresh all installed clients):
 
 ```bash
 brain status --check-freshness
@@ -278,12 +289,6 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
 - **Added:** portable `brain.toml` + `machines.toml` split, cross-repo `sources:` contracts and `wisdom/` lifecycle metadata, zero-flag `brain` CLI + code/Turkish-aware FTS5 search + 5-tool read-only MCP server, 5-client `setup.py bootstrap` + `brain sync` + `brain doctor`, and cross-client `/savepoint` + `/resume-work`.
 </details>
 
-## License and attribution
-
-- **MIT License ([LICENSE](LICENSE)):** Product code, skills, and documentation are licensed under the MIT License (`Copyright (c) 2026 Uzime Studio (Abdüllatif Cengiz, Bilal Abiç) and Uzime Brain contributors`).
-- **Your vault & generated scaffolds ([NOTICE](NOTICE)):** Your vault notes, `brain.toml`, `machines.toml`, `Me.local.md`, and `savepoints/` belong solely to you. Project scaffolds and templates generated into your repositories by `/project-start` or `setup` can be used and distributed in personal, open-source, or proprietary commercial codebases without carrying Brain's copyright notice or `LICENSE` file. Third-party adaptation credits (`ANEW`) are recorded in [NOTICE](NOTICE).
-- **Maintainers:** Created and maintained by **[Abdüllatif Cengiz](https://github.com/AbdullatifCengiz)**, **[Bilal Abiç](https://github.com/bilalabic)**, and [contributors](https://github.com/UzimeStudio/uzime-brain/graphs/contributors) under **[Uzime Studio](https://github.com/UzimeStudio)**.
-
 ---
 
 <p align="center">
@@ -293,7 +298,8 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
   <a href="core/working-principles.md">Working principles</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="LICENSE">MIT license</a> ·
-  <a href="NOTICE">Notices</a>
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+<p align="center">
+  <sub>MIT License (<a href="LICENSE">LICENSE</a> · <a href="NOTICE">NOTICE</a>) · Built by <a href="https://github.com/AbdullatifCengiz">Abdüllatif Cengiz</a>, <a href="https://github.com/bilalabic">Bilal Abiç</a>, and <a href="https://github.com/UzimeStudio/uzime-brain/graphs/contributors">contributors</a> at <a href="https://github.com/UzimeStudio">Uzime Studio</a></sub>
 </p>
