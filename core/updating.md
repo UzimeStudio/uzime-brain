@@ -25,7 +25,7 @@ python -m pip install -r requirements.txt -e .
 python -m unittest discover -s tests
 ```
 
-`git pull` alone is not the whole update: reinstall the pinned requirements and editable package (`-e .` keeps the `brain` CLI entry point current), because a release can change them, and run the tests to confirm that this checkout works on your machine (`python tests/run_parallel.py` runs the same suite in parallel and finishes faster on Windows). Read [CHANGELOG.md](../CHANGELOG.md) for what changed before you pull.
+`git pull` alone is not the whole update: reinstall the pinned requirements and editable package (`-e .` keeps the `brain` CLI entry point current), because a release can change them, and run the tests to confirm that this checkout works on your machine (`python -B tests/run_parallel.py` runs the same suite in parallel and finishes faster). If you installed the global CLI without a checkout via `uv` or `pipx`, run `uv tool upgrade uzime-brain` (or `pipx upgrade uzime-brain`) instead, then proceed to Step 2. Read [CHANGELOG.md](../CHANGELOG.md) for what changed before updating.
 
 If `git status` shows changes under `core/`, `examples/` or `tests/`, you edited product files. Move the change you want to keep into `vault/`, then restore the product file with `git restore <path>`; or set the edit aside with `git stash` and decide later. Do not force the pull.
 

@@ -8,7 +8,7 @@ Run an end-to-end check in an automatic temporary sandbox (initializes an isolat
 
 ```bash
 python -B core/scripts/demo.py --live-staleness --human
-# or, after installing with `python -m pip install -r requirements.txt -e .`:
+# or, after installing `brain` (`python -m pip install -r requirements.txt -e .` or `uv tool install`):
 brain demo --live-staleness --human
 ```
 

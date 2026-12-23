@@ -45,7 +45,8 @@ Each case runs inside its own temporary sandbox and cleans up afterward. Output 
 | In scope, no behavior change | `D02`, `D03`, `D08` | Documentation edits, formatting edits, and reverted commits still flag `review_needed` (false alarms by design) |
 | In scope, behavior change | `D04`–`D07`, `D09`, `D10` | Committed, unstaged, staged, untracked, moved, and deleted tracked sources flag `review_needed` |
 | Hidden dependency | `D11`, `D12` | Rule changes in untracked `settings.py` stay quiet (misses by design) |
-| Cannot verify | `D13`–`D15` | Missing baseline commit, missing repository, or baseline not an ancestor of `HEAD` reports `cannot_verify` |
+| Cannot verify | `D13`–`D15`, `D20` | Missing baseline commit, missing repository, baseline not an ancestor of `HEAD`, or an unmapped sibling repository on a secondary machine reports `cannot_verify` |
+| Portable v2, cross-repo & Git resilience | `D16`–`D19` | Portable `brain.toml` + `machines.toml`, cross-repo `sources:` contracts, gitignored cache artifacts (`__pycache__`) inside directory scopes, and `git mv` rename tracking |
 
 Part A verifies both what Brain's Git path checker detects and its intentional path-scope limits on this fixture.
 

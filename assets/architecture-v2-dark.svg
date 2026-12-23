@@ -1,0 +1,225 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="552" viewBox="0 0 1000 552" role="img" aria-labelledby="ub-arch-dk-title ub-arch-dk-desc">
+  <title id="ub-arch-dk-title">Uzime Brain v2 high-level system architecture</title>
+  <desc id="ub-arch-dk-desc">End-to-end local data flow across five coding clients and Obsidian, the zero-flag brain CLI and five-tool read-only MCP server, the focal portable Markdown vault, Git source freshness verification, cross-client savepoint handoffs, and the isolated read-only brain-reviewer.</desc>
+  <defs>
+    <pattern id="arch-dk-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="0.9" fill="#1d2636"/>
+    </pattern>
+    <marker id="arch-dk-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#94a0b8"/>
+    </marker>
+    <marker id="arch-dk-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/>
+    </marker>
+    <marker id="arch-dk-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#6ea1f7"/>
+    </marker>
+  </defs>
+
+  <!-- Self-contained outer card for GitHub Light & Dark modes -->
+  <rect x="0.5" y="0.5" width="999" height="551" rx="8" fill="#0c1017" stroke="#232c3d" stroke-width="1"/>
+  <rect x="2" y="2" width="996" height="548" rx="7" fill="url(#arch-dk-dots)" opacity="0.55"/>
+
+  <!-- 1. TOP 5 PHASE CHEVRONS -->
+  <polygon points="10,8 190,8 202,23 190,38 10,38" fill="#1a2232"/>
+  <text x="101" y="26.5" text-anchor="middle" fill="#f5f5f5" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.13em">CLIENTS</text>
+
+  <polygon points="194,8 388,8 400,23 388,38 194,38 206,23" fill="#232e43"/>
+  <text x="296" y="26.5" text-anchor="middle" fill="#f5f5f5" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.13em">ACCESS</text>
+
+  <polygon points="392,8 606,8 618,23 606,38 392,38 404,23" fill="#1a2232"/>
+  <text x="505" y="26.5" text-anchor="middle" fill="#f5f5f5" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.12em">PORTABLE VAULT</text>
+
+  <polygon points="610,8 816,8 828,23 816,38 610,38 622,23" fill="#232e43"/>
+  <text x="720" y="26.5" text-anchor="middle" fill="#f5f5f5" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.10em">CONTINUITY &amp; GIT</text>
+
+  <polygon points="820,8 990,8 990,38 820,38 832,23" fill="#1a2232"/>
+  <text x="909" y="26.5" text-anchor="middle" fill="#f5f5f5" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.13em">REVIEW</text>
+
+  <!-- 2. ZONES (Left Dashed Tools & Clients + Solid Local Core Boundary) -->
+  <rect x="10" y="46" width="182" height="346" rx="6" fill="rgba(255,255,255,0.015)" stroke="#2d384e" stroke-width="0.9" stroke-dasharray="6,3"/>
+  <text x="101" y="62" text-anchor="middle" fill="#8290ab" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.11em">TOOLS &amp; CLIENTS</text>
+
+  <rect x="204" y="46" width="786" height="346" rx="8" fill="rgba(255,255,255,0.015)" stroke="#2a354a" stroke-width="1.2"/>
+  <text x="220" y="380" fill="#8290ab" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.10em">UZIME BRAIN LOCAL CORE · ZERO BACKGROUND DAEMONS</text>
+
+  <!-- Top Orchestration Bar: Human Approval Gate -->
+  <rect x="216" y="58" width="764" height="46" rx="5" fill="#121823" stroke="#263145" stroke-width="0.9"/>
+  <text x="598" y="77" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Human Approval Gate</text>
+  <text x="598" y="94" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">draft preview · --plan-hash · zero silent writes · one-command rollback</text>
+
+  <!-- Bottom Cross-Cutting Bar: Privacy & Multi-Machine Portability -->
+  <rect x="10" y="404" width="980" height="46" rx="6" fill="#121823" stroke="#283347" stroke-width="0.9"/>
+  <g transform="translate(26, 417)" fill="none" stroke="#677796" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 2L3 5v5c0 4.5 3 8.2 7 9.5 4-1.3 7-5 7-9.5V5l-7-3z"/>
+    <path d="M7.5 10.5l2 2 3.5-4"/>
+  </g>
+  <text x="500" y="423" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Privacy &amp; Multi-Machine Portability</text>
+  <text x="500" y="440" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">100% local · 0 cloud calls · brain.toml ↔ machines.toml split</text>
+
+  <!-- 3. PLANAR ZERO-CROSSING ORTHOGONAL CONNECTORS -->
+  <!-- Coding clients -> 01 CLI -->
+  <path d="M 186 102 H 194 Q 200 102 200 108 V 152 Q 200 158 206 158 H 215" fill="none" stroke="#6ea1f7" stroke-width="1.2" marker-end="url(#arch-dk-arrow-link)"/>
+  <line x1="186" y1="181" x2="215" y2="181" stroke="#6ea1f7" stroke-width="1.2" marker-end="url(#arch-dk-arrow-link)"/>
+  <path d="M 186 250 H 194 Q 200 250 200 244 V 210 Q 200 204 206 204 H 215" fill="none" stroke="#6ea1f7" stroke-width="1.2" marker-end="url(#arch-dk-arrow-link)"/>
+
+  <!-- 01 CLI -> 02 STORE (FTS5) -->
+  <line x1="370" y1="181" x2="423" y2="181" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arch-dk-arrow-accent)"/>
+  <rect x="374" y="158" width="42" height="16" rx="2" fill="#0c1017"/>
+  <text x="395" y="169.5" text-anchor="middle" fill="#eb6c36" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">FTS5</text>
+
+  <!-- Obsidian -> 02 STORE (PLAIN MARKDOWN) -->
+  <path d="M 186 324 H 464 Q 472 324 472 316 V 231" fill="none" stroke="#6e7d99" stroke-width="1.1" stroke-dasharray="5,4" marker-end="url(#arch-dk-arrow)"/>
+  <rect x="270" y="302" width="118" height="16" rx="2" fill="#0c1017"/>
+  <text x="329" y="313.5" text-anchor="middle" fill="#8290ab" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.05em">PLAIN MARKDOWN</text>
+
+  <!-- 02 STORE -> GIT (FRESHNESS) -->
+  <path d="M 536 230 V 305 Q 536 313 544 313 H 649" fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arch-dk-arrow-accent)"/>
+  <rect x="553" y="291" width="76" height="16" rx="2" fill="#0c1017"/>
+  <text x="591" y="302.5" text-anchor="middle" fill="#eb6c36" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.05em">FRESHNESS</text>
+
+  <!-- 02 STORE -> 03 SYNC (HANDOFF) -->
+  <line x1="582" y1="181" x2="649" y2="181" stroke="#eb6c36" stroke-width="1.3" marker-end="url(#arch-dk-arrow-accent)"/>
+  <rect x="586" y="158" width="54" height="16" rx="2" fill="#0c1017"/>
+  <text x="613" y="169.5" text-anchor="middle" fill="#eb6c36" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.05em">HANDOFF</text>
+
+  <!-- GIT -> 03 SYNC (HEAD) -->
+  <line x1="731" y1="266" x2="731" y2="231" stroke="#6e7d99" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arch-dk-arrow)"/>
+  <rect x="739" y="241" width="38" height="16" rx="2" fill="#0c1017"/>
+  <text x="758" y="252.5" text-anchor="middle" fill="#8290ab" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.05em">HEAD</text>
+
+  <!-- GIT -> 04 REV (DIFF PACKAGE) -->
+  <path d="M 812 313 H 904 Q 912 313 912 305 V 231" fill="none" stroke="#6e7d99" stroke-width="1.2" marker-end="url(#arch-dk-arrow)"/>
+  <rect x="816" y="291" width="88" height="16" rx="2" fill="#0c1017"/>
+  <text x="860" y="302.5" text-anchor="middle" fill="#8290ab" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.04em">DIFF PACKAGE</text>
+
+  <!-- Orchestration triggers from Human Approval Gate -->
+  <line x1="503" y1="104" x2="503" y2="131" stroke="#6e7d99" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arch-dk-arrow)"/>
+  <line x1="731" y1="104" x2="731" y2="131" stroke="#6e7d99" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arch-dk-arrow)"/>
+  <line x1="904" y1="104" x2="904" y2="131" stroke="#6e7d99" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arch-dk-arrow)"/>
+
+  <!-- 4. LEFT DASHED ZONE CLIENT BOXES -->
+  <!-- Client 1: Claude Code -->
+  <rect x="16" y="72" width="170" height="60" rx="6" fill="#141b26" stroke="#34425c" stroke-width="1"/>
+  <rect x="23" y="78" width="32" height="14" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="39" y="88" text-anchor="middle" fill="#8290ab" font-size="8.5" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">EXT</text>
+  <text x="101" y="105" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Claude Code</text>
+  <text x="101" y="121" text-anchor="middle" fill="#94a0b8" font-size="9.3" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">/skills · plugin · MCP</text>
+
+  <!-- Client 2: OpenAI Codex -->
+  <rect x="16" y="146" width="170" height="60" rx="6" fill="#141b26" stroke="#34425c" stroke-width="1"/>
+  <rect x="23" y="152" width="32" height="14" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="39" y="162" text-anchor="middle" fill="#8290ab" font-size="8.5" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">EXT</text>
+  <text x="101" y="179" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">OpenAI Codex</text>
+  <text x="101" y="195" text-anchor="middle" fill="#94a0b8" font-size="9.3" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">$skills · read-only sandbox</text>
+
+  <!-- Client 3: Cursor · OpenCode · Pi -->
+  <rect x="16" y="220" width="170" height="60" rx="6" fill="#141b26" stroke="#34425c" stroke-width="1"/>
+  <rect x="23" y="226" width="32" height="14" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="39" y="236" text-anchor="middle" fill="#8290ab" font-size="8.5" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">EXT</text>
+  <text x="101" y="253" text-anchor="middle" fill="#eef2f8" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Cursor · OpenCode · Pi</text>
+  <text x="101" y="269" text-anchor="middle" fill="#94a0b8" font-size="9.3" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">skills · MCP · brain brief</text>
+
+  <!-- Client 4: Obsidian / Editor -->
+  <rect x="16" y="294" width="170" height="60" rx="6" fill="#141b26" stroke="#34425c" stroke-width="1"/>
+  <rect x="23" y="300" width="32" height="14" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="39" y="310" text-anchor="middle" fill="#8290ab" font-size="8.5" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">EXT</text>
+  <text x="101" y="327" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Obsidian / Editor</text>
+  <text x="101" y="343" text-anchor="middle" fill="#94a0b8" font-size="9.3" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">Projects.base · wikilinks</text>
+
+  <!-- 5. CORE CLUSTER NODES -->
+  <!-- Node 01: brain CLI & MCP -->
+  <rect x="216" y="132" width="154" height="98" rx="6" fill="#141b26" stroke="#677796" stroke-width="1"/>
+  <text x="360" y="151" text-anchor="end" fill="#6f7e9c" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">01</text>
+  <rect x="224" y="140" width="34" height="15" rx="2.5" fill="none" stroke="#495978" stroke-width="0.8"/>
+  <text x="241" y="150.5" text-anchor="middle" fill="#eef2f8" font-size="8.6" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">CLI</text>
+  <g transform="translate(283, 141)" fill="none" stroke="#677796" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="3" width="16" height="13" rx="2"/>
+    <path d="M6 8l3 2.5L6 13M11 13h3"/>
+  </g>
+  <text x="293" y="183" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">brain CLI &amp; MCP</text>
+  <text x="293" y="201" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">Turkish FTS5 ·</text>
+  <text x="293" y="216" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">5 read-only MCP</text>
+
+  <!-- Node 02 (FOCAL #bf4520): Portable Vault -->
+  <rect x="424" y="132" width="158" height="98" rx="6" fill="#0c1017"/>
+  <rect x="424" y="132" width="158" height="98" rx="6" fill="#271815" stroke="#eb6c36" stroke-width="1.4"/>
+  <text x="572" y="151" text-anchor="end" fill="#eb6c36" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">02</text>
+  <rect x="432" y="140" width="46" height="15" rx="2.5" fill="none" stroke="#8a4129" stroke-width="0.8"/>
+  <text x="455" y="150.5" text-anchor="middle" fill="#eb6c36" font-size="8.6" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">STORE</text>
+  <g transform="translate(493, 141)" fill="none" stroke="#eb6c36" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z"/>
+    <path d="M7 11h6M7 14h4"/>
+  </g>
+  <text x="503" y="183" text-anchor="middle" fill="#eb6c36" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Portable Vault</text>
+  <text x="503" y="201" text-anchor="middle" fill="#eb6c36" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">brain.toml ·</text>
+  <text x="503" y="216" text-anchor="middle" fill="#eb6c36" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">projects/ · wisdom/</text>
+
+  <!-- Node GIT: Git Source Checker -->
+  <rect x="650" y="266" width="162" height="94" rx="6" fill="#0c1017"/>
+  <rect x="650" y="266" width="162" height="94" rx="6" fill="#121823" stroke="#6e7d99" stroke-width="1"/>
+  <rect x="658" y="274" width="34" height="15" rx="2.5" fill="none" stroke="#475775" stroke-width="0.8"/>
+  <text x="675" y="284.5" text-anchor="middle" fill="#94a0b8" font-size="8.6" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">GIT</text>
+  <g transform="translate(721, 275)" fill="none" stroke="#677796" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="6" cy="5" r="2.2"/>
+    <circle cx="14" cy="6" r="2.2"/>
+    <circle cx="6" cy="15" r="2.2"/>
+    <path d="M6 7.2v5.6M14 8.2c0 3-8 2-8 4.6"/>
+  </g>
+  <text x="731" y="315" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Git Source Checker</text>
+  <text x="731" y="333" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">single &amp; cross-repo</text>
+  <text x="731" y="347" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">sources:</text>
+
+  <!-- Node 03: Cross-Client Savepoint -->
+  <rect x="650" y="132" width="162" height="98" rx="6" fill="#141b26" stroke="#384763" stroke-width="1"/>
+  <text x="802" y="151" text-anchor="end" fill="#6f7e9c" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">03</text>
+  <rect x="658" y="140" width="40" height="15" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="678" y="150.5" text-anchor="middle" fill="#8290ab" font-size="8.6" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">SYNC</text>
+  <g transform="translate(721, 141)" fill="none" stroke="#677796" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 7h12l-3-3M16 13H4l3 3"/>
+  </g>
+  <text x="731" y="183" text-anchor="middle" fill="#eef2f8" font-size="12" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Cross-Client Savepoint</text>
+  <text x="731" y="206" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">pause &amp; --next handoff</text>
+
+  <!-- Node 04: brain-reviewer -->
+  <rect x="828" y="132" width="152" height="98" rx="6" fill="#141b26" stroke="#384763" stroke-width="1"/>
+  <text x="970" y="151" text-anchor="end" fill="#6f7e9c" font-size="9.5" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">04</text>
+  <rect x="836" y="140" width="34" height="15" rx="2.5" fill="none" stroke="#43526e" stroke-width="0.8"/>
+  <text x="853" y="150.5" text-anchor="middle" fill="#8290ab" font-size="8.6" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.06em">REV</text>
+  <g transform="translate(894, 141)" fill="none" stroke="#677796" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="5" y="9" width="10" height="8" rx="2"/>
+    <path d="M7 9V6a3 3 0 0 1 6 0v3"/>
+  </g>
+  <text x="904" y="183" text-anchor="middle" fill="#eef2f8" font-size="12.5" font-weight="600" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">brain-reviewer</text>
+  <text x="904" y="201" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">2-stage · Claude ·</text>
+  <text x="904" y="216" text-anchor="middle" fill="#94a0b8" font-size="9.4" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace">Codex · Cursor</text>
+
+  <!-- Editorial Italic-Serif Callouts (Lining Numerals & Non-Overlapping Leaders) -->
+  <text x="404" y="271" text-anchor="end" fill="#94a0b8" font-size="12.5" font-style="italic" font-family="'Times New Roman', Georgia, serif">0 executable scripts inside vault</text>
+  <path d="M 418 266 Q 440 262 444 235" fill="none" stroke="#526487" stroke-width="1" stroke-dasharray="4,3"/>
+  <circle cx="444" cy="232" r="2.2" fill="#94a0b8"/>
+
+  <text x="976" y="342" text-anchor="end" fill="#eb6c36" font-size="12.5" font-style="italic" font-family="'Times New Roman', Georgia, serif">read-only enforced by</text>
+  <text x="976" y="358" text-anchor="end" fill="#eb6c36" font-size="12.5" font-style="italic" font-family="'Times New Roman', Georgia, serif">tool &amp; OS sandbox</text>
+  <path d="M 958 325 V 235" fill="none" stroke="#8a4129" stroke-width="1" stroke-dasharray="4,3"/>
+  <circle cx="958" cy="232" r="2.2" fill="#eb6c36"/>
+
+  <!-- 6. BOTTOM HORIZONTAL LEGEND STRIP -->
+  <line x1="20" y1="468" x2="980" y2="468" stroke="#222b3c" stroke-width="0.8"/>
+  <text x="20" y="488" fill="#94a0b8" font-size="8.8" font-weight="600" font-family="ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace" letter-spacing="0.16em">LEGEND</text>
+
+  <rect x="20" y="509" width="16" height="11" rx="2" fill="#271815" stroke="#eb6c36" stroke-width="1.1"/>
+  <text x="44" y="518.5" fill="#94a0b8" font-size="10.8" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Focal store (Portable Vault)</text>
+
+  <rect x="216" y="509" width="16" height="11" rx="2" fill="#141b26" stroke="#677796" stroke-width="1"/>
+  <text x="240" y="518.5" fill="#94a0b8" font-size="10.8" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Local core module</text>
+
+  <line x1="370" y1="514.5" x2="398" y2="514.5" stroke="#6ea1f7" stroke-width="1.3" marker-end="url(#arch-dk-arrow-link)"/>
+  <text x="406" y="518.5" fill="#94a0b8" font-size="10.8" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Client invocation</text>
+
+  <line x1="532" y1="514.5" x2="560" y2="514.5" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arch-dk-arrow-accent)"/>
+  <text x="568" y="518.5" fill="#94a0b8" font-size="10.8" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Primary verification &amp; handoff</text>
+
+  <line x1="762" y1="514.5" x2="790" y2="514.5" stroke="#6e7d99" stroke-width="1.1" stroke-dasharray="4,3" marker-end="url(#arch-dk-arrow)"/>
+  <text x="798" y="518.5" fill="#94a0b8" font-size="10.8" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">Approval gate / passive read</text>
+</svg>

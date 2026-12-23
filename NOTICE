@@ -1,6 +1,30 @@
 Uzime Brain
-Copyright (c) 2026 UzimeStudio
+Copyright (c) 2026 Uzime Studio (Abdüllatif Cengiz, Bilal Abiç) and Uzime Brain contributors
 Licensed under the MIT License; see LICENSE.
+
+Ownership, vault data, and generated scaffolds
+==============================================
+
+1. Product software and documentation (`core/`, `examples/`, `measurement/`,
+   `assets/`, and top-level repository files) are distributed under the MIT
+   License in `LICENSE`.
+
+2. User vaults and local configuration (`vault/`, independent v2 vaults,
+   `brain.toml`, `machines.toml`, `Me.local.md`, project notes, `wisdom/`
+   notes, and `savepoints/`) belong solely to the user. Uzime Studio and
+   project contributors claim no copyright or ownership over user content.
+
+3. Project scaffolds and templates generated or copied into a user's own
+   repository by Brain workflows (`/project-start`, `setup init`, `setup
+   scaffold`, `Projects.base`, `AGENTS.md`, `CLAUDE.md`, `docs/`, and `specs/`)
+   may be used, modified, committed, and distributed in any personal,
+   open-source, or proprietary commercial repository without including Brain's
+   copyright notice or `LICENSE` file.
+
+4. Project name: the MIT License grants full permission to use, modify, fork,
+   and redistribute the software. Please do not present modified forks or
+   unofficial builds as official `Uzime Brain` or `Uzime Studio` releases
+   without prior written permission.
 
 Third-party material
 ====================
