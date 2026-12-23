@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Uzime Brain: source-backed project memory for Claude Code, Codex, Cursor, OpenCode, and Pi" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner.svg">
+    <img src="assets/banner.svg" alt="Uzime Brain: source-backed project memory for Claude Code, Codex, Cursor, OpenCode, and Pi" width="100%">
+  </picture>
 </p>
 
 <p align="center">
@@ -46,7 +50,11 @@ Instead of trusting opaque chat summaries or stale repository docs, Brain keeps 
 ## How it works
 
 <p align="center">
-  <img src="assets/architecture-v2.svg" alt="Uzime Brain v2 system architecture across 5 coding clients, zero-flag CLI and 5-tool read-only MCP, portable Markdown vault, Git source verification, cross-client savepoints, and read-only brain-reviewer" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-v2-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-v2.svg">
+    <img src="assets/architecture-v2.svg" alt="Uzime Brain v2 system architecture across 5 coding clients, zero-flag CLI and 5-tool read-only MCP, portable Markdown vault, Git source verification, cross-client savepoints, and read-only brain-reviewer" width="100%">
+  </picture>
 </p>
 
 | Pillar | Guarantee |
