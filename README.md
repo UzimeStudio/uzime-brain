@@ -300,6 +300,7 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
 ---
 
 <p align="center">
+  <a href="https://abdullatifcengiz.com/projeler/uzime-brain/">Project page</a> ·
   <a href="install.md">Install guide</a> ·
   <a href="core/configuration.md">Configuration</a> ·
   <a href="core/project-notes.md">Project-note contract</a> ·
@@ -310,8 +311,4 @@ Brain 0.2.0 runs deterministic local checks with zero model or network calls; an
 </p>
 <p align="center">
   <sub>MIT License (<a href="LICENSE">LICENSE</a> · <a href="NOTICE">NOTICE</a>) · Built by <a href="https://github.com/AbdullatifCengiz">Abdüllatif Cengiz</a>, <a href="https://github.com/bilalabic">Bilal Abiç</a>, and <a href="https://github.com/UzimeStudio/uzime-brain/graphs/contributors">contributors</a> at <a href="https://github.com/UzimeStudio">Uzime Studio</a></sub>
-</p>
-
-<p align="center">
-  Built by <a href="https://abdullatifcengiz.com/projeler/uzime-brain/">Abdüllatif Cengiz</a> and the <a href="https://github.com/UzimeStudio">Uzime Studio</a> contributors.
 </p>
